@@ -134,6 +134,150 @@ assert target.stat().st_ino==identity
 assert target.read_bytes()==lifecycle.desktop_contents(launcher,app)[1]
 """,cwd=self.app)
 
+    def test_mountinfo_projection_and_fail_closed_preflight(self):
+        # Model distinct namespace ancestors of a nested bind with real
+        # directory inodes but a controlled mount namespace description.
+        self.run_cmd('-c',"""import os,sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+sys.path.insert(0,str(Path(sys.argv[1])/'app'))
+import recovery,lifecycle
+home=Path(sys.argv[2])
+data=home/'mount-data';data.mkdir()
+alias=home/'mount alias';alias.mkdir()
+safe=home/'safe-alias';safe.mkdir()
+app=data/'library'
+device=os.makedev(8,1)
+def field(p):
+    return os.fsencode(p).replace(bytes([92]),bytes([92])+b'134').replace(b' ',bytes([92])+b'040')
+def line(mid,root,point):
+    return (str(mid).encode()+b' 1 8:1 '+field(root)+b' '+field(point)+b' rw - ext4 /dev/fixture rw'+bytes([10]))
+raw=line(1,Path('/'),Path('/'))+line(2,app/'nested/deep',alias)+line(3,home/'other-physical-tree',safe)
+def identity(p):
+    info=p.stat()
+    mid=2 if p.is_relative_to(alias) else 3 if p.is_relative_to(safe) else 1
+    return SimpleNamespace(st_dev=device,st_ino=info.st_ino),mid
+def refuse(fn,phrase):
+    try:fn()
+    except ValueError as exc:assert phrase in str(exc),str(exc)
+    else:raise AssertionError('unsafe mount topology accepted')
+assert recovery.parse_mountinfo(raw)[2][2]==alias
+with patch.object(recovery,'mountinfo_bytes',return_value=raw),patch.object(recovery,'mount_identity',side_effect=identity):
+    for paths in ((app,alias/'library'),(alias/'library',app)):
+        refuse(lambda:recovery.require_disjoint(paths),'Overlapping installation paths')
+    recovery.require_disjoint((app,safe/'library'))
+    refuse(lambda:recovery.require_disjoint((alias,app),moving=True),'mountpoint')
+    refuse(lambda:recovery.move_pairs(app,alias/'library',home/'config/library/config.json',home/'.local/bin/library','install','a'*32),'Overlapping lifecycle paths')
+    with patch.object(lifecycle,'locations',return_value=(app,alias/'library',home/'config/library/config.json',home/'.local/bin/library')),patch.object(recovery,'move_lock',side_effect=AssertionError('preflight reached mutation')):
+        refuse(lambda:lifecycle.install(Path(sys.argv[1]),recovery.APP_NAMES,home/'Library',home/'pdfjs-dist'),'Overlapping installation paths')
+    assert not app.exists()
+    assert not (alias/recovery.MOVE_PENDING).exists()
+# Every unavailable or inconsistent source of mount evidence must refuse.
+for bad in (b'',b'invalid',raw+line(2,Path('/'),alias)):
+    with patch.object(recovery,'mountinfo_bytes',return_value=bad):
+        refuse(lambda:recovery.require_disjoint((app,safe/'library')),'Cannot prove disjoint')
+with patch.object(recovery,'mountinfo_bytes',side_effect=OSError('unavailable')):
+    refuse(lambda:recovery.require_disjoint((app,safe/'library')),'Cannot prove disjoint')
+with patch.object(recovery,'mountinfo_bytes',return_value=raw),patch.object(recovery,'mount_identity',side_effect=lambda p:(identity(p)[0],999)):
+    refuse(lambda:recovery.require_disjoint((app,safe/'library')),'Cannot prove disjoint')
+with patch.object(recovery,'mountinfo_bytes',return_value=raw),patch.object(recovery,'mount_identity',side_effect=lambda p:(SimpleNamespace(st_dev=os.makedev(8,2),st_ino=1),1)):
+    refuse(lambda:recovery.require_disjoint((app,safe/'library')),'Cannot prove disjoint')
+with patch.object(recovery,'mountinfo_bytes',side_effect=(raw,raw+line(4,Path('/'),home/'new-mount'))),patch.object(recovery,'mount_identity',side_effect=identity):
+    refuse(lambda:recovery.require_disjoint((app,safe/'library')),'Mount topology changed')
+# A missing fdinfo is an evidence failure, not a missing path.
+with patch.object(recovery,'mountinfo_bytes',return_value=raw),patch.object(recovery,'mount_identity',side_effect=ValueError('Cannot read descriptor mount ID')):
+    refuse(lambda:recovery.require_disjoint((app,safe/'library')),'Cannot prove disjoint')
+""",ROOT,self.home)
+
+    def test_real_static_bind_mount_private_namespace(self):
+        # The deterministic topology test above is mandatory. This additional
+        # integration test uses real mountinfo/fdinfo only in a private namespace.
+        unshare=shutil.which('unshare');mount=shutil.which('mount')
+        if not unshare or not mount or not shutil.which('umount'):
+            self.skipTest('Linux namespace tools unavailable')
+        prefix=[unshare,'--user','--map-root-user','--mount','--propagation','private']
+        probe=subprocess.run([*prefix,'true'],capture_output=True,text=True,timeout=10)
+        if probe.returncode:
+            self.skipTest('Unprivileged private mount namespace unavailable: '+probe.stderr.strip())
+        code="""import os,sys,subprocess
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1])/'app'))
+import recovery,lifecycle
+home=Path(sys.argv[2])
+data=home/'bind-data';app=data/'library'
+source=app/'nested/deep';source.mkdir(parents=True)
+other=home/'bind-other';other.mkdir()
+alias=home/'bind alias';alias.mkdir()
+safe=home/'bind safe';safe.mkdir()
+mounts=[]
+try:
+    for src,dst in ((source,alias),(other,safe)):
+        r=subprocess.run(['mount','--bind',str(src),str(dst)],capture_output=True,text=True)
+        if r.returncode:
+            if 'permission denied' in r.stderr.lower() or 'operation not permitted' in r.stderr.lower():
+                print(r.stderr);sys.exit(77)
+            raise RuntimeError(r.stderr)
+        mounts.append(dst)
+    def refuse(fn,phrase):
+        try:fn()
+        except ValueError as exc:assert phrase in str(exc),str(exc)
+        else:raise AssertionError('physical bind overlap accepted')
+    for paths in ((app,alias/'library'),(alias/'library',app)):
+        refuse(lambda:recovery.require_disjoint(paths,moving=True),'Overlapping installation paths')
+    recovery.require_disjoint((app,safe/'library',other/'sibling'),moving=True)
+    refuse(lambda:recovery.require_disjoint((alias,app),moving=True),'mountpoint')
+    refuse(lambda:recovery.move_pairs(app,alias/'library',home/'config/library/config.json',home/'.local/bin/library','install','a'*32),'Overlapping lifecycle paths')
+    os.environ['XDG_DATA_HOME']=str(data)
+    os.environ['XDG_STATE_HOME']=str(alias)
+    refuse(lambda:lifecycle.install(Path(sys.argv[1]),recovery.APP_NAMES,home/'Library',home/'pdfjs-dist'),'Overlapping installation paths')
+    assert not (alias/recovery.MOVE_PENDING).exists()
+    assert not (alias/'library').exists()
+    assert not list(data.glob('.libra-stage-*'))
+finally:
+    for dst in reversed(mounts):subprocess.run(['umount',str(dst)],check=True)
+"""
+        r=subprocess.run([*prefix,sys.executable,'-c',code,str(ROOT),str(self.home)],env=self.env,capture_output=True,text=True,timeout=60)
+        if r.returncode==77:self.skipTest('Bind mount not permitted in private namespace: '+r.stdout.strip())
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+
+    def test_durable_mkdir_retries_all_parent_syncs(self):
+        self.run_cmd('-c',"""import sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0,str(Path(sys.argv[1])/'app'))
+import recovery
+base=Path(sys.argv[2])/'mkdir-retry';base.mkdir()
+parent=base/'parent';leaf=parent/'leaf'
+original=recovery.sync_dir
+def fail_at(directory,child):
+    def sync(p):
+        if p==directory and child.is_dir():raise OSError('injected parent fsync')
+        original(p)
+    for attempt in range(2):
+        with patch.object(recovery,'sync_dir',side_effect=sync):
+            try:recovery.durable_mkdir(leaf)
+            except OSError as exc:assert 'injected parent fsync' in str(exc)
+            else:raise AssertionError('mkdir reported success without durable parent')
+        assert child.is_dir()
+        if attempt==0:identity=child.stat().st_ino
+        else:assert child.stat().st_ino==identity
+fail_at(base,parent)
+assert not leaf.exists()
+fail_at(parent,leaf)
+identities=[p.stat().st_ino for p in (parent,leaf)]
+modes=[p.stat().st_mode for p in (base,parent,leaf)]
+synced=[]
+def record(p):
+    original(p);synced.append(p)
+with patch.object(recovery,'sync_dir',side_effect=record):
+    recovery.durable_mkdir(leaf)
+assert base in synced and parent in synced
+assert [p.stat().st_ino for p in (parent,leaf)]==identities
+assert [p.stat().st_mode for p in (base,parent,leaf)]==modes
+""",ROOT,self.home)
+
     def test_real_local_server_desktop_route_and_status(self):
         import urllib.request
         self.install()
@@ -423,7 +567,7 @@ runpy.run_path(sys.argv[0],run_name='__main__')
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27','6.0.0-rc.28','6.0.0-rc.29','6.0.0-rc.30'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27','6.0.0-rc.28','6.0.0-rc.29','6.0.0-rc.30','6.0.0-rc.31'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

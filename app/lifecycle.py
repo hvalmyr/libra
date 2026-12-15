@@ -40,6 +40,7 @@ def root_path(value,create=False):
         if p==protected or p.is_relative_to(protected):raise ValueError('Choose a library outside Libra application and state directories')
         for n in ('Books','Courses'):
             if protected.is_relative_to(p/n):raise ValueError('Library folders overlap application data')
+    recovery.require_disjoint((app,state,cfg.parent,p/'Books',p/'Courses'),'Library folders overlap application data')
     if p==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'):raise ValueError('Disk D not mounted')
     if create:recovery.durable_mkdir(p)
     if not p.is_dir():raise ValueError('Library root does not exist: '+str(p))
@@ -118,7 +119,7 @@ def install(repo,names,root=None,pdfjs=None):
         if not pdfjs:raise ValueError('Specify a local PDF.js distribution')
     app,state,cfg,launcher=locations()
     targets=(app,state,cfg.parent,launcher)
-    recovery.require_disjoint(targets)
+    recovery.require_disjoint(targets,moving=True)
     with recovery.move_lock(state):
         recovery.assert_idle(state)
         for p in targets:
@@ -255,6 +256,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.29': {f'6.0.0-rc.{i}' for i in range(1,29)},
             '6.0.0-rc.30': {f'6.0.0-rc.{i}' for i in range(1,30)},
             '6.0.0-rc.31': {f'6.0.0-rc.{i}' for i in range(1,31)},
+            '6.0.0-rc.32': {f'6.0.0-rc.{i}' for i in range(1,32)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')

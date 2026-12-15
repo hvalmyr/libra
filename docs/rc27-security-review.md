@@ -43,3 +43,7 @@ Independent review of RC29 returned REJECT, including cross-installation rollbac
 ## RC31 follow-up
 
 Independent RC30 review: HIGH-01 and MEDIUM-01/02 corrected; LOW-01 partially corrected. RC30 was rejected on MEDIUM-03 (overlapping physical installation destinations) and LOW-01R (retry durability). RC31 implements targeted canonical and physical-ancestor overlap validation and repeat shortcut synchronization. Verification of the exact candidate and independent acceptance remain required.
+
+## RC32 follow-up
+
+Independent RC31 review left MEDIUM-03R (proper-descendant static bind mount) and LOW-02 (parent-directory fsync retry). RC32 implements a fail-closed Linux mountinfo/fdinfo-based extension to the existing disjoint-path guard and retries parent syncs even for directories already created by a failed operation. Format-2 journal encoding and location-binding digests are unchanged. Exact RC32 CI and independent repeat review remain required.

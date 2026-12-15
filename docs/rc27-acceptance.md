@@ -51,3 +51,7 @@ The independent RC29 review rejected release. Verify all four findings on the ex
 ## RC31 acceptance gate
 
 RC30 was rejected despite successful CI. Before acceptance, repeat the physical XDG alias/normalization and shortcut fsync-failure counterexamples against RC31, verify rejection before publication, and confirm valid disjoint layouts, recovery and custom shortcut protection still work. Do not waive remaining release gates.
+
+## RC32 acceptance gate
+
+Repeat MEDIUM-03R with actual static bind mounts of proper descendants, including missing targets, reversed operand order, disjoint positive controls, escaped mountpoints, and unavailable/inconsistent topology. Confirm refusal before journal publication. Repeat LOW-02 with injected fsync failure after intermediate and leaf mkdir, repeated failure, then successful retry preserving directory identity and permissions. Recheck all prior findings and format-2 recovery; do not waive remaining stable-release gates.

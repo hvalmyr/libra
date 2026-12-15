@@ -224,3 +224,7 @@ Do not change HOME or XDG locations while an operation is pending. A legacy form
 ### RC31 installation path validation
 
 Installation destinations must be physically disjoint; distinct XDG spellings do not make a shared or nested directory safe. The installer and recovery move planner reject aliases and nesting before publication. Keep the original HOME/XDG layout when recovering. Creating a managed desktop shortcut again retries file and directory synchronization, including after an earlier sync failure, without replacing an identical entry. Filesystem checks assume no concurrent arbitrary changes to mounts or paths.
+
+### RC32 Linux mount topology and directory durability
+
+Libra validates the installation and recovery paths using the current Linux mount namespace (/proc/self/mountinfo and descriptor mount IDs), in addition to normalized paths and existing directory identities. Static bind mounts of nested directories do not bypass the overlap check. An unavailable or inconsistent topology, or a lifecycle member that is or contains a visible mountpoint, causes refusal before publication. Use disjoint destinations in a stable mount namespace; concurrent changes of mounts or paths are outside the supported concurrency model. Retrying directory creation also retries parent-directory synchronization for existing directories, without changing their permissions. The format-2 recovery journal remains compatible at its original safe locations; no automatic recovery of unbound format-1 journals is introduced.

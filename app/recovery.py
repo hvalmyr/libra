@@ -57,13 +57,18 @@ def sync_dir(p):
 
 
 def durable_mkdir(p):
-    if present(p):
-        if p.is_symlink() or not p.is_dir():raise ValueError('Unsafe directory: '+str(p))
-        return
-    durable_mkdir(p.parent)
-    p.mkdir(mode=0o700,exist_ok=True)
+    p=Path(p)
+    if p.is_symlink() or any(q.is_symlink() and not q.is_dir() for q in p.parents):
+        raise ValueError('Unsafe directory: '+str(p))
+    # Retry every parent entry, even when mkdir succeeded on an earlier
+    # attempt and its fsync failed. Existing ancestors are not chmod'ed.
+    def ensure(q):
+        if q.parent!=q:ensure(q.parent)
+        if not present(q):q.mkdir(mode=0o700,exist_ok=True)
+        if q.is_symlink() or not q.is_dir():raise ValueError('Unsafe directory: '+str(q))
+        if q.parent!=q:sync_dir(q.parent)
+    ensure(p.resolve())
     if p.is_symlink() or not p.is_dir():raise ValueError('Unsafe directory: '+str(p))
-    sync_dir(p.parent)
 
 
 def sync_file(p):
@@ -159,32 +164,108 @@ def targets(app,state,cfg,launcher,kind):
     raise ValueError('Unknown transaction kind')
 
 
-def require_disjoint(paths,message='Overlapping installation paths'):
-    """Check normalized names and existing physical ancestors before publication.
+def mountinfo_bytes():
+    return Path('/proc/self/mountinfo').read_bytes()
 
-    resolve() handles symlink ancestors and '..', including missing leaf paths.
-    Matching device/inode ancestors also detect aliases of existing directories
-    when different canonical names refer to the same physical directory.
-    This is a preflight under the supported trusted, non-interfering filesystem
-    model, not protection against concurrent arbitrary mount/path changes.
+
+def parse_mountinfo(raw):
+    """Linux mount namespace paths, not the unreliable mount source label."""
+    def path_field(field):
+        escapes={b'040':b' ',b'011':b'\t',b'012':b'\n',b'134':b'\\'}
+        if re.search(rb'\\(?!040|011|012|134)',field):
+            raise ValueError('Invalid mountinfo escape')
+        decoded=os.fsdecode(re.sub(rb'\\(040|011|012|134)',lambda m:escapes[m[1]],field))
+        p=Path(decoded)
+        if not p.is_absolute() or str(p)!=decoded or '..' in p.parts or '\x00' in decoded:
+            raise ValueError('Invalid mountinfo path')
+        return p
+    entries={}
+    for line in raw.splitlines():
+        fields=line.split(b' ')
+        try:sep=fields.index(b'-',6)
+        except ValueError:raise ValueError('Malformed Linux mountinfo') from None
+        if sep<6 or len(fields)!=sep+4 or not all(fields) or not re.fullmatch(rb'\d+:\d+',fields[2]):
+            raise ValueError('Malformed Linux mountinfo')
+        if not all(re.fullmatch(rb'\d+',fields[i]) for i in (0,1)):
+            raise ValueError('Invalid mount ID')
+        mid=int(fields[0]);device=tuple(map(int,fields[2].split(b':')))
+        if mid in entries:raise ValueError('Duplicate mount ID')
+        entries[mid]=(device,path_field(fields[3]),path_field(fields[4]))
+    if not entries:raise ValueError('Empty Linux mountinfo')
+    return entries
+
+
+def mount_identity(p):
+    """An open descriptor identifies the actual visible mount, even if stacked."""
+    fd=os.open(p,os.O_PATH|os.O_CLOEXEC)
+    try:
+        info=os.fstat(fd)
+        raw=Path('/proc/self/fdinfo')/str(fd)
+        # A missing fdinfo is not a missing filesystem path; never skip it
+        # and infer safety from a more distant ancestor.
+        try:contents=raw.read_bytes()
+        except OSError as exc:raise ValueError('Cannot read descriptor mount ID') from exc
+        ids=re.findall(rb'^mnt_id:\s*(\d+)\s*$',contents,re.M)
+        if len(ids)!=1:raise ValueError('Missing or ambiguous descriptor mount ID')
+        return info,int(ids[0])
+    finally:os.close(fd)
+
+
+def require_disjoint(paths,message='Overlapping installation paths',*,moving=False):
+    """Prove disjointness in the static Linux mount namespace or fail closed.
+
+    Each visible ancestor contributes its inode and its filesystem-relative
+    coordinate (mount root + path relative to the visible mountpoint). The
+    latter catches a bind of a proper descendant whose inode is absent from
+    the other path's namespace ancestor chain. Keep the existing inode checks.
     """
-    canonical=[Path(p).resolve() for p in paths]
-    def projections(p):
-        result=[]
-        for ancestor in (p,*p.parents):
-            try:info=ancestor.stat()
-            except FileNotFoundError:continue
-            result.append(((info.st_dev,info.st_ino),p.relative_to(ancestor).parts))
-        return result
-    views=[projections(p) for p in canonical]
+    paths=tuple(Path(p) for p in paths)
     def prefix(a,b):
         return len(a)<=len(b) and b[:len(a)]==a
+    try:
+        canonical=[p.resolve() for p in paths]
+        raw=mountinfo_bytes()
+        mounts=parse_mountinfo(raw)
+        cache={}
+        def projections(p):
+            result=[]
+            for ancestor in (p,*p.parents):
+                if ancestor not in cache:
+                    try:info,mid=mount_identity(ancestor)
+                    except FileNotFoundError:
+                        cache[ancestor]=None;continue
+                    if mid not in mounts:raise ValueError('Descriptor mount missing from mountinfo')
+                    device,root,point=mounts[mid]
+                    if (os.major(info.st_dev),os.minor(info.st_dev))!=device or not ancestor.is_relative_to(point):
+                        raise ValueError('Descriptor and mountinfo disagree')
+                    if str(root).endswith(' (deleted)'):
+                        raise ValueError('Detached filesystem root')
+                    candidates=[q for _,_,q in mounts.values() if ancestor.is_relative_to(q)]
+                    if not candidates or len(point.parts)!=max(len(q.parts) for q in candidates):
+                        raise ValueError('Ambiguous visible mount ancestry')
+                    cache[ancestor]=((info.st_dev,info.st_ino),device,root/ancestor.relative_to(point),point)
+                item=cache[ancestor]
+                if item is not None:
+                    inode,device,coord,point=item
+                    if not result and any(p.is_relative_to(q) and len(q.parts)>len(point.parts) for _,_,q in mounts.values()):
+                        raise ValueError('Cannot verify mount ancestry of missing path')
+                    suffix=p.relative_to(ancestor).parts
+                    result.append((inode,suffix,device,(coord.joinpath(*suffix)).parts))
+            if not result:raise ValueError('No verifiable ancestor')
+            return result
+        views=[projections(p) for p in canonical]
+        if moving and any(q.is_relative_to(p) for p in canonical for _,_,q in mounts.values()):
+            raise ValueError('Lifecycle member contains or is a mountpoint')
+        if mountinfo_bytes()!=raw:raise ValueError('Mount topology changed during preflight')
+    except (OSError,ValueError,RuntimeError,AttributeError) as exc:
+        raise ValueError('Cannot prove disjoint paths from Linux mount topology: '+str(exc)) from exc
     for i,a in enumerate(canonical):
         for j in range(i):
             b=canonical[j]
             if a.is_relative_to(b) or b.is_relative_to(a) or any(
-                ia==ib and (prefix(sa,sb) or prefix(sb,sa))
-                for ia,sa in views[i] for ib,sb in views[j]
+                ia==ib and (prefix(sa,sb) or prefix(sb,sa)) or
+                da==db and (prefix(ca,cb) or prefix(cb,ca))
+                for ia,sa,da,ca in views[i] for ib,sb,db,cb in views[j]
             ):
                 raise ValueError(message+': '+str(paths[i])+' / '+str(paths[j]))
 
@@ -400,7 +481,7 @@ def move_pairs(app,state,cfg,launcher,kind,token,shortcut=False):
         if kind=='reactivate':pairs=[(b,a) for a,b in pairs]
     else:raise ValueError('Invalid lifecycle journal kind')
     paths=[p for pair in pairs for p in pair]
-    require_disjoint(paths,'Overlapping lifecycle paths')
+    require_disjoint(paths,'Overlapping lifecycle paths',moving=True)
     if kind!='install':
         require_disjoint([*paths,state,cfg.parent],'Lifecycle paths overlap preserved data')
     for p in paths:
