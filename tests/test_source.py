@@ -6,6 +6,24 @@ class Smoke(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'),'node required for JS syntax checks')
     def test_javascript(self):
         for p in [*(ROOT/'app').glob('*.js'),*(ROOT/'app').glob('*.mjs')]:subprocess.run(['node','--check',str(p)],check=True)
+    @unittest.skipUnless(shutil.which('node'),'node required for section persistence tests')
+    def test_last_section_persistence(self):
+        source=(ROOT/'app/core.js').read_text()
+        functions=source[source.index("const sectionKey="):source.index("function setMode(")]
+        code="""const assert=require('node:assert/strict');
+const modes=[['dashboard'],['all'],['planner']];
+const discoveryModes=['notebook'];
+let saved=null,blocked=false;
+const localStorage={getItem(){if(blocked)throw Error('disabled');return saved},setItem(k,v){if(blocked)throw Error('disabled');saved=v}};
+"""+functions+"""
+assert.equal(restoreSection(),'dashboard');
+rememberSection('planner');assert.equal(restoreSection(),'planner');
+rememberSection('notebook');assert.equal(restoreSection(),'notebook');
+rememberSection('invalid');assert.equal(restoreSection(),'notebook');
+saved='invalid';assert.equal(restoreSection(),'dashboard');
+blocked=true;rememberSection('planner');assert.equal(restoreSection(),'dashboard');
+"""
+        subprocess.run(['node','-e',code],check=True)
     def test_adopt_existing(self):
         with tempfile.TemporaryDirectory() as tmp:
             home=pathlib.Path(tmp);app=home/'data/library';state=home/'state/library';cfg=home/'config/library';app.mkdir(parents=True);state.mkdir(parents=True);cfg.mkdir(parents=True)

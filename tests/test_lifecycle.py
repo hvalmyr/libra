@@ -62,6 +62,29 @@ class Lifecycle(unittest.TestCase):
         self.cli('--desktop',ok=False)
         self.assertEqual(target.read_text(),'custom launcher')
 
+    def test_real_local_server_desktop_route_and_status(self):
+        import urllib.request
+        self.install()
+        self.cli('--status',ok=False)
+        self.addCleanup(self.cli,'--stop')
+        self.cli('--serve-only')
+        self.cli('--status')
+        self.cli('--serve-only')
+        conf=json.loads(self.cfg.read_text())
+        origin='http://127.0.0.1:'+str(conf['port'])
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(origin+'/libra-desktop',timeout=5) as r:
+            html=r.read().decode()
+            self.assertIn('libra-last-section-v1',html)
+            self.assertIn('href="/libra.svg"',html)
+        with opener.open(origin+'/libra.svg',timeout=5) as r:
+            self.assertEqual(r.headers.get_content_type(),'image/svg+xml')
+            self.assertEqual(r.read(),(self.app/'libra.svg').read_bytes())
+        with opener.open(origin+'/health',timeout=5) as r:
+            self.assertEqual(json.load(r)['version'],(ROOT/'VERSION').read_text().strip())
+        self.cli('--stop')
+        self.cli('--status',ok=False)
+
     def test_invalid_pdfjs_leaves_installation_absent(self):
         (self.pdfjs/'build/pdf.mjs').unlink()
         self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
