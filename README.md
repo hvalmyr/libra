@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.1.2**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.1.3**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -23,7 +23,7 @@ Close the app's old browser tabs before deployment. `deploy.py` checks the insta
 
 ## Optional cycle calendar (5.1.1)
 
-Choose the calendar system in Settings → Calendar, select any Monday and apply. Weeks 1–52 are counted in civil days from that anchor, not ISO calendar weeks. Each 13-week quarter contains three four-week cycles followed by a rest week (13, 26, 39, 52). Every 364 days the week and cycle counters restart and the cycle year increments. Dates before the anchor have no cycle number. The cycle view shows a complete four-week cycle (28 days), or a separate seven-day rest week, with previous/next period navigation and an optional 52-week overview. Ordinary mode shows months. Dates before the anchor open the first cycle. All date fields use a shared theme-aware popup. Disabling the overlay retains the anchor. Settings persist in SQLite and the existing JSON progress export/import. Rest weeks are visual indicators only: they never delete or skip scheduled tasks.
+Choose the calendar system in Settings → Calendar, select any Monday and apply. Weeks 1–52 are counted in civil days from that anchor, not ISO calendar weeks. Each 13-week quarter contains three four-week cycles followed by a rest week (13, 26, 39, 52). Every 364 days the week and cycle counters restart and the cycle year increments. Dates before the anchor have no cycle number. The cycle calendar offers exclusive cycle (28 days or a seven-day rest period), quarter (91 days), and year (52 weeks) views. The year view links to cycles and quarters and shows completion of scheduled task occurrences; empty weeks have no progress bar. Weeks are numbered continuously within the cycle year, and month shading is consistent across views. Ordinary mode shows months. Dates before the anchor open the first cycle. All date fields use a shared theme-aware popup. Disabling the overlay retains the anchor. Settings persist in SQLite and the existing JSON progress export/import. Rest weeks are visual indicators only: they never delete or skip scheduled tasks.
 
 ## Learning calendar (5.1)
 
