@@ -4,17 +4,25 @@ html[data-theme="white"]{--ui-muted:#626262;--ui-focus:#555}
 html[data-theme="light"]{--ui-muted:#655d50;--ui-focus:#846548}
 html[data-theme="dark"]{--ui-muted:#bcb6aa;--ui-focus:#d2b88e}
 html[data-theme="black"]{--ui-muted:#aaa;--ui-focus:#c0c0c0}
-:root,html[data-theme]{--muted:var(--ui-muted);--sub:var(--ui-muted)}
+/* Contrast-safe text accents on normal, hover and selected surfaces. */
+:root,html[data-theme="light"]{--ui-accent:#725338;--ui-green:#506540;--ui-focus:#725338}
+html[data-theme="white"]{--ui-accent:#555;--ui-green:#4d6945}
+html[data-theme="dark"]{--ui-accent:#d2b88e;--ui-green:#a4b58f}
+html[data-theme="black"]{--ui-accent:#c0c0c0;--ui-green:#a4b58f}
+:root,html[data-theme]{--muted:var(--ui-muted);--sub:var(--ui-muted);--accent:var(--ui-accent);--green:var(--ui-green)}
 .compact-menu,.date-popup,.reader-preview-dialog{border-radius:var(--ui-popup-radius)}
 .select-button,.date-trigger,.workspace-tab-title,.workspace-tab-close{border-radius:var(--ui-control-radius)}
 .compact-menu{padding:var(--ui-space-1)}
 .date-day.outside:not(:disabled){opacity:1}
-button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{border-color:var(--ui-focus)!important}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{border-color:var(--ui-focus)!important;outline:2px solid var(--ui-focus)!important;outline-offset:2px}
 .search:focus-within,.inline-edit:focus-within{border-color:var(--ui-focus)}
+.workspace-tabs button:focus-visible,.workspace-bar button:focus-visible,.date-day:focus-visible{outline-offset:-3px}
 #stage:focus-visible{outline:2px solid var(--ui-focus)!important;outline-offset:-3px;border-color:transparent!important}
 .ui-sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip-path:inset(50%);white-space:nowrap;border:0!important}
 @media(forced-colors:active){
- button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{border-color:Highlight!important}
+ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{border-color:Highlight!important;outline-color:Highlight!important}
  #stage:focus-visible{outline-color:Highlight!important}
  .search:focus-within,.inline-edit:focus-within{border-color:Highlight}
 }
+
+@media(prefers-reduced-motion:reduce){.sidebar,.shell,.workspace,.workspace-bar,.workspace-tab,.annotation-menu,.popup,.toolbar,.progressline span,.dash-chevron{transition:none!important;animation:none!important}html{scroll-behavior:auto!important}}

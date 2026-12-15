@@ -266,3 +266,6 @@ html[data-panel-side=right] .annotation-editor{margin:auto 18px auto auto}
 .annotation-delete-notice span{flex:1;min-width:120px}
 .annotation-delete-notice button{min-height:32px;padding:4px 8px;border:1px solid var(--line);border-radius:5px}
 .annotation-delete-notice button:last-child{color:var(--sub)}
+
+.workspace-tab-title[aria-selected=true]{font-weight:600}
+@media(forced-colors:active){.workspace-tab-title[aria-selected=true],button.icon[aria-pressed=true],.status-option[aria-checked=true]{border:1px solid Highlight!important}#workspaceDivider{background:ButtonText}#workspaceDivider:focus-visible{background:Highlight}}

@@ -370,3 +370,8 @@ svg{width:15px;height:15px}
 .catalog-pager input{width:64px;min-width:0;font-variant-numeric:tabular-nums}
 .catalog-pager button{min-height:32px}
 @media(max-width:500px){.catalog-pager{gap:4px}.catalog-pager [role=status]{flex-basis:100%}}
+
+/* Keep the active state distinguishable without relying on colour alone. */
+.navbutton[aria-current=page]{box-shadow:inset 2px 0 currentColor}
+.favorite-filter[aria-pressed=true],.feature-filters button[aria-pressed=true]{font-weight:600}
+@media(forced-colors:active){.navbutton[aria-current=page],.tab[aria-pressed=true],.viewgroup button[aria-pressed=true],.date-day[aria-pressed=true],.favorite-filter[aria-pressed=true]{border-color:Highlight!important}.progressline span{background:Highlight!important;forced-color-adjust:none}}

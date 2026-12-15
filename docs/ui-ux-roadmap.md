@@ -16,4 +16,15 @@ Preserve the four themes, local-first architecture, selectable text/Yomitan, min
 5. Learning: contextual planning, rescheduling, EPUB/FB2 planning, course overview.
 6. Acceptance: end-to-end user journeys with PDF, EPUB and FB2, empty and large libraries, four themes, real desktop and recovery.
 
-Changes beyond the first slice are planned, not implemented. Verify browser and native desktop behavior before claiming accessibility or release readiness.
+## Implementation ledger through RC23
+
+| Scope | Implementation | Remaining evidence |
+|---|---|---|
+| Shared UI tokens | RC11, RC23: four themes, accent/muted/green contrast, focus indicators, forced colors and reduced motion | Inspect all individual controls and real OS high-contrast settings |
+| Navigation | RC13, RC21–22: four main sections, global search, independent filters, restored catalog state, bounded catalog pages | Exact full-text hit positioning; usability walkthrough |
+| Reader | RC12, RC14, RC19: keyboard annotation actions, panel focus, single header, overflow, split resize, explicit session resume | Real desktop/Yomitan and Orca; multi-window session semantics |
+| Notebook | RC16, RC20: scoped export, selection, editing with stale-write protection, pre-commit deletion cancellation | Permanent-deletion recovery, bookmark undo, full-scale dataset performance |
+| Learning | RC17–19: contextual planning, EPUB/FB2 section scheduling, overdue work, course overview | Per-section duration estimate, untracked course-file reading plans |
+| Acceptance | RC22 smoke includes 2,000 synthetic catalog records; RC23 adds computed-color matrix in actual Chromium documents | RC23 exact-candidate CI; actual desktop, screen reader, complete reflow/zoom and human usability review |
+
+The completed UI work is not a WCAG conformance claim or stable-release approval. Keep the release and security gates in release-6.md. Browser-local view/session state is not portable archive data.

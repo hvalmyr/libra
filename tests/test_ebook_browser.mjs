@@ -95,6 +95,24 @@ http.serve_forever()`],{env,cwd:app});
  }
  async function go(route){await cdp('Page.navigate',{url:url+route})}
  async function expect(expr,label){return waitFor(()=>evaluate(expr),label)}
+ async function checkPalette(reader=false){
+  const report=await evaluate(`(()=>{
+   const root=document.documentElement,old=root.getAttribute('data-theme'),probe=document.createElement('span'),report=[];
+   probe.style.cssText='position:fixed;left:-10000px;top:0';document.body.append(probe);
+   function lum(value){const m=value.match(/\\d+(?:\\.\\d+)?/g);if(!m||m.length!==3)throw Error('Non-opaque palette color: '+value);return m.map(Number).map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0)}
+   function ratio(fg,bg){probe.style.color='var('+fg+')';probe.style.backgroundColor='var('+bg+')';const style=getComputedStyle(probe),a=lum(style.color),b=lum(style.backgroundColor);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)}
+   try{for(const theme of ['white','light','dark','black']){
+    root.dataset.theme=theme;
+    for(const bg of ${JSON.stringify(reader?['--bg','--panel','--hover']:['--bg','--panel','--hover','--active'])})
+     for(const fg of ${JSON.stringify(reader?['--fg','--sub','--accent','--green','--ui-focus']:['--text','--muted','--accent','--green','--ui-focus'])})
+      report.push({theme,fg,bg,ratio:ratio(fg,bg)})
+   }}finally{if(old===null)root.removeAttribute('data-theme');else root.setAttribute('data-theme',old);probe.remove()}
+   return report
+  })()`);
+  assert.equal(report.length,reader?60:80,'all theme/token pairs checked');
+  for(const entry of report)assert(entry.ratio>=(entry.fg==='--ui-focus'?3:4.5),JSON.stringify(entry));
+  console.log((reader?'Reader':'Catalog')+' palette: '+report.length+' pairs; min '+Math.min(...report.map(x=>x.ratio)).toFixed(2));
+ }
  async function click(id){await evaluate("document.getElementById("+JSON.stringify(id)+").click()")}
  async function show(){await evaluate(`(()=>{const s=document.getElementById('stage');s.dispatchEvent(new PointerEvent('pointerdown',{clientX:400,clientY:300}));s.dispatchEvent(new MouseEvent('click',{button:0,clientX:400,clientY:300,bubbles:true}));return true})()`)}
  async function state(route){return (await fetch(url+route)).json()}
@@ -127,6 +145,14 @@ http.serve_forever()`],{env,cwd:app});
  await cdp('Emulation.clearDeviceMetricsOverride');
  await expect("innerWidth>850 && getComputedStyle(document.querySelector('.sidebar')).position==='sticky'",'desktop restored');
  await expect(centered,'restored dashboard centered');
+ await checkPalette();
+ await cdp('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'},{name:'prefers-reduced-motion',value:'reduce'}]});
+ await expect("matchMedia('(forced-colors: active)').matches && matchMedia('(prefers-reduced-motion: reduce)').matches && getComputedStyle(document.querySelector('.shell')).transitionDuration==='0s'","system accessibility preferences");
+ await evaluate("document.getElementById('globalSearchBtn').click()");
+ await expect("document.activeElement.id==='globalSearchQuery' && getComputedStyle(document.activeElement).outlineStyle==='solid' && parseFloat(getComputedStyle(document.activeElement).outlineWidth)>=2","search input visible focus in forced colors");
+ await evaluate("document.getElementById('globalSearchClose').click()");
+ await cdp('Emulation.setEmulatedMedia',{features:[]});
+ await expect("!matchMedia('(forced-colors: active)').matches","normal colors restored");
  const rect=await evaluate("(()=>{const r=document.getElementById('themeTop').getBoundingClientRect();return [r.width,r.height]})()");
  assert.equal(rect[0],rect[1],'collapsed buttons must be square');
  await evaluate("document.querySelector('#nav button[aria-label=\"Библиотека\"]').click()");
@@ -241,6 +267,7 @@ http.serve_forever()`],{env,cwd:app});
  await click('appearanceBtn');
  await evaluate("[...document.querySelectorAll('#panelBody button')].find(x=>x.textContent==='Белая').click()");
  await expect("document.documentElement.dataset.theme==='white'",'theme switch');
+ await checkPalette(true);
  await click('close');
  await click('tocBtn');
  await evaluate("[...document.querySelectorAll('#panelBody button')].find(x=>x.textContent==='Chapter two').click()");
@@ -261,6 +288,7 @@ http.serve_forever()`],{env,cwd:app});
  await expect("location.pathname==='/' && document.getElementById('nav').childElementCount>0",'return after annotation jump');
  await go('/reader?path=Books%2Fsample.pdf');
  await expect("document.querySelector('.pdf-page canvas')!==null && !document.getElementById('zoomPlus').disabled",'PDF fixture');
+ await checkPalette(true);
  await click('chapter');
  await expect("[...document.querySelectorAll('#toc button')].some(b=>b.textContent==='Сгенерировать оглавление')",'generate outline action');
  await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сгенерировать оглавление').click()");
@@ -640,6 +668,7 @@ http.serve_forever()`],{env,cwd:app});
  const readerHeightBeforeMenu=await evaluate("document.querySelector('#workspacePanes iframe').getBoundingClientRect().height");
  await evaluate("(()=>{const w=document.querySelector('#workspacePanes iframe').contentWindow,s=w.document.getElementById('stage');s.dispatchEvent(new w.PointerEvent('pointerdown',{clientX:400,clientY:300}));s.dispatchEvent(new w.MouseEvent('click',{button:0,clientX:400,clientY:300,bubbles:true}))})()");
  await expect("!document.querySelector('#workspaceBar').hidden && document.querySelectorAll('#workspaceTabs [role=tab]').length===1 && document.querySelector('#workspaceTools [data-reader-control=\"appearanceBtn\"]')",'one shared reader header');
+ await checkPalette(true);
  await expect("document.querySelector('#workspacePanes iframe').contentDocument.getElementById('toolbar').hidden",'child header hidden');
  await expect("(()=>{const h=document.querySelector('#workspaceBar'),t=document.querySelector('#workspaceTabs'),c=document.querySelector('#workspaceTools');return t.parentElement===h&&c.parentElement===h&&Math.abs(t.getBoundingClientRect().top+t.getBoundingClientRect().height/2-c.getBoundingClientRect().top-c.getBoundingClientRect().height/2)<2})()",'tabs and tools in the same row');
   await evaluate("(()=>{const b=document.querySelector('#workspaceTools [data-reader-control=\"appearanceBtn\"]');b.focus();b.click()})()");
