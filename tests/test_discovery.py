@@ -18,6 +18,8 @@ root=Path(os.environ['TEST_ROOT'])
 p=root/'Books/book.fb2'
 source='<FictionBook><body><section><title><p>First</p></title><p>Первая глава — ёлка.</p></section><section><title><p>Second</p></title><p>Linear algebra is useful.</p></section></body></FictionBook>'
 p.write_text(source)
+course=root/'Courses/Art/Course';course.mkdir(parents=True)
+lesson=course/'lesson.fb2';lesson.write_text(source.replace('Linear algebra is useful.','Course-only geometry material.'))
 server.CONFIG.parent.mkdir(parents=True)
 server.CONFIG.write_text(json.dumps({'base':str(root),'port':18764,'instance':'test'}))
 server.refresh()
@@ -35,6 +37,17 @@ assert server.ebook_state('Books/book.fb2')['author']=='Автор'
 with server.connect() as c:
     assert f.index_status(c)['pending']==[ident]
 assert server.index_one({'id':ident})['status']=='ok'
+with server.connect() as c:
+    pending=f.index_status(c,root)['pending']
+    assert len(pending)==1 and pending[0].startswith('file:'),pending
+assert server.index_one({'id':pending[0]})['status']=='ok'
+with server.connect() as c:
+    assert f.search(c,'Course-only geometry',root)['hits'][0]['path']=='Courses/Art/Course/lesson.fb2'
+    assert f.index_status(c,root)['indexed']==2
+lesson.write_text(source.replace('Linear algebra is useful.','New lesson content.'))
+with server.connect() as c:
+    assert not f.search(c,'Course-only geometry',root)['hits']
+    assert f.index_status(c,root)['pending']==pending
 with server.connect() as c:
     assert f.index_status(c)['indexed']==1
     assert f.search(c,'ЕЛКА')['hits'][0]['unit']==0
@@ -56,7 +69,7 @@ with server.connect() as c:
     else:raise AssertionError('unknown collection accepted')
 p.rename(root/'Books/moved.fb2');server.refresh()
 with server.connect() as c:
-    data,_,state=server.load(c);r=data[0]
+    data,_,state=server.load(c);r=next(x for x in data if x['path']=='Books/moved.fb2')
     assert r['id']==ident and r['title']=='Моя книга' and r['collections']==[group],r
     assert state['details'][ident]=={'note':'keep','favorite':True}
     assert f.search(c,'linear')['hits'][0]['path']=='Books/moved.fb2'
