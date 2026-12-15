@@ -49,3 +49,19 @@ Separate CI job with pinned official generic PDF.js 5.4.149 distribution and SHA
 ## RC9 virtual desktop gate
 
 RC8 official archive download and checksum succeeded, but build exposed the `viewer.css` vs `pdf_viewer.css` mismatch. RC9 accepts both distributions and preserves old installations. Separate Xvfb job covers real Tk widgets with controlled dialog return values, installed backup and restore, and actual Chromium app-mode launch. Real-bundle and source jobs remain mandatory. Actual job outcomes must be verified; physical desktop window grouping/geometry and Yomitan still require manual checks.
+
+## RC10 release acceptance
+
+Evidence from RC9 (3fb5a016db553637314091d6d625302423c2edf1, Actions run 49602787577): source regression and official release-bundle passed, including two isolated installations, actual rendered canvas and selectable PDF text, page persistence, cross-installation import, SQLite integrity and unchanged books. Desktop-bundle failed before GUI interaction because Tk had not mapped the window. RC10 starts Openbox under Xvfb, waits for mapping within the existing bounded timeout, reads actual Tk text variables, and retains confirmation and window checks. RC1–RC9 archives remain compatible.
+
+### Stable publication gates (all mandatory)
+
+- [ ] All three jobs succeed on the exact RC10 or subsequent candidate commit.
+- [ ] On a physical supported Linux desktop, verify installation wizard and file picker dialogs, window chrome/grouping/geometry, Yomitan selection, update of an existing installation, and recovery from a user-data archive. Use disposable data or a verified backup.
+- [ ] Independently review installer/update/restore authorization, locking, rollback and power-loss behavior; resolve blocking findings. Same-process rollback is not a crash recovery guarantee.
+- [ ] Review complete repository history, including non-main refs, author metadata, paths, secrets and personal material. Automated history scan is a heuristic, not clearance. The repository is already public; if credentials are found, rotate them before considering history remediation.
+- [ ] Owner explicitly chooses a project license, approves third-party notices and distribution rights. See `docs/third-party.md`.
+- [ ] Produce a trusted final archive with external SHA-256, verify extraction, install and update of the final version; do not publish personal state or test artifacts.
+- [ ] Owner approves the exact stable commit, tag and release publication. No public visibility change is authorized by this candidate.
+
+Manual checklist: run `library --doctor`, open the menu shortcut, open a real PDF and select words with Yomitan, create a note and bookmark, close and reopen, export an archive to a new path, verify an independent restoration with a copy of the books, check `library --status` and `library --stop`. Do not test removal or destructive restoration against the only copy of user data.

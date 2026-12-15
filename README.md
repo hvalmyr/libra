@@ -2,7 +2,7 @@
 
 Local-first personal library for Linux. Python standard-library server, SQLite, browser interface, local PDF.js reader and learning planner.
 
-## Clean installation — 6.0.0-rc.9
+## Clean installation — 6.0.0-rc.10
 
 Linux, Python 3, Chromium-compatible browser, xdg-utils, and a locally unpacked official generic PDF.js distribution. Libra does not download dependencies automatically.
 
@@ -199,3 +199,7 @@ The release-bundle CI job fetches the official PDF.js 5.4.149 generic distributi
 ## Desktop integration test (RC9)
 
 Official PDF.js generic releases can contain `web/viewer.css` instead of `web/pdf_viewer.css`; Libra accepts both and serves the compatible stylesheet at the existing reader URL. The desktop CI job uses Xvfb, actual Tk widgets and the unpacked release with official PDF.js. Test-driven file picker and confirmation responses exercise installation, backup and restore, including the confirmation gate. It also opens a real Chromium app-mode window through the installed launcher. Test-only browser flags and temporary profiles never enter the shipped launcher. This does not certify native picker visuals, physical desktop compositors or Yomitan.
+
+## Stable release acceptance (RC10)
+
+See `docs/release-6.md` for the acceptance checklist and `docs/third-party.md` for the dependency and license inventory. RC9's actual bundle test passed with official PDF.js 5.4.149. RC10 retries the virtual desktop gate with a real X11 window manager and waits for Tk mapping before driving widgets. A green CI does not certify physical desktop integration or Yomitan. No project license, stable tag, public downloadable release or release approval has been added. Historical archives and local backups contain user data; do not upload them.

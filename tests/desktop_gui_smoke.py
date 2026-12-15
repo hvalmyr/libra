@@ -62,7 +62,10 @@ def drive_gui(module, mode, archive):
             nonlocal stage
             try:
                 assert time.monotonic()-started < 100, 'GUI operation timeout'
-                assert window.winfo_ismapped(), 'Tk window not mapped'
+                # Timer events can run before Tk has processed the initial map idle event.
+                if not window.winfo_ismapped():
+                    window.after(100,tick)
+                    return
                 if stage == 0:
                     if mode == 'install':
                         control('Установить').invoke()
@@ -84,7 +87,8 @@ def drive_gui(module, mode, archive):
                     labels = []
                     for w in widgets(window):
                         if w.winfo_class() == 'TLabel':
-                            labels.append(str(w.cget('text')))
+                            variable=w.cget('textvariable')
+                            labels.append(str(w.getvar(variable) if variable else w.cget('text')))
                     prefix = 'Либра установлена.' if mode == 'install' else 'Готово:'
                     if any(s.startswith(prefix) for s in labels):
                         if mode in ('install','restore'):

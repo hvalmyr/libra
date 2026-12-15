@@ -54,7 +54,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install virtual desktop and PDF utilities
-        run: sudo apt-get update -qq && sudo apt-get install -y xvfb xauth xdotool poppler-utils
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb xauth xdotool openbox poppler-utils
       - name: Fetch pinned official PDF.js release
         shell: bash
         run: |
@@ -63,4 +63,11 @@ jobs:
           echo "a0f6139f8d8de5f62f384b1de899e084f86dceb98b1cd3d8ee0d7bb40b1de541  $RUNNER_TEMP/pdfjs.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/pdfjs.zip" -d "$RUNNER_TEMP/pdfjs-official"
       - name: Exercise Tk and actual desktop app-mode window
-        run: xvfb-run -a -s "-screen 0 1280x900x24" python3 tests/desktop_gui_smoke.py --pdfjs-dir "$RUNNER_TEMP/pdfjs-official"
+        run: |
+          xvfb-run -a -s "-screen 0 1280x900x24" bash -c '
+            set -e
+            openbox >"$RUNNER_TEMP/openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            python3 tests/desktop_gui_smoke.py --pdfjs-dir "$RUNNER_TEMP/pdfjs-official"
+          '
