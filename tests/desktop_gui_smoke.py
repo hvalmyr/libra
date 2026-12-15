@@ -68,6 +68,10 @@ def drive_gui(module, mode, archive):
                     return
                 if stage == 0:
                     if mode == 'install':
+                        from tkinter import font as tkfont
+                        brands=[w for w in widgets(window) if w.winfo_class()=='TLabel' and w.cget('text')=='Либра.']
+                        assert len(brands)==1,'native setup wordmark'
+                        assert tkfont.Font(root=window,font=brands[0].cget('font')).actual('slant')=='roman','upright native wordmark'
                         control('Установить').invoke()
                     else:
                         # Both data dialogs select a real path via the picker callback.

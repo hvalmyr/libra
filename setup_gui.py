@@ -29,7 +29,7 @@ def main():
     window.geometry('640x440');window.minsize(540,400)
     frame=ttk.Frame(window,padding=24);frame.pack(fill='both',expand=True)
     frame.columnconfigure(0,weight=1)
-    ttk.Label(frame,text='Либра.',font=('TkDefaultFont',22,'bold')).grid(row=0,column=0,columnspan=2,sticky='w')
+    ttk.Label(frame,text='Либра.',font=('TkDefaultFont',22,'bold','roman')).grid(row=0,column=0,columnspan=2,sticky='w')
     ttk.Label(frame,text='Первоначальная настройка',font=('TkDefaultFont',13)).grid(row=1,column=0,columnspan=2,sticky='w',pady=(4,16))
     root=tk.StringVar(value=str(Path.home()/'Library'))
     try:bundled=bundled_pdfjs()

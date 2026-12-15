@@ -42,3 +42,7 @@ RC24 passed all three CI jobs (49626159141). Catalog and in-book search now atte
 ## RC26 empty library and dialog reflow
 
 RC25 passed all three CI jobs (49627106581). RC26 differentiates an empty library from a filtered-out result, explains the existing Books/Courses and library --refresh workflow, and offers settings/folder navigation. Nonempty catalog no-result states offer a reset action. Dialog reflow rules constrain widths and wrap text; global search fields stack at widths up to 420px. Browser assertions cover five static dialogs and the date picker at 320×568 CSS pixels, plus a separate real empty-library server and isolated SQLite/config directories. These are targeted effective-viewport checks, not actual browser zoom or complete WCAG verification. Native first-run setup, dynamic modal variants, actual desktop and Orca still require acceptance. No new persisted data fields. Stop feature expansion and prioritize stabilization after exact-candidate CI.
+
+## RC27 stabilization
+
+RC26 passed all three CI jobs (49627785626). Freeze feature expansion; the owner requested an upright wordmark. RC27 explicitly enforces normal slant in shared browser styles, including the collapsed sidebar mark, and roman slant in Tk setup. Tests inspect computed font style in all four themes and actual Tk font slant under Xvfb. See [final acceptance checklist](rc27-acceptance.md) for the remaining human and independent verification; no WCAG or stable release claim.

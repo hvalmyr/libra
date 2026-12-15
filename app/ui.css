@@ -26,3 +26,6 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 }
 
 @media(prefers-reduced-motion:reduce){.sidebar,.shell,.workspace,.workspace-bar,.workspace-tab,.annotation-menu,.popup,.toolbar,.progressline span,.dash-chevron{transition:none!important;animation:none!important}html{scroll-behavior:auto!important}}
+
+/* Approved upright wordmark; never inherit italic styling from reader content. */
+.brand,.brand strong,.brand strong::after{font-style:normal;font-synthesis:none}

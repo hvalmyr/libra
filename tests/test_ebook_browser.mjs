@@ -103,6 +103,7 @@ http.serve_forever()`],{env,cwd:app});
    function ratio(fg,bg){probe.style.color='var('+fg+')';probe.style.backgroundColor='var('+bg+')';const style=getComputedStyle(probe),a=lum(style.color),b=lum(style.backgroundColor);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)}
    try{for(const theme of ['white','light','dark','black']){
     root.dataset.theme=theme;
+    const brand=document.querySelector('.brand strong');if(!brand||brand.textContent.trim()!=='Либра.'||getComputedStyle(brand).fontStyle!=='normal'||getComputedStyle(brand,'::after').fontStyle!=='normal')throw Error('Wordmark must be upright in '+theme);
     for(const bg of ${JSON.stringify(reader?['--bg','--panel','--hover']:['--bg','--panel','--hover','--active'])})
      for(const fg of ${JSON.stringify(reader?['--fg','--sub','--accent','--green','--ui-focus']:['--text','--muted','--accent','--green','--ui-focus'])})
       report.push({theme,fg,bg,ratio:ratio(fg,bg)})
