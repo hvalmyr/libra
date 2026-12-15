@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.1.1**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.1.2**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -23,7 +23,7 @@ Close the app's old browser tabs before deployment. `deploy.py` checks the insta
 
 ## Optional cycle calendar (5.1.1)
 
-Enable the 52-week calendar in Plans → Calendar, select any Monday and apply. Weeks 1–52 are counted in civil days from that anchor, not ISO calendar weeks. Each 13-week quarter contains three four-week cycles followed by a rest week (13, 26, 39, 52). Every 364 days the week and cycle counters restart and the cycle year increments. Dates before the anchor have no cycle number. The monthly calendar shows week/cycle labels and rest shading; the optional 52-week overview navigates to a selected Monday. Disabling the overlay retains the anchor. Settings persist in SQLite and the existing JSON progress export/import. Rest weeks are visual indicators only: they never delete or skip scheduled tasks.
+Choose the calendar system in Settings → Calendar, select any Monday and apply. Weeks 1–52 are counted in civil days from that anchor, not ISO calendar weeks. Each 13-week quarter contains three four-week cycles followed by a rest week (13, 26, 39, 52). Every 364 days the week and cycle counters restart and the cycle year increments. Dates before the anchor have no cycle number. The cycle view shows a complete four-week cycle (28 days), or a separate seven-day rest week, with previous/next period navigation and an optional 52-week overview. Ordinary mode shows months. Dates before the anchor open the first cycle. All date fields use a shared theme-aware popup. Disabling the overlay retains the anchor. Settings persist in SQLite and the existing JSON progress export/import. Rest weeks are visual indicators only: they never delete or skip scheduled tasks.
 
 ## Learning calendar (5.1)
 
@@ -51,7 +51,7 @@ The global notebook exports Markdown and JSON locally, including notes, quotes, 
 
 ## Notebook and dashboard
 
-Bookmark comments can be added in both notebooks without naming the bookmark or changing its location. Comments are removed with their bookmark. Notebook dates display local time to the minute. Global notebook color filters use the same five swatches as the reader. Dashboard sections remember their expanded state in browser-local preferences. Edit metadata inside the existing book detail drawer; saving metadata does not discard an unsaved book note.
+Bookmark comments can be added in both notebooks without naming the bookmark or changing its location. Comments are removed with their bookmark. Notebook dates display local time to the minute. Global notebook color filters use the same five swatches as the reader. Dashboard sections remember their expanded state in browser-local preferences. Click a metadata value directly in the existing book detail drawer; Enter or blur saves the changed field (Ctrl+Enter for multiline text), Escape cancels. Click the cover to replace it; tags and collections save individually. An unsaved book note stays in its field.
 
 ## Reader controls
 

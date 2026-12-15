@@ -65,20 +65,23 @@ def metadata_change(c,obj):
     ident=obj.get("id")
     row=record(c,ident)
     original=json.loads(row["payload"])
-    values=obj.get("metadata")
+    patch=obj.get("patch",False)
+    if type(patch) is not bool:raise ValueError("Некорректное действие")
+    values=obj.get("metadata",{} if patch else None)
     if not isinstance(values,dict):raise ValueError("Некорректные метаданные")
     allowed={"title":500,"author":500,"year":32,"publisher":300,"language":80,"description":5000}
     if set(values)-set(allowed)-{"tags"}:raise ValueError("Неизвестное поле")
-    result={k:clean_text(v,allowed[k]) for k,v in values.items() if k in allowed}
+    result=overrides(c,ident) if patch else {}
+    result.update({k:clean_text(v,allowed[k]) for k,v in values.items() if k in allowed})
     if "title" in result and not result["title"]:raise ValueError("Название не может быть пустым")
-    tags=values.get("tags",[])
+    tags=values.get("tags",result.get("tags",[]) if patch else [])
     if not isinstance(tags,list) or len(tags)>30:raise ValueError("Максимум 30 тегов")
     unique={}
     for t in tags:
         t=clean_text(t,80)
         if t:unique.setdefault(norm(t),t)
     result["tags"]=list(unique.values())
-    members=obj.get("collections",[])
+    members=obj.get("collections",[r[0] for r in c.execute("SELECT collection_id FROM collection_members WHERE item_id=?",(ident,))] if patch else [])
     if not isinstance(members,list) or len(members)>100 or any(not isinstance(x,str) for x in members):
         raise ValueError("Некорректные коллекции")
     members=set(members)

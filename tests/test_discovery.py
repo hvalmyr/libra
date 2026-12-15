@@ -30,6 +30,11 @@ with server.connect() as c:
     data=f.metadata_change(c,{'id':ident,'metadata':{'title':'Моя книга','author':'Автор','year':'2026','tags':['Алгебра','алгебра','теория']},'collections':[group],'cover':base64.b64encode(b'\x89PNG\r\n\x1a\nfixture').decode()})
     assert data['record']['title']=='Моя книга' and data['record']['tags']==['Алгебра','теория']
     assert data['record']['customCover'] and data['groups'][0]['count']==1
+with server.connect() as c:
+    patched=f.metadata_change(c,{'id':ident,'patch':True,'metadata':{'publisher':'Local press'}})['record']
+    assert patched['title']=='Моя книга' and patched['tags']==['Алгебра','теория']
+    assert patched['collections']==[group] and patched['customCover']
+    assert patched['publisher']=='Local press'
 assert p.read_text()==source
 assert server.cover_for(ident)[1]=='image/png'
 assert server.ebook_state('Books/book.fb2')['title']=='Моя книга'
