@@ -53,7 +53,8 @@ async function paint(n,target,seq){
 }
 function maintainWindow(){if(mode!=='continuous'||!ready||rendering||!slots.length)return;const n=visiblePage(),want=new Set();for(let i=Math.max(1,n-3);i<=Math.min(doc.numPages,n+3);i++)want.add(i);
  for(const [i,j] of jobs)if(Math.abs(i-n)>5){cancelJob(j);jobs.delete(i);slots[i-1]?.replaceChildren(placeholder(i))}
- for(const i of painted)if(Math.abs(i-n)>5){slots[i-1]?.replaceChildren(placeholder(i));painted.delete(i)}
+ const selection=getSelection(),range=selection?.rangeCount&&!selection.isCollapsed?selection.getRangeAt(0):null;
+ for(const i of painted)if(Math.abs(i-n)>5&&!(range&&Math.abs(i-n)<=12&&range.intersectsNode(slots[i-1]))){slots[i-1]?.replaceChildren(placeholder(i));painted.delete(i)}
  // At most two simultaneous canvas renders; prioritize the visible page.
  for(const i of [...want].sort((a,b)=>Math.abs(a-n)-Math.abs(b-n)))if(jobs.size<2&&!jobs.has(i)&&!painted.has(i))paint(i,slots[i-1],generation).finally(()=>{if(mode==='continuous'&&ready)requestAnimationFrame(maintainWindow)});
 }
