@@ -1,5 +1,5 @@
 import {annotations} from '/annotations.mjs';
-import {previewDialog,attachLoupe,inWorkspace,workspaceVisible,workspaceNavigate,workspacePlan,workspaceMenu,connectWorkspace,readerPanelFocus} from '/reader-extras.mjs';
+import {previewDialog,attachLoupe,inWorkspace,workspaceVisible,workspaceNavigate,workspacePlan,workspaceMenu,connectWorkspace,readerPanelFocus,clearSearchHit,initialSearchQuery,revealSearchHit} from '/reader-extras.mjs';
 import {attachJumpHistory} from '/reader-history.mjs';
 import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 // Reflowable reader. Publication data is rendered as DOM text and allowlisted nodes.
@@ -109,7 +109,7 @@ function followLink(target,preview=false){
 
 }
 function openChapter(n,f=0,save=true){
- if(!info)return;n=clamp(Math.round(n),0,info.chapters.length-1);current=n;restoring=true;
+ if(!info)return;clearSearchHit();n=clamp(Math.round(n),0,info.chapters.length-1);current=n;restoring=true;
  article.dataset.annotationUnit=String(n);article.replaceChildren(node(info.chapters[n].tree));$('message').textContent='';ready=true;
  jumpOffset(f);update();if(save)requestAnimationFrame(()=>persist());
 }
@@ -187,10 +187,11 @@ async function quick(){
  q.oninput=draw;q.onkeydown=e=>{if(e.key==='Enter')list.querySelector('button')?.click()};draw();
  }catch(e){list.textContent=e.message}
 }
+function showSearchChapter(query){const found=revealSearchHit(article,query,stage);if(!found)$('saved').textContent='Раздел открыт; совпадение в отображаемом тексте не найдено.';return found}
 function search(){if(!ready)return;const p=openPanel('search','Поиск по тексту',true);if(!p)return;
  const q=element('input','','searchbox');q.type='search';q.placeholder='Слово или фраза';q.setAttribute('aria-label','Поисковый запрос');const list=element('div'),form=element('form','','inline-find'),find=button('Найти',()=>{});find.type='submit';find.onclick=null;form.append(q,find);p.append(form,list);q.focus();
  form.onsubmit=e=>{e.preventDefault();{list.replaceChildren();const phrase=q.value.trim().toLocaleLowerCase();if(!phrase)return;let count=0;
- for(let i=0;i<info.chapters.length&&count<100;i++){const text=textOf(info.chapters[i].tree).replace(/\s+/g,' '),at=text.toLocaleLowerCase().indexOf(phrase);if(at<0)continue;count++;const b=button('',()=>{jumpChapter(i,0);closePanel()},'result');const m=element('span','','meta');m.append(element('strong',info.chapters[i].title),element('small',text.slice(Math.max(0,at-45),at+phrase.length+90)));b.append(m);list.append(b)}
+ for(let i=0;i<info.chapters.length&&count<100;i++){const text=textOf(info.chapters[i].tree).replace(/\s+/g,' '),at=text.toLocaleLowerCase().indexOf(phrase);if(at<0)continue;count++;const b=button('',()=>{closePanel();jumpChapter(i,0,()=>showSearchChapter(phrase))},'result');const m=element('span','','meta');m.append(element('strong',info.chapters[i].title),element('small',text.slice(Math.max(0,at-45),at+phrase.length+90)));b.append(m);list.append(b)}
  if(!count)list.append(element('p','Ничего не найдено.'))}};
 }
 $('library').onclick=()=>navigate(null);$('identity').onclick=quick;$('appearanceBtn').onclick=appearance;$('readerTools').onclick=additionalTools;$('tocBtn').onclick=$('chapter').onclick=toc;
@@ -214,7 +215,7 @@ async function init(){
  $('title').textContent=info.title;$('author').textContent=info.author;document.title=info.title+' · Либра.';
  let t=info.theme;try{t=localStorage.getItem('libra-reader-theme')||t}catch{}theme(t);applyStyle();
  let sum=0;weights=info.chapters.map(c=>{const before=sum;sum+=c.weight;return before});total=Math.max(1,sum);
- const target=new URL(location.href).searchParams,at=target.get('at'),offset=target.get('offset');const jump=at!==null&&/^\d+$/.test(at);openChapter(jump?Number(at):info.position?.chapter||0,jump?(offset!==null&&Number.isFinite(Number(offset))?clamp(Number(offset),0,1):0):info.position?.offset||0);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));
+ const target=new URL(location.href).searchParams,at=target.get('at'),offset=target.get('offset');const jump=at!==null&&/^\d+$/.test(at);openChapter(jump?Number(at):info.position?.chapter||0,jump?(offset!==null&&Number.isFinite(Number(offset))?clamp(Number(offset),0,1):0):info.position?.offset||0);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));else if(initialSearchQuery()){await nextFrame();showSearchChapter(initialSearchQuery());update();await persist()}
  }catch(e){$('message').textContent='Не удалось открыть книгу: '+e.message;showControls(true)}
 }
 const annotationUI=annotations({

@@ -1,6 +1,6 @@
 import {annotations} from '/annotations.mjs';
 import {attachInk} from '/pdf-ink.mjs';
-import {previewDialog,attachLoupe,attachRegions,inWorkspace,workspaceVisible,workspaceNavigate,workspacePlan,workspaceMenu,connectWorkspace,readerPanelFocus} from '/reader-extras.mjs';
+import {previewDialog,attachLoupe,attachRegions,inWorkspace,workspaceVisible,workspaceNavigate,workspacePlan,workspaceMenu,connectWorkspace,readerPanelFocus,clearSearchHit,initialSearchQuery,revealSearchHit} from '/reader-extras.mjs';
 import {attachJumpHistory} from '/reader-history.mjs';
 import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 let pdfjs,info,doc,current=1,zoom='page',mode='single',generation=0,ready=false,queue=Promise.resolve(),pending=0,saveError=false,tab='toc',searchRun=0,bookmarkBusy=false;
@@ -20,7 +20,7 @@ const readingAction=()=>info.status==='В процессе'?'read':'position';
 function updatePage(n){current=n;syncMenuSlider(n,doc.numPages,1);$('menuPosition').textContent=n+' из '+doc.numPages+' стр.';$('page').value=n;$('total').textContent='/ '+doc.numPages;const pct=Math.round(n/doc.numPages*100);$('fill').style.width=(n/doc.numPages*100)+'%';$('percent').textContent=pct+'%';$('position').textContent=`${n}${mode==='spread'&&n<doc.numPages?'–'+(n+1):''} из ${doc.numPages}`;$('progress').setAttribute('aria-valuemax',doc.numPages);$('progress').setAttribute('aria-valuenow',n);updateChapter(n);$('prev').disabled=!ready||n<=1;$('next').disabled=!ready||n>=doc.numPages;showBookmark()}
 function changeTheme(t){if(!['white','light','dark','black'].includes(t))t='light';document.documentElement.dataset.theme=t;$('theme').textContent=t==='dark'?'☾':'☀';try{localStorage.setItem('libra-reader-theme',t)}catch{}}
 function cancelJob(job){job.cancelled=true;try{job.render?.cancel()}catch{}try{job.text?.cancel()}catch{}}
-function resetRender(keep=false){generation++;for(const j of jobs.values())cancelJob(j);jobs.clear();painted.clear();slots=[];clearTimeout(scrollTimer);clearTimeout(settleTimer);cancelAnimationFrame(scrollFrame);scrollFrame=0;ignoreScroll=false;if(!keep)sheet.replaceChildren();return generation}
+function resetRender(keep=false){clearSearchHit();generation++;for(const j of jobs.values())cancelJob(j);jobs.clear();painted.clear();slots=[];clearTimeout(scrollTimer);clearTimeout(settleTimer);cancelAnimationFrame(scrollFrame);scrollFrame=0;ignoreScroll=false;if(!keep)sheet.replaceChildren();return generation}
 function clamp(n){return Math.max(1,Math.min(doc.numPages,Math.round(Number(n)||1)))}
 function syncZoom(){
  const select=$('zoom');select.querySelector('[data-custom]')?.remove();
@@ -94,6 +94,19 @@ async function jumpPage(n,action=readingAction()){
   return !!root&&seq===generation&&current===n
  })
 }
+async function showSearchPage(n,query){
+ const seq=generation,end=Date.now()+5000;
+ while(Date.now()<end&&seq===generation&&current===n){
+  const layer=sheet.querySelector('.textLayer[data-annotation-unit="'+n+'"]');
+  if(layer&&painted.has(n)){
+   if(revealSearchHit(layer,query,stage))return true;
+   break
+  }
+  await new Promise(r=>setTimeout(r,60))
+ }
+ if(seq===generation&&current===n)statusText('Страница открыта; совпадение в отображаемом тексте не найдено.');
+ return false
+}
 async function pdfPageElement(n){
  const end=Date.now()+5000;
  while(Date.now()<end){const layer=sheet.querySelector('.textLayer[data-annotation-unit="'+n+'"]');if(layer)return layer.parentElement;await new Promise(r=>setTimeout(r,60))}
@@ -163,7 +176,7 @@ function maintainWindow(){if(mode!=='continuous'||!ready||rendering||!slots.leng
 }
 function jumpSlot(n){const el=slots[n-1];if(!el)return;stage.scrollTop+=el.getBoundingClientRect().top-stage.getBoundingClientRect().top-parseFloat(getComputedStyle(stage).paddingTop);}
 async function render(n,action='position',reset=true,rebuild=false){
- if(!doc)return;n=clamp(n);
+ if(!doc)return;n=clamp(n);clearSearchHit();
  if(mode==='continuous'&&slots.length&&!rebuild){ignoreScroll=true;updatePage(n);jumpSlot(n);maintainWindow();clearTimeout(settleTimer);settleTimer=setTimeout(()=>{ignoreScroll=false},180);persist(action);return}
  const wasReady=ready,seq=resetRender(true);rendering=true;requested=n;if(!wasReady){buttons(false);$('message').textContent='Загрузка страницы…';}
  if(mode==='continuous'){
@@ -800,7 +813,7 @@ function showBookmark(){const mark=info?.bookmarks?.find(b=>b.page===current),bu
 function drawBookmarks(){const list=$('marks');list.replaceChildren();if(!info.bookmarks?.length){const p=document.createElement('p');p.className='empty';p.textContent='Закладок пока нет.';list.append(p);return}for(const mark of info.bookmarks){const row=document.createElement('div');row.className='markrow';const go=document.createElement('button');go.textContent='Страница '+mark.page;go.onclick=()=>jumpPage(mark.page);const del=document.createElement('button');del.className='minor';del.innerHTML=icon('trash');del.title='Удалить';del.setAttribute('aria-label','Удалить закладку '+mark.page);del.onclick=()=>saveMark(mark.page,'remove','');row.append(go,del);list.append(row)}}
 async function saveMark(n,action,label){if(bookmarkBusy)return;bookmarkBusy=true;showBookmark();try{const result=await post('/api/reader-bookmark',{path,page:n,pages:doc.numPages,action,label});info.bookmarks=result.bookmarks;drawBookmarks();statusText(action==='put'?'Закладка сохранена':'Закладка удалена')}catch(e){statusText(e.message)}finally{bookmarkBusy=false;showBookmark()}}
 const normalized=s=>s.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
-async function searchText(){if(!doc)return;const q=normalized($('query').value);if(!q)return;const run=++searchRun;const list=$('results');list.replaceChildren();$('stopSearch').hidden=false;let count=0,scanned=0,fail=0;try{let ocrHits={};try{ocrHits=(await post('/api/ocr-search',{path,query:q})).hits}catch{}for(let n=1;n<=doc.numPages;n++){if(run!==searchRun)return;let text='';try{const p=await doc.getPage(n);const c=await p.getTextContent();text=normalized(c.items.map(i=>i.str||'').join(' '))}catch{fail++}if(run!==searchRun)return;scanned=n;let ix=text.indexOf(q);if(ix<0&&ocrHits[n]){text=ocrHits[n];ix=text.indexOf(q)}if(ix>=0){count++;const b=document.createElement('button'),title=document.createElement('strong'),excerpt=document.createElement('small');title.textContent='Страница '+n;excerpt.textContent=(ix>50?'…':'')+text.slice(Math.max(0,ix-50),ix+q.length+80)+(ix+q.length+80<text.length?'…':'');b.append(title,excerpt);b.onclick=()=>jumpPage(n);list.append(b)}$('searchStatus').textContent=`Проверено ${n} / ${doc.numPages} · найдено страниц: ${count}`;if(count>=200)break;if(n%4===0)await new Promise(r=>setTimeout(r,0))}if(run===searchRun)$('searchStatus').textContent=`Найдено страниц: ${count} · проверено ${scanned} / ${doc.numPages}`+(count>=200&&scanned<doc.numPages?' · лимит 200 результатов, уточни запрос':'')+(fail?` · ошибок: ${fail}`:'')+(!count?' · в сканах без текста поиск недоступен':'')}finally{if(run===searchRun)$('stopSearch').hidden=true}}
+async function searchText(){if(!doc)return;const q=normalized($('query').value);if(!q)return;const run=++searchRun;const list=$('results');list.replaceChildren();$('stopSearch').hidden=false;let count=0,scanned=0,fail=0;try{let ocrHits={};try{ocrHits=(await post('/api/ocr-search',{path,query:q})).hits}catch{}for(let n=1;n<=doc.numPages;n++){if(run!==searchRun)return;let text='';try{const p=await doc.getPage(n);const c=await p.getTextContent();text=normalized(c.items.map(i=>i.str||'').join(' '))}catch{fail++}if(run!==searchRun)return;scanned=n;let ix=text.indexOf(q);if(ix<0&&ocrHits[n]){text=ocrHits[n];ix=text.indexOf(q)}if(ix>=0){count++;const b=document.createElement('button'),title=document.createElement('strong'),excerpt=document.createElement('small');title.textContent='Страница '+n;excerpt.textContent=(ix>50?'…':'')+text.slice(Math.max(0,ix-50),ix+q.length+80)+(ix+q.length+80<text.length?'…':'');b.append(title,excerpt);b.onclick=async()=>{if(await jumpPage(n)){closeOutline();await showSearchPage(n,q)}};list.append(b)}$('searchStatus').textContent=`Проверено ${n} / ${doc.numPages} · найдено страниц: ${count}`;if(count>=200)break;if(n%4===0)await new Promise(r=>setTimeout(r,0))}if(run===searchRun)$('searchStatus').textContent=`Найдено страниц: ${count} · проверено ${scanned} / ${doc.numPages}`+(count>=200&&scanned<doc.numPages?' · лимит 200 результатов, уточни запрос':'')+(fail?` · ошибок: ${fail}`:'')+(!count?' · в сканах без текста поиск недоступен':'')}finally{if(run===searchRun)$('stopSearch').hidden=true}}
 $('searchForm').onsubmit=e=>{e.preventDefault();searchText()};$('stopSearch').onclick=()=>{searchRun++;$('stopSearch').hidden=true;$('searchStatus').textContent+=' · остановлено'};$('find').onclick=()=>openTab('search');document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>openTab(b.dataset.tab));
 $('bookmark').onclick=()=>{if(!ready||bookmarkBusy)return;const mark=info.bookmarks?.find(b=>b.page===current);saveMark(current,mark?'remove':'put','')};
 $('back').onclick=e=>{e.preventDefault();navigate(null)};
@@ -820,7 +833,7 @@ async function init(){buttons(false);$('external').disabled=true;try{
  pdfjs=await import('/pdfjs/build/pdf.mjs');pdfjs.GlobalWorkerOptions.workerSrc='/pdfjs/build/pdf.worker.mjs';
  const loading=pdfjs.getDocument({url:'/reader/document'+qs,cMapUrl:'/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdfjs/standard_fonts/',wasmUrl:'/pdfjs/wasm/',iccUrl:'/pdfjs/iccs/',disableAutoFetch:true,disableStream:true,rangeChunkSize:65536,isEvalSupported:false,enableHWA:false,enableWebGPU:false,disableWorkerRendering:true});
  loading.onPassword=(update,reason)=>{const password=prompt(reason===2?'Неверный пароль. Повтори ввод:':'Пароль PDF:');if(password===null){loading.destroy();return}update(password)};
- doc=await loading.promise;$('page').max=doc.numPages;if(doc.numPages>5000)mode='single';$('mode').value=mode;const target=new URL(location.href).searchParams,at=target.get('at');await render(clamp(at!==null&&/^\d+$/.test(at)?Number(at):info.page||1),'position',true,true);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));
+ doc=await loading.promise;$('page').max=doc.numPages;if(doc.numPages>5000)mode='single';$('mode').value=mode;const target=new URL(location.href).searchParams,at=target.get('at');await render(clamp(at!==null&&/^\d+$/.test(at)?Number(at):info.page||1),'position',true,true);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));else if(initialSearchQuery())await showSearchPage(current,initialSearchQuery());
  try{const outline=await doc.getOutline();if(outline?.length){hasNativeOutline=true;tocNodes(outline,$('toc'));indexChapters(outline)}else await loadGeneratedOutline()}catch{await loadGeneratedOutline()}
  }catch(e){$('message').textContent='Не удалось открыть PDF: '+e.message;statusText('Можно открыть файл во внешнем приложении.');showControls(true)}}
 

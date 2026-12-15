@@ -134,3 +134,41 @@ export function readerPanelFocus(stage){
  function clear(){origin=null}
  return {capture,enter,restore,clear}
 }
+
+/* Search ranges are ephemeral and never modify the selectable publication DOM. */
+export function clearSearchHit(){globalThis.CSS?.highlights?.delete('libra-search-hit')}
+export function initialSearchQuery(){const q=new URLSearchParams(location.hash.slice(1)).get('find')||'';return q.length<=300?q:''}
+function searchFold(s){return s.normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/ß/g,'ss').replace(/ς/g,'σ')}
+export function revealSearchHit(root,query,stage){
+ clearSearchHit();if(!root?.isConnected||!query||query.length>300||!globalThis.CSS?.highlights||!globalThis.Highlight)return false;
+ const needle=searchFold(query).replace(/\s+/gu,' ').trim();if(!needle)return false;
+ // Preserve real inline adjacency first; a second pass models extraction with spaces
+ // between PDF spans or ebook text nodes. Each normalized character maps to a DOM offset.
+ const nodes=[],walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node,total=0;
+ while(node=walker.nextNode()){if(!node.length)continue;total+=node.length;if(total>250000||nodes.length>=25000)return false;nodes.push(node)}
+ const pdf=root.classList.contains('textLayer'),block=n=>n.parentElement?.closest('p,h1,h2,h3,h4,h5,h6,li,dt,dd,td,th,div,section,blockquote,pre,figcaption');
+ for(const separated of pdf?[true]:[false,true]){
+  let body='',pendingSpace=null;const starts=[],ends=[];
+  function append(value,start,end){
+   if(/\s/u.test(value)){if(body.length&&!pendingSpace)pendingSpace={start,end};return}
+   if(pendingSpace){body+=' ';starts.push(pendingSpace.start);ends.push(pendingSpace.end);pendingSpace=null}
+   body+=value;for(let i=0;i<value.length;i++){starts.push(start);ends.push(end)}
+  }
+  for(const [index,n] of nodes.entries()){
+   if(index&&(separated||block(n)!==block(nodes[index-1])))append(' ',[nodes[index-1],nodes[index-1].length],[n,0]);
+   // Combining marks are folded together with their base character.
+   for(const part of n.data.matchAll(/\P{M}\p{M}*|\p{M}+/gu)){
+    const start=[n,part.index],end=[n,part.index+part[0].length];
+    for(const c of searchFold(part[0]))append(c,start,end)
+   }
+  }
+  const i=body.indexOf(needle);if(i<0)continue;
+  const range=new Range();range.setStart(...starts[i]);range.setEnd(...ends[i+needle.length-1]);
+  const rect=range.getBoundingClientRect();if(range.collapsed||(!rect.width&&!rect.height))continue;
+  const highlight=new Highlight(range);highlight.priority=5;CSS.highlights.set('libra-search-hit',highlight);
+  const r=stage.getBoundingClientRect();stage.scrollTop+=rect.top-r.top-stage.clientHeight*.35;
+  if(rect.left<r.left||rect.right>r.right)stage.scrollLeft+=rect.left-r.left-stage.clientWidth*.2;
+  return true
+ }
+ return false
+}

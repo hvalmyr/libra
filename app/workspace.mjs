@@ -89,8 +89,8 @@ function syncTheme(){try{const theme=localStorage.getItem('libra-reader-theme');
 syncTheme();window.addEventListener('storage',syncTheme);
 function readerURL(path,initial=false){
  const u=new URL(/\.(epub|fb2|fb2\.zip)$/i.test(path)?'/ebook':'/reader',location.origin);u.searchParams.set('path',path);u.searchParams.set('workspace','1');
- if(initial)for(const key of ['at','offset','annotation'])if(initialURL.searchParams.has(key))u.searchParams.set(key,initialURL.searchParams.get(key));
- return u.pathname+u.search
+ if(initial){for(const key of ['at','offset','annotation'])if(initialURL.searchParams.has(key))u.searchParams.set(key,initialURL.searchParams.get(key));const find=new URLSearchParams(initialURL.hash.slice(1)).get('find');if(find&&find.length<=300)u.hash=new URLSearchParams({find}).toString()}
+ return u.pathname+u.search+u.hash
 }
 function updateBar(){
  $('workspaceBar').hidden=opened.size>0&&!menuOpen;if(!menuOpen)closeOverflow();
@@ -111,7 +111,7 @@ function updateAddress(){
  document.title=record.title+' · Либра.';
  // Keep deep-link parameters for the original tab; switching does not navigate.
  const u=new URL(record.url,location.origin);u.searchParams.delete('workspace');
- if(location.pathname!==u.pathname||location.search!==u.search)history.replaceState(null,'',u.pathname+u.search)
+ if(location.pathname!==u.pathname||location.search!==u.search||location.hash)history.replaceState(null,'',u.pathname+u.search)
 }
 function visible(path){return path===primary||path===secondary}
 function notify(record){

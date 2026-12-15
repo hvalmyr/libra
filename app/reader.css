@@ -272,3 +272,7 @@ html[data-panel-side=right] .annotation-editor{margin:auto 18px auto auto}
 
 /* Very narrow windows: every book-specific action stays available in overflow. */
 @media(max-width:420px){.reader-workspace .workspace-tabs{min-width:60px}.reader-workspace .workspace-tools{gap:0}.workspace-primary-tools:empty{display:none}.reader-workspace .workspace-bar>.brand{padding-inline:3px}.reader-workspace .workspace-bar>.brand strong{font-size:13px}.reader-workspace .workspace-bar>.icon,.reader-workspace #workspaceMore{width:28px;min-width:28px;height:30px}.workspace-overflow:popover-open{max-width:min(220px,calc(100vw - 16px))}}
+
+/* Search is transient and visually distinct from saved annotations. */
+::highlight(libra-search-hit){background-color:#f2b84baa;text-decoration:underline 2px #a96600}
+@media(forced-colors:active){::highlight(libra-search-hit){background-color:Highlight;text-decoration:underline 2px HighlightText}}

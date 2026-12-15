@@ -458,10 +458,10 @@ function field(label,input){const wrap=el('label','');wrap.append(el('span','',l
 function textInput(label,value='',max=500){const i=el('input');i.type='text';i.value=value||'';i.maxLength=max;i.setAttribute('aria-label',label);return i}
 function selectField(label,values,value){const s=el('select');s.setAttribute('aria-label',label);for(const [v,t] of values){const o=el('option','',t);o.value=v;s.append(o)}s.value=value;return s}
 function errorLine(){const e=el('p','feature-feedback');e.setAttribute('role','status');return e}
-async function featureOpen(rel,unit,annotation,offset){
+async function featureOpen(rel,unit,annotation,offset,findQuery=''){
  await saveQueue;if(saveBlocked){notice('Сначала сохрани несохранённые данные.');return}
  const q=new URLSearchParams({path:rel});if(Number.isInteger(unit))q.set('at',String(unit));if(annotation)q.set('annotation',annotation);if(Number.isFinite(offset))q.set('offset',String(offset));
- location.href=(isEbook(rel)?'/ebook':'/reader')+'?'+q;
+ location.href=(isEbook(rel)?'/ebook':'/reader')+'?'+q+(findQuery?'#'+new URLSearchParams({find:findQuery.slice(0,300)}):'');
 }
 let metadataQueue=Promise.resolve();
 function editMetadata(r){
@@ -624,7 +624,7 @@ function renderTextSearch(out,current){
  build.onclick=()=>index(false);retry.onclick=()=>index(true);stop.onclick=()=>{indexStop=true;stop.disabled=true};
  let request=0;
  async function find(){const run=++request,query=q.value.trim();results.replaceChildren();if(!query){rememberTextSearch(q.value,false);feedback.textContent='Введите запрос.';return}rememberTextSearch(q.value,true);feedback.textContent='Поиск…';try{const r=await api('/api/text-search',{query});if(!current()||run!==request)return;feedback.textContent=r.hits.length?(r.more?'Первые 100 совпадений. Уточни запрос.':r.hits.length+' совпадений'):'Ничего не найдено в текущем индексе.';
- for(const a of r.hits){const card=el('article','search-hit'),b=control(a.title,'textbutton name');b.onclick=()=>featureOpen(a.path,a.unit);card.append(b,el('div','meta',[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · ')),el('p','',a.snippet));results.append(card)}}catch(e){if(current()&&run===request)feedback.textContent=e.message}}
+ for(const a of r.hits){const card=el('article','search-hit'),b=control(a.title,'textbutton name');b.onclick=()=>featureOpen(a.path,a.unit,null,null,query);card.append(b,el('div','meta',[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · ')),el('p','',a.snippet));results.append(card)}}catch(e){if(current()&&run===request)feedback.textContent=e.message}}
  search.onclick=find;q.oninput=()=>{request++;rememberTextSearch(q.value,false);results.replaceChildren();feedback.textContent=q.value.trim()?'Нажмите Enter для поиска.':''};q.onkeydown=e=>{if(e.key==='Enter')find()};info().catch(e=>{if(current())feedback.textContent=e.message});if(saved.submitted&&saved.query.trim())find();
 }
 
@@ -673,7 +673,7 @@ $('globalSearchForm').onsubmit=async e=>{
   addSection('notes','Блокнот',rows.slice(0,30),a=>result(a.title,[{note:'Заметка',quote:'Цитата',mark:'Закладка'}[a.kind],isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),[a.quote,a.note].filter(Boolean).join(' — ').slice(0,220),()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset)),rows.length>30)
  }).catch(error=>failure('notes','Блокнот',error)));
  if(scope==='all'||scope==='text')jobs.push(api('/api/text-search',{query:q}).then(r=>{
-  addSection('text','Текст книг · текущий индекс',r.hits.slice(0,30),a=>result(a.title,[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),a.snippet,()=>featureOpen(a.path,a.unit)),r.more||r.hits.length>30)
+  addSection('text','Текст книг · текущий индекс',r.hits.slice(0,30),a=>result(a.title,[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),a.snippet,()=>featureOpen(a.path,a.unit,null,null,q)),r.more||r.hits.length>30)
  }).catch(error=>failure('text','Текст книг',error)));
  await Promise.all(jobs);if(!current())return;
  statusLine.textContent=(limited?'Показано '+count:'Найдено '+count)+(errors?' · Не все области доступны':'')+((scope==='all'||scope==='text')?' · Текст: только проиндексированные книги.':'');
