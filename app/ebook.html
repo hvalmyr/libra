@@ -14,7 +14,7 @@
 <button class="icon" id="appearanceBtn" title="Вид чтения" aria-label="Вид чтения" data-glyph="sliders"></button>
 <button class="icon" id="statusBtn" title="Статус книги" aria-label="Статус книги" disabled></button>
 </div></header>
-<main id="stage" class="ebook-stage" tabindex="0" aria-label="Текст книги"><article id="text" class="ebook-text"></article><p id="message" role="status">Загрузка книги…</p></main>
+<main id="stage" aria-describedby="readerKeyboardHelp" class="ebook-stage" tabindex="0" aria-label="Текст книги"><article id="text" class="ebook-text"></article><p id="message" role="status">Загрузка книги…</p></main>
 <button class="edge prev" id="prev" title="Назад" aria-label="Назад" data-glyph="left" disabled></button>
 <button class="edge next" id="next" title="Вперёд" aria-label="Вперёд" data-glyph="right" disabled></button>
 <section class="reader-nav" id="readerNav" hidden aria-label="Навигация по книге">
@@ -25,5 +25,5 @@
 <div class="bottom"><button id="chapter" title="Оглавление">—</button><span id="saved" role="status"></span><button id="position" title="Прогресс чтения">0%</button></div>
 <div class="progress" id="progress" role="slider" tabindex="0" aria-label="Позиция в книге" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="fill"></span></div>
 <aside id="panel" class="popup" hidden><div class="pophead"><h2 id="panelTitle"></h2><button class="icon" id="close" aria-label="Закрыть" data-glyph="close"></button></div><div id="panelBody" class="ebook-panel-body"></div></aside>
-<div id="hint" class="hint">Нажмите на страницу, чтобы показать управление</div>
+<div id="hint" class="hint">Нажмите на страницу или Esc, чтобы показать управление</div><p id="readerKeyboardHelp" class="ui-sr-only">Escape — показать или скрыть управление. Стрелки влево и вправо — перелистывание. Ctrl+F — поиск в книге.</p>
 <script type="module" src="/ebook.mjs"></script></body></html>

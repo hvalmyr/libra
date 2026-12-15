@@ -50,7 +50,7 @@ function refreshTools(){
   }
  }
 }
-let primary=null,secondary=null,active=null,busy=false,pickMode='open',menuOpen=false,syncingMenu=false;
+let primary=null,secondary=null,active=null,busy=false,pickMode='open',menuOpen=false,syncingMenu=false,nextTabId=0;
 const initialURL=new URL(location.href);let initialPending=true;
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
 const button=(text,fn,cls='')=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n};
@@ -90,16 +90,17 @@ function notify(record){
  try{record.frame.contentWindow.dispatchEvent(new Event('libra-workspace-visibility'))}catch{}
 }
 function draw(){
+ const restoreTabFocus=tabs.contains(document.activeElement);
  tabs.replaceChildren();
  for(const record of opened.values()){
   const tab=el('div','','workspace-tab'),select=button(record.title,()=>selectTab(record.path),'workspace-tab-title');
-  select.setAttribute('role','tab');select.setAttribute('aria-selected',String(active===record.path));select.title=record.title;
-  const close=button('×',()=>closeTab(record.path),'workspace-tab-close');close.setAttribute('aria-label','Закрыть '+record.title);
+  tab.setAttribute('role','presentation');select.setAttribute('role','tab');select.setAttribute('aria-selected',String(active===record.path));select.setAttribute('aria-controls',record.frame.id);select.setAttribute('aria-keyshortcuts','Delete');select.tabIndex=active===record.path?0:-1;select.title=record.title;
+  const close=button('×',()=>closeTab(record.path),'workspace-tab-close');close.setAttribute('aria-label','Закрыть '+record.title);close.tabIndex=-1;
   select.disabled=close.disabled=busy;tab.append(select,close);tabs.append(tab);notify(record)
  }
  panes.classList.toggle('is-split',!!secondary);
  $('workspaceSplit').setAttribute('aria-pressed',String(!!secondary));$('workspaceSplit').setAttribute('aria-label',secondary?'Одна книга':'Две книги');$('workspaceSplit').title=secondary?'Вернуться к одной книге':'Открыть две книги рядом';
- $('workspaceSplit').disabled=busy||!primary;$('workspaceAdd').disabled=busy;$('workspaceLibrary').disabled=busy;syncMenu();refreshTools();updateAddress()
+ $('workspaceSplit').disabled=busy||!primary;$('workspaceAdd').disabled=busy;$('workspaceLibrary').disabled=busy;syncMenu();refreshTools();updateAddress();if(restoreTabFocus&&!busy)tabs.querySelector('[aria-selected=true]')?.focus({preventScroll:true})
 }
 function selectTab(path){
  if(busy||!opened.has(path))return;
@@ -111,7 +112,7 @@ function open(path,mode='open'){
  if(mode==='split'&&path===primary){status('Выбери другую книгу для второй панели.');return false}
  if(!opened.has(path)){
   if(opened.size>=maxTabs){status('Открыто 4 книги. Закрой одну из вкладок.');return false}
-  const book=books.get(path),frame=el('iframe'),url=readerURL(path,initialPending&&path===initialURL.searchParams.get('path'));initialPending=false;frame.title=book.title;frame.src=url;frame.allowFullscreen=true;
+  const book=books.get(path),frame=el('iframe'),url=readerURL(path,initialPending&&path===initialURL.searchParams.get('path'));initialPending=false;frame.id='workspace-book-'+(++nextTabId);frame.title=book.title;frame.src=url;frame.allowFullscreen=true;
   const record={path,title:book.title,frame,url};opened.set(path,record);
   frame.addEventListener('load',()=>{if(opened.get(path)===record){notify(record);syncMenu();refreshTools()}});panes.append(frame)
  }
@@ -139,7 +140,7 @@ async function prepare(record){
  }catch(e){status('Не удалось сохранить '+record.title+': '+e.message);return false}
 }
 async function closeTab(path){
- if(busy)return;const record=opened.get(path);if(!record)return;busy=true;draw();
+ if(busy)return;const record=opened.get(path);if(!record)return;const restoreFocus=tabs.contains(document.activeElement);busy=true;draw();
  try{
   if(!await prepare(record)){status('Сначала сохрани изменения в книге: '+record.title);return}
   record.frame.remove();opened.delete(path);
@@ -147,7 +148,7 @@ async function closeTab(path){
   if(primary===path){primary=secondary||opened.keys().next().value||null;secondary=null}
   if(!visible(active))active=primary;
   status()
- }finally{busy=false;draw()}
+ }finally{busy=false;draw();if(restoreFocus&&(document.activeElement===document.body||tabs.contains(document.activeElement)))(tabs.querySelector('[aria-selected=true]')||$('workspaceAdd')).focus({preventScroll:true})}
 }
 async function leave(){
  if(busy)return;busy=true;draw();
@@ -165,6 +166,7 @@ function drawPicker(){
 function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
 $('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};
 $('workspaceLibrary').onclick=leave;$('workspacePickerClose').onclick=()=>picker.close();query.oninput=drawPicker;
+tabs.addEventListener('keydown',event=>{const tab=event.target.closest('[role=tab]');if(!tab||busy||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;const paths=[...opened.keys()],i=[...tabs.querySelectorAll('[role=tab]')].indexOf(tab);if(i<0)return;let next;if(event.key==='ArrowRight')next=(i+1)%paths.length;else if(event.key==='ArrowLeft')next=(i+paths.length-1)%paths.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=paths.length-1;else if(event.key==='Delete'){event.preventDefault();closeTab(paths[i]);return}else return;event.preventDefault();selectTab(paths[next]);tabs.querySelector('[aria-selected=true]')?.focus({preventScroll:true})});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menuOpen&&!picker.open&&!busy){event.preventDefault();menuOpen=false;syncMenu();activeRecord()?.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})}});
 async function init(){
  try{

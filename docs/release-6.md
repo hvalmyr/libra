@@ -69,3 +69,7 @@ Manual checklist: run `library --doctor`, open the menu shortcut, open a real PD
 ## RC10 acceptance result
 
 All three RC10 jobs passed. Stable remains on HOLD: see `docs/rc10-acceptance-audit.md` for concrete safety findings and remaining acceptance gates. `tools/audit_history.py` provides a read-only heuristic history scan across fetched refs; it does not print matched secrets or constitute complete clearance.
+
+## RC11 UI foundation
+
+Shared interface tokens are loaded in both catalog and reader without a new runtime dependency. Paper theme secondary text is darker; controls have consistent focus colors, and the reading stage has a visible keyboard focus contour. Search preserves the selected catalog view. Navigation buttons remain stable across renders; themed date grids use one sequential tab stop, and reader tabs support arrows, Home/End and Delete. Dialogs have accessible names. Browser regression assertions cover these changes. Backup compatibility extends through RC10. This is the first UI/UX implementation slice, not a WCAG conformance claim; physical desktop and assistive-technology tests are still required. All stable publication gates apply to the exact candidate.
