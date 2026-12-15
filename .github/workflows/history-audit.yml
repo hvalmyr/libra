@@ -1,0 +1,21 @@
+name: Release history audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - tools/audit_history.py
+      - .github/workflows/history-audit.yml
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan reachable refs without printing secrets
+        run: python3 tools/audit_history.py

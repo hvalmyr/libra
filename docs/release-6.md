@@ -56,7 +56,7 @@ Evidence from RC9 (3fb5a016db553637314091d6d625302423c2edf1, Actions run 4960278
 
 ### Stable publication gates (all mandatory)
 
-- [ ] All three jobs succeed on the exact RC10 or subsequent candidate commit.
+- [x] All three jobs succeeded on RC10 (49603199162); re-run on the final candidate after security fixes.
 - [ ] On a physical supported Linux desktop, verify installation wizard and file picker dialogs, window chrome/grouping/geometry, Yomitan selection, update of an existing installation, and recovery from a user-data archive. Use disposable data or a verified backup.
 - [ ] Independently review installer/update/restore authorization, locking, rollback and power-loss behavior; resolve blocking findings. Same-process rollback is not a crash recovery guarantee.
 - [ ] Review complete repository history, including non-main refs, author metadata, paths, secrets and personal material. Automated history scan is a heuristic, not clearance. The repository is already public; if credentials are found, rotate them before considering history remediation.
@@ -65,3 +65,7 @@ Evidence from RC9 (3fb5a016db553637314091d6d625302423c2edf1, Actions run 4960278
 - [ ] Owner approves the exact stable commit, tag and release publication. No public visibility change is authorized by this candidate.
 
 Manual checklist: run `library --doctor`, open the menu shortcut, open a real PDF and select words with Yomitan, create a note and bookmark, close and reopen, export an archive to a new path, verify an independent restoration with a copy of the books, check `library --status` and `library --stop`. Do not test removal or destructive restoration against the only copy of user data.
+
+## RC10 acceptance result
+
+All three RC10 jobs passed. Stable remains on HOLD: see `docs/rc10-acceptance-audit.md` for concrete safety findings and remaining acceptance gates. `tools/audit_history.py` provides a read-only heuristic history scan across fetched refs; it does not print matched secrets or constitute complete clearance.
