@@ -171,7 +171,7 @@ svg{width:15px;height:15px}
 .calendar-weekday{text-align:center;color:var(--muted);font-size:11px;padding:4px 0}
 .calendar-day{min-width:0;min-height:56px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;padding:8px;border:1px solid var(--line);border-radius:5px;background:transparent;color:var(--text);font-variant-numeric:tabular-nums}
 .calendar-day.outside{color:var(--muted);background:color-mix(in srgb,var(--muted) 9%,transparent)}
-.calendar-day.month-alternate:not([aria-pressed=true]){background:color-mix(in srgb,var(--muted) 9%,transparent)}
+.calendar-day.month-alternate:not([aria-pressed=true]){background:color-mix(in srgb,var(--muted) 5%,transparent)}
 .calendar-day.today .calendar-number{font-weight:700;color:var(--accent)}
 .calendar-day[aria-pressed=true]{border-color:var(--accent);background:var(--active);opacity:1}
 .calendar-dots{display:flex;align-items:center;gap:3px;flex-wrap:wrap;min-height:8px;color:var(--muted);font-size:9px}
@@ -258,3 +258,28 @@ svg{width:15px;height:15px}
 .cycle-period .calendar-month{min-width:0}
 .cycle-period-grid .calendar-day{min-height:64px}
 @media(max-width:650px){.cycle-period-grid .calendar-day{min-height:48px}.cycle-period-grid .calendar-number{font-size:11px}.cycle-period{min-width:120px}}
+
+/* Cycle, quarter and year are mutually exclusive calendar views. */
+.cycle-summary-left{display:flex;align-items:center;gap:12px}
+.cycle-modes{display:flex;gap:2px;padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:7px}
+.cycle-mode{border:1px solid transparent;background:transparent;font-size:12px;padding:5px 10px}
+.cycle-mode[aria-pressed=true]{background:var(--active);border-color:var(--line)}
+.cycle-head{display:grid;grid-template-columns:32px minmax(0,1fr) 32px;width:100%;align-items:center}
+.cycle-head>.iconbtn:last-child{justify-self:end}
+.cycle-period .calendar-month{text-transform:none}
+.calendar-grid.quarter-period-grid{grid-template-columns:32px 32px repeat(7,minmax(0,1fr))}
+.quarter-period-grid .calendar-day{min-height:36px;padding:5px 7px;font-size:12px}
+.quarter-period-grid .quarter-group-start{margin-top:7px}
+.quarter-cycle-marker{grid-column:1;align-self:center;justify-self:center}
+.cycle-number{width:24px;height:24px;padding:0;border:1px solid transparent;border-radius:50%;background:var(--active);font-size:12px;justify-self:center;flex:none}
+.cycle-quarter{grid-template-columns:36px repeat(3,minmax(0,4fr)) minmax(25px,1fr);align-items:end;gap:9px}
+.cycle-quarter-link{padding:0 2px;height:30px;font-size:11px;background:transparent;border:1px solid transparent;color:var(--muted)}
+.cycle-year-block{min-width:0;display:grid;gap:4px;justify-items:stretch}
+.cycle-number-spacer{height:24px}
+.cycle-year-weeks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+.rest-block .cycle-year-weeks{grid-template-columns:1fr}
+.cycle-week{position:relative;overflow:hidden}
+.cycle-year-weeks .cycle-week:nth-child(n){margin-right:0}
+.cycle-progress{position:absolute;bottom:2px;left:3px;right:3px;height:2px;background:var(--line);border-radius:2px;overflow:hidden}
+.cycle-progress-fill{display:block;height:100%;background:var(--green)}
+@media(max-width:650px){.calendar-grid.quarter-period-grid{grid-template-columns:24px 23px repeat(7,minmax(0,1fr))}.quarter-period-grid .calendar-day{min-height:32px;padding:3px}.quarter-period-grid .calendar-number{font-size:10px}.cycle-quarter{grid-template-columns:26px repeat(3,minmax(0,4fr)) minmax(20px,1fr);gap:4px}.cycle-year-weeks{gap:2px}.cycle-week{font-size:10px}.cycle-mode{padding:4px 7px}.cycle-number{width:21px;height:21px}}

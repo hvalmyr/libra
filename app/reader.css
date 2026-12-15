@@ -189,3 +189,7 @@ html[data-panel-side=right] .annotation-editor{margin:auto 18px auto auto}
 .pdf-page .textLayer.ocr-layer{overflow:hidden}
 .pdf-internal-link{position:absolute;z-index:3;display:block;padding:0;border:1px solid transparent;background:transparent;border-radius:2px;cursor:pointer}
 .pdf-internal-link:hover,.pdf-internal-link:focus-visible{outline:none;border-color:var(--accent);background:#a99b6b22}
+
+/* Hover and keyboard focus highlight the entire quote action, including its palette. */
+.annotation-menu-row:hover,.annotation-menu-row:focus-within{background:var(--hover)}
+.annotation-menu-row>.annotation-action:hover{background:transparent}

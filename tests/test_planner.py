@@ -58,22 +58,28 @@ with server.connect() as c:
         code=r"""const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('app/views.js','utf8');
 const css=fs.readFileSync('app/styles.css','utf8');
-const start=source.indexOf('const cycleDayMs='),end=source.indexOf('let cycleOverview=',start);
+const start=source.indexOf('const cycleDayMs='),end=source.indexOf('let cycleMode=',start);
 assert(start>=0&&end>start);
 vm.runInNewContext(source.slice(start,end)+`
   for(let week=0;week<52;week++){
     const c=cycleInfo(cycleShift('2024-01-01',week*7),'2024-01-01');
-    assert.equal(cycleWeekText(c),week%13===12?'Rest':String(week%13%4+1));
+    assert.equal(cycleWeekText(c),String(week+1));
   }
-  assert.equal(cycleMonthAlternate('2024-01-31','2024-01-29'),false);
-  assert.equal(cycleMonthAlternate('2024-02-01','2024-01-29'),true);
-  assert.equal(cycleMonthAlternate('2025-01-01','2024-12-30'),true);
+  assert.equal(cycleMonthAlternate('2024-01-31'),false);
+  assert.equal(cycleMonthAlternate('2024-02-01'),true);
+  assert.equal(cycleMonthAlternate('2025-01-01'),false);
+  assert(cycleMonthBoundary('2024-02-29')&&cycleMonthBoundary('2024-03-01'));
+  assert(!cycleMonthBoundary('2024-03-04'));
+  for(let w=0;w<52;w++){const c=cycleInfo(cycleShift('2024-01-01',w*7),'2024-01-01');
+    const q=cyclePeriod(c,'2024-01-01','quarter'),y=cyclePeriod(c,'2024-01-01','year'),p=cyclePeriod(c,'2024-01-01','cycle');
+    assert.equal(q.start,cycleShift('2024-01-01',Math.floor(w/13)*91));assert.equal(q.weeks,13);assert.equal(y.weeks,52);assert.equal(p.weeks,w%13===12?1:4);
+  }
   assert.equal(cycleWeekText(null),'—');
   assert.equal(cycleWeekText(cycleInfo('2024-12-30','2024-01-01')),'1');
 `,{assert});
 assert(source.includes('cycleWeekText(ci)'));
 assert(source.includes("calendarCell(localDay(d),d.getMonth()!==month.getMonth())"));
-assert(source.includes("cell.classList.toggle('month-alternate',cycleMonthAlternate(iso,start))"));
+assert(source.includes("cell.classList.toggle('month-alternate',cycleMonthAlternate(iso))"));
 assert.match(css,/\.calendar-day\.outside\{[^}]*background:color-mix/);
 assert.match(css,/\.calendar-day\.month-alternate:not\(\[aria-pressed=true\]\)/);
 assert.match(css,/\.calendar-day\.month-alternate\.cycle-rest-day:not\(\[aria-pressed=true\]\)/);
