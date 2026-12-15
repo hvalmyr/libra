@@ -181,5 +181,5 @@ export function annotations(api){
  api.stage.addEventListener('scroll',hide,{passive:true});window.addEventListener('resize',hide);
  window.addEventListener('beforeunload',e=>{if(busy||editor){e.preventDefault();e.returnValue=''}});
  const observer=new MutationObserver(refresh);observer.observe(api.stage,{childList:true,subtree:true,characterData:true});
- return {load,refresh,notebook,hide,blocked:()=>busy||!!editor};
+ return {load,refresh,notebook,hide,openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor};
 }
