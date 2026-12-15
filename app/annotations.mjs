@@ -1,0 +1,185 @@
+// Shared annotation UI. CSS Custom Highlights leave the selectable text DOM intact.
+const COLORS={yellow:'#FFD675',coral:'#FF8676',blue:'#86E1FF',mint:'#75F1DA',gray:'#D3D3D3'};
+const LABELS={yellow:'Жёлтый',coral:'Коралловый',blue:'Голубой',mint:'Мятный',gray:'Серый'};
+const $=id=>document.getElementById(id);
+function el(tag,text='',cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
+function btn(text,fn,cls=''){const b=el('button',text,cls);b.type='button';b.onclick=fn;return b}
+function rangeAt(root,start,end){
+ const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n,offset=0,a=null,b=null;
+ while(n=w.nextNode()){
+   const next=offset+n.length;
+   if(!a&&start<next)a=[n,start-offset];
+   if(end<=next&&a){b=[n,end-offset];break}
+   offset=next;
+ }
+ if(!a||!b)return null;const r=new Range();r.setStart(...a);r.setEnd(...b);return r;
+}
+function locate(root,a){
+ const text=root.textContent;
+ if(text.slice(a.start,a.end)===a.quote)return rangeAt(root,a.start,a.end);
+ const i=text.indexOf(a.quote);if(i<0||text.indexOf(a.quote,i+1)>=0)return null;
+ return rangeAt(root,i,i+a.quote.length);
+}
+function palette(selected,change){
+ const p=el('div','','annotation-colors');
+ for(const [key,color] of Object.entries(COLORS)){
+   const b=btn('',()=>change(key),'annotation-color');b.style.background=color;b.title=LABELS[key];b.setAttribute('aria-label',LABELS[key]);b.setAttribute('aria-pressed',String(key===selected));b.dataset.color=key;p.append(b);
+ }
+ return p;
+}
+export function annotations(api){
+ const menu=el('div','','annotation-menu');menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label','Выделенный текст');document.body.append(menu);
+ let items=[],loaded=false,busy=false,active=null,lastColor='yellow',drawPanel=null,frame=0,painted=[],editor=null;
+ let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
+ function error(e){api.message(e instanceof Error?e.message:String(e))}
+ async function load(){
+   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;loaded=true;refresh();return true}
+   catch(e){error(e);return false}
+ }
+ function refresh(){
+   if(frame)return;frame=requestAnimationFrame(()=>{frame=0;paint()});
+ }
+ function paint(){
+   if(!enabled)return;
+   const groups=new Map();painted=[];
+   for(const kind of ['quote','note'])for(const color of Object.keys(COLORS))groups.set(kind+'-'+color,[]);
+   for(const root of api.roots()){
+     const unit=Number(root.dataset.annotationUnit);
+     if(!Number.isInteger(unit))continue;
+     for(const a of items){
+       if(a.unit!==unit)continue;
+       const range=locate(root,a);if(!range)continue;
+       groups.get(a.kind+'-'+a.color).push(range);painted.push({a,range});
+     }
+   }
+   for(const [key,ranges] of groups){const h=new Highlight(...ranges);h.priority=key.startsWith('note')?2:1;CSS.highlights.set('libra-'+key,h)}
+ }
+ function hide(){menu.hidden=true;active=null}
+ function selection(){
+   const s=getSelection();if(!s||s.rangeCount!==1||s.isCollapsed)return null;
+   const r=s.getRangeAt(0);const roots=api.roots();
+   const root=roots.find(x=>x.contains(r.startContainer)&&x.contains(r.endContainer));
+   if(!root)return null;
+   const prefix=new Range();prefix.selectNodeContents(root);prefix.setEnd(r.startContainer,r.startOffset);
+   const start=prefix.toString().length,quote=r.toString(),end=start+quote.length;
+   if(!quote.trim()||quote.length>4000||root.textContent.slice(start,end)!==quote)return null;
+   return {id:crypto.randomUUID(),unit:Number(root.dataset.annotationUnit),start,end,quote,kind:'quote',color:lastColor,note:'',range:r.cloneRange()};
+ }
+ function positionMenu(range){
+   const b=range.getBoundingClientRect();menu.hidden=false;
+   const width=menu.offsetWidth,height=menu.offsetHeight;
+   menu.style.left=Math.max(8,Math.min(innerWidth-width-8,b.left+(b.width-width)/2))+'px';
+   menu.style.top=Math.max(8,Math.min(innerHeight-height-8,b.bottom+8+height<=innerHeight?b.bottom+8:b.top-height-8))+'px';
+ }
+ function showSelection(){
+   if(!loaded||busy||editor)return;const a=selection();if(!a){hide();return}
+   if(!enabled){error('Для разметки нужен браузер с CSS Custom Highlights');return}active=a;menu.replaceChildren();
+   const first=el('div','','annotation-menu-row');
+   first.append(btn('Цитата',()=>commitSelection('quote'),'annotation-action'),palette(a.color,c=>{lastColor=c;commitSelection('quote',c)}),el('kbd','Q'));
+   menu.append(first,action('Заметка','N',()=>commitSelection('note')),action('Копировать','C',async()=>{try{await navigator.clipboard.writeText(a.quote);hide()}catch(e){error(e)}}));
+   positionMenu(a.range);
+ }
+ function action(label,key,fn){const b=btn('',fn,'annotation-menu-row annotation-action');b.append(el('span',label),el('kbd',key));return b}
+ // Preserve the text selection when a mouse clicks a palette or a menu action.
+ menu.addEventListener('pointerdown',e=>e.preventDefault());
+ async function save(a,operation='put'){
+   if(busy)throw Error('Предыдущая запись ещё сохраняется');
+   busy=true;
+   try{
+     const payload={path:api.path,action:operation,id:a.id};
+     if(operation==='put')for(const k of ['unit','start','end','quote','kind','color','note'])payload[k]=a[k];
+     const result=await api.post('/api/annotation',payload);items=result.annotations;refresh();drawPanel?.();
+   }finally{busy=false}
+ }
+ function commitSelection(kind,color){
+   const a=active;if(!a||busy)return;
+   a.kind=kind;a.color=color||a.color;hide();getSelection()?.removeAllRanges();
+   if(kind==='note')edit(a);else save(a).catch(error);
+ }
+ function edit(a){
+   if(editor||busy)return;hide();const draft={...a};
+   const dialog=el('dialog','','annotation-editor');editor=dialog;
+   const head=el('div','','annotation-editor-head');
+   const close=btn('×',()=>finish(),'annotation-close');close.setAttribute('aria-label','Закрыть и сохранить');
+   head.append(el('h2',a.kind==='quote'?'Цитата':'Заметка'),close);dialog.append(head);
+   const quote=el('blockquote',a.quote,'annotation-quote');quote.style.borderLeftColor=COLORS[draft.color];dialog.append(quote);
+   const input=el('textarea');input.placeholder='Ваш комментарий…';input.setAttribute('aria-label','Комментарий к цитате');input.maxLength=10000;input.value=a.note||'';dialog.append(input);
+   const p=palette(draft.color,c=>{draft.color=c;quote.style.borderLeftColor=COLORS[c];p.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.color===c)))});
+   const foot=el('div','','annotation-editor-foot');const meta=el('span',api.label(a.unit));foot.append(meta,p);dialog.append(foot);
+   const feedback=el('p','','annotation-feedback');feedback.setAttribute('role','status');dialog.append(feedback);
+   const cancel=btn('Отменить изменения',()=>dismiss(),'annotation-cancel');dialog.append(cancel);
+   let finishing=false;
+   function dismiss(){dialog.close();dialog.remove();editor=null}
+   async function finish(){
+     if(finishing)return;finishing=true;close.disabled=cancel.disabled=true;input.disabled=true;p.querySelectorAll('button').forEach(b=>b.disabled=true);
+     draft.kind=a.kind==='quote'&&!input.value.trim()?'quote':'note';draft.note=draft.kind==='quote'?'':input.value;
+     try{await save(draft);lastColor=draft.color;dismiss()}
+     catch(e){feedback.textContent=e.message;finishing=false;close.disabled=cancel.disabled=input.disabled=false;p.querySelectorAll('button').forEach(b=>b.disabled=false)}
+   }
+   dialog.addEventListener('cancel',e=>{e.preventDefault();finish()});
+   document.body.append(dialog);dialog.showModal();input.focus();
+ }
+ async function jump(a){
+   api.closePanel();hide();await api.go(a.unit);
+   const end=Date.now()+7000;
+   while(Date.now()<end){
+     const root=api.roots().find(r=>Number(r.dataset.annotationUnit)===a.unit);
+     if(root){const r=locate(root,a);if(r){const box=r.getBoundingClientRect(),stage=api.stage.getBoundingClientRect();api.stage.scrollTop+=box.top-stage.top-stage.height*.35;api.stage.scrollLeft+=Math.min(0,box.left-stage.left);refresh();return}}
+     await new Promise(resolve=>setTimeout(resolve,80));
+   }
+   error('Фрагмент не найден в текущей версии книги');
+ }
+ function notebook(){
+   const p=api.openPanel();if(!p)return;
+   if(!loaded){p.append(el('p','Блокнот загружается…'));load().then(ok=>{if(ok&&p.isConnected){api.closePanel();notebook()}else if(p.isConnected)p.textContent='Не удалось загрузить блокнот. Откройте его повторно.'});return}
+   const head=el('div','','notebook-head');const q=el('input','','searchbox');q.type='search';q.placeholder='Поиск по блокноту';q.setAttribute('aria-label','Поиск по блокноту');
+   let selectedColor='';
+   const colors=el('div','','notebook-color-filter');colors.setAttribute('aria-label','Фильтр по цвету');
+   const all=btn('Все',()=>{selectedColor='';draw()},'notebook-all-colors');all.title='Все цвета';all.dataset.color='';
+   colors.append(all,palette('',c=>{selectedColor=c;draw()}));
+   const tabs=el('div','','notebook-tabs'),list=el('div','','notebook-list');head.append(q,colors,tabs);p.append(head,list);
+   let tab='quote';if(!items.some(x=>x.kind==='quote')&&items.some(x=>x.kind==='note'))tab='note';
+   function draw(){
+     if(!list.isConnected){drawPanel=null;return}
+     tabs.replaceChildren();list.replaceChildren();
+     for(const [k,t,count] of [['quote','Цитаты',items.filter(a=>a.kind==='quote').length],['note','Заметки',items.filter(a=>a.kind==='note').length],['marks','Закладки',api.marks().length]]){
+       const b=btn(t+' '+count,()=>{tab=k;draw()});b.setAttribute('aria-pressed',String(tab===k));tabs.append(b);
+     }
+     colors.querySelectorAll('button').forEach(b=>{b.disabled=tab==='marks';b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor))});const query=q.value.trim().toLocaleLowerCase();
+     if(tab==='marks'){
+       for(const mark of api.marks()){
+         const label=api.markLabel(mark);if(!label.toLocaleLowerCase().includes(query))continue;
+         const card=el('div','','notebook-card');card.append(btn(label,()=>{api.closePanel();api.goMark(mark)},'notebook-open'),btn('Удалить',async()=>{try{await api.removeMark(mark);draw()}catch(e){error(e)}},'notebook-action'));list.append(card);
+       }
+     }else for(const a of items){
+       if(a.kind!==tab||selectedColor&&selectedColor!==a.color||!(a.quote+' '+a.note+' '+api.label(a.unit)).toLocaleLowerCase().includes(query))continue;
+       const card=el('div','','notebook-card');const text=btn(a.quote,()=>jump(a),'notebook-open annotation-quote');text.style.borderLeftColor=COLORS[a.color];card.append(text);
+       if(a.note)card.append(el('p',a.note,'notebook-note'));
+       const footer=el('div','','notebook-footer');footer.append(el('span',api.label(a.unit)+' · '+new Date(a.updated).toLocaleDateString('ru-RU')));
+       footer.append(btn('Изменить',()=>edit(a),'notebook-action'),btn('Удалить',async()=>{try{await save(a,'remove')}catch(e){error(e)}},'notebook-action'));
+       card.append(footer);list.append(card);
+     }
+     if(!list.childElementCount)list.append(el('p','Нет записей','empty'));
+   }
+   q.oninput=draw;drawPanel=draw;draw();
+ }
+ // Do not intercept modified clicks or Yomitan lookup gestures.
+ api.stage.addEventListener('pointerup',e=>{if(e.button===0&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey)setTimeout(showSelection,0)});
+ api.stage.addEventListener('click',e=>{
+   if(e.button!==0||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||getSelection()?.toString().trim())return;
+   const hit=painted.find(({range})=>[...range.getClientRects()].some(r=>e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom));
+   if(hit){e.stopImmediatePropagation();edit(hit.a)}
+ },true);
+ document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))hide()},true);
+ document.addEventListener('keydown',e=>{
+   if(editor){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();editor.querySelector('.annotation-close').click()}return}
+   if(e.key==='Escape'&&!menu.hidden){e.preventDefault();e.stopImmediatePropagation();hide();return}
+   if(e.shiftKey&&e.key.startsWith('Arrow'))setTimeout(showSelection,0);
+   if(menu.hidden||!active||e.ctrlKey||e.altKey||e.metaKey||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+   const k=e.key.toLowerCase();if(k==='q'||k==='n'||k==='c'){e.preventDefault();e.stopImmediatePropagation();if(k==='c'){navigator.clipboard.writeText(active.quote).then(hide).catch(error)}else commitSelection(k==='q'?'quote':'note')}
+ },true);
+ api.stage.addEventListener('scroll',hide,{passive:true});window.addEventListener('resize',hide);
+ window.addEventListener('beforeunload',e=>{if(busy||editor){e.preventDefault();e.returnValue=''}});
+ const observer=new MutationObserver(refresh);observer.observe(api.stage,{childList:true,subtree:true,characterData:true});
+ return {load,refresh,notebook,hide,blocked:()=>busy||!!editor};
+}

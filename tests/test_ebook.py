@@ -152,13 +152,13 @@ finally:
                 c.execute('CREATE TABLE sentinel(value TEXT)');c.execute("INSERT INTO sentinel VALUES('preserved')")
             env={**os.environ,'HOME':str(home),'XDG_DATA_HOME':str(home/'data'),'XDG_STATE_HOME':str(home/'state'),'XDG_CONFIG_HOME':str(home/'config')}
             subprocess.run([sys.executable,str(ROOT/'deploy.py')],env=env,check=True)
-            for n in ('ebook.py','ebook.html','ebook.mjs'):
+            for n in ('ebook.py','ebook.html','ebook.mjs','annotations.mjs'):
                 self.assertEqual((app/n).read_bytes(),(ROOT/'app'/n).read_bytes())
             with sqlite3.connect(state/'library.sqlite3') as c:
                 self.assertEqual(c.execute('SELECT value FROM sentinel').fetchone()[0],'preserved')
                 self.assertEqual(c.execute('SELECT count(*) FROM ebook_positions').fetchone()[0],0)
             receipt=json.loads((state/'git-deployment.json').read_text())
-            self.assertEqual(receipt['version'],'4.5.0')
+            self.assertEqual(receipt['version'],(ROOT/'VERSION').read_text().strip())
             self.assertIn('ebook.py',receipt['hashes'])
             backups=list((state/'backups').glob('git-*'))
             self.assertEqual(len(backups),1)

@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **4.5.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **4.6.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -20,6 +20,10 @@ library --update
 This requires a clean checkout of `main` and the official `hvalmyr/libra` origin. It fetches and fast-forwards only, then deploys. Close old browser tabs before updating. If deployment fails, the checkout stays updated and you can retry after resolving the reported issue. Manual `git pull --ff-only && python3 deploy.py` remains supported.
 
 Close the app's old browser tabs before deployment. `deploy.py` checks the installed code, takes a consistent SQLite backup, stops only the existing Library server, and copies tracked application files into XDG_DATA_HOME (default `~/.local/share/library`). It installs the tracked launcher at `~/.local/bin/library` and records the checkout location in the deployment receipt. Modified launchers are rejected rather than overwritten. User data and PDF.js are never committed. Unmodified installations of 4.3.1 and 4.3.2 can be adopted; the existing launcher must match the known source or be absent.
+
+## Annotations
+
+Select text within a PDF page or EPUB/FB2 chapter, then choose Quote (Q), Note (N), a palette color or Copy (C). Quotes use a translucent fill, notes a colored underline. Close the note editor to save; Cancel discards the draft. The notebook combines quotes, notes and existing bookmarks with search and color filters. Annotations are stored in SQLite using text offsets and exact quotes, never screen coordinates or changes to the source files. A unique text match is used as a fallback; ambiguous or missing matches are not silently attached. Requires Chromium CSS Custom Highlights; scanned PDFs without a text layer cannot be annotated. Existing ebook bookmarks remain one per chapter. No cloud, publishing or translation integration is added.
 
 ## Reading formats
 
