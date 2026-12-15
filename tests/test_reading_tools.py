@@ -454,3 +454,50 @@ with patch.object(server,'reader_file',return_value=(p,None)),patch.object(serve
     assert pace=={'ms':10000,'fraction':.05,'moves':1},pace
     assert p.read_bytes()==b'PDF'
 """)
+
+
+    @unittest.skipUnless(shutil.which('node'),'node required')
+    def test_study_latex_and_anki_export(self):
+        code=r"""import assert from 'node:assert/strict';
+import {textToLatex,ankiTSV} from './app/study-tools.mjs';
+assert.equal(textToLatex('x² + α ≤ ∞').latex,'x^{2} + \\alpha  \\le  \\infty');
+assert.equal(textToLatex('a₁₂').latex,'a_{12}');
+assert(textToLatex('√x/y').warnings.length>=2);
+const t=ankiTSV([{front:'A\tB "C"',back:'Line 1\nLine 2'}]);
+assert(t.startsWith('#separator:Tab\n#html:false\n#columns:Front\tBack\n'));
+assert(t.endsWith('"A\tB ""C"""\t"Line 1\nLine 2"\n'));
+"""
+        subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)
+
+    def test_study_entries_and_links(self):
+        self.execute(r"""import server,study_tools,os,uuid
+from pathlib import Path
+from unittest.mock import patch
+p=Path(os.environ['TEST_ROOT'])/'book.pdf';p.write_bytes(b'PDF')
+sig=server.features.file_signature(p.stat())
+ident=str(uuid.uuid4());a=str(uuid.uuid4());b=str(uuid.uuid4())
+with patch.object(server,'reader_file',return_value=(p,None)):
+    obj={'path':'Books/book.pdf','signature':sig}
+    def req(action,**extra):return server.study_request({**obj,'action':action,**extra})
+    data={'id':ident,'kind':'card','unit':1,'source':'source','front':'Question','back':'Answer'}
+    record=req('put',expected=None,**data)['entries'][0]
+    assert record['front']=='Question' and record['signature']==sig
+    try:req('put',expected=None,**data)
+    except server.Conflict:pass
+    else:raise AssertionError('stale overwrite')
+    record=req('put',expected=record['revision'],**{**data,'back':'New answer'})['entries'][0]
+    assert req('get')['entries']==[record]
+    assert req('remove',expected=record['revision'],id=ident)['entries']==[]
+    for i,rel in [(a,'Books/book.pdf'),(b,'Books/second.pdf')]:
+        server.annotation_change({'path':rel,'action':'put','id':i,'unit':1,'start':0,'end':4,'quote':'test','kind':'note','color':'yellow','note':'note'})
+    with server.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        study_tools.change_link(c,'path:Books/book.pdf',a,'path:Books/second.pdf',b,'link')
+        assert study_tools.links(c,'path:Books/book.pdf',a)=={('path:Books/second.pdf',b)}
+        assert study_tools.links(c,'path:Books/second.pdf',b)=={('path:Books/book.pdf',a)}
+        study_tools.change_link(c,'path:Books/second.pdf',b,'path:Books/book.pdf',a,'link')
+        assert c.execute('SELECT count(*) FROM study_links').fetchone()[0]==1
+    server.annotation_change({'path':'Books/book.pdf','action':'remove','id':a})
+    with server.connect() as c:assert not study_tools.links(c,'path:Books/second.pdf',b)
+    assert p.read_bytes()==b'PDF'
+""")

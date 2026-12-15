@@ -1,4 +1,5 @@
 // Shared annotation UI. CSS Custom Highlights leave the selectable text DOM intact.
+import {studyTools} from '/study-tools.mjs';
 const COLORS={yellow:'#FFD675',coral:'#FF8676',blue:'#86E1FF',mint:'#75F1DA',gray:'#D3D3D3'};
 const LABELS={yellow:'Жёлтый',coral:'Коралловый',blue:'Голубой',mint:'Мятный',gray:'Серый'};
 const $=id=>document.getElementById(id);
@@ -32,6 +33,7 @@ export function annotations(api){
  const menu=el('div','','annotation-menu');menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label','Выделенный текст');document.body.append(menu);
  let items=[],markNotes=[],loaded=false,busy=false,active=null,lastColor='yellow',drawPanel=null,frame=0,painted=[],editor=null;
  let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
+ const study=studyTools(api);
  function error(e){api.message(e instanceof Error?e.message:String(e))}
  async function load(){
    try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;markNotes=data.bookmarkNotes||[];loaded=true;document.body.dataset.annotationsReady='true';refresh();return true}
@@ -87,6 +89,7 @@ export function annotations(api){
    const first=el('div','','annotation-menu-row');
    first.append(btn('Цитата',()=>commitSelection('quote'),'annotation-action'),palette(a.color,c=>{lastColor=c;commitSelection('quote',c)}),el('kbd','Q'));
    menu.append(first,action('Заметка','N',()=>commitSelection('note')),action('Копировать','C',async()=>{try{await navigator.clipboard.writeText(a.quote);hide()}catch(e){error(e)}}));
+   if(api.signature){const use=fn=>{hide();getSelection()?.removeAllRanges();fn()};menu.append(action('Формула → LaTeX','',()=>use(()=>study.formula(a.quote))),action('В словарь','',()=>use(()=>study.edit('term',a))),action('Карточка Anki / самопроверка','',()=>use(()=>study.edit('card',a))))}
    positionMenu(a.range);
  }
  function action(label,key,fn){const b=btn('',fn,'annotation-menu-row annotation-action');b.append(el('span',label),el('kbd',key));return b}
@@ -150,6 +153,7 @@ export function annotations(api){
    const all=btn('Все',()=>{selectedColor='';draw()},'notebook-all-colors');all.title='Все цвета';all.dataset.color='';
    colors.append(all,palette('',c=>{selectedColor=c;draw()}));
    const tabs=el('div','','notebook-tabs'),list=el('div','','notebook-list');head.append(q,colors,tabs);p.append(head,list);
+   if(api.signature)head.append(btn('Учёба',()=>{api.closePanel();const target=api.openStudy();if(target)study.panel(target)},'study-tool-button'));
    let tab='quote';if(!items.some(x=>x.kind==='quote'))tab=items.some(x=>x.kind==='note')?'note':api.marks().length?'marks':'quote';
    function draw(){
      if(!list.isConnected){drawPanel=null;return}
@@ -171,6 +175,7 @@ export function annotations(api){
        if(a.note)card.append(el('p',a.note,'notebook-note'));
        const footer=el('div','','notebook-footer');footer.append(el('span',api.label(a.unit)+' · '+dateTime(a.updated)));
        footer.append(btn('Изменить',()=>edit(a),'notebook-action'),btn('Удалить',async()=>{try{await save(a,'remove')}catch(e){error(e)}},'notebook-action'));
+       if(api.signature)footer.append(btn('Связи',()=>study.links(a,id=>jump(items.find(x=>x.id===id)||a)),'notebook-action'));
        card.append(footer);list.append(card);
      }
      if(!list.childElementCount)list.append(el('p','Нет записей','empty'));
@@ -193,7 +198,7 @@ export function annotations(api){
    const k=e.key.toLowerCase();if(k==='q'||k==='n'||k==='c'){e.preventDefault();e.stopImmediatePropagation();if(k==='c'){navigator.clipboard.writeText(active.quote).then(hide).catch(error)}else commitSelection(k==='q'?'quote':'note')}
  },true);
  api.stage.addEventListener('scroll',hide,{passive:true});window.addEventListener('resize',hide);
- window.addEventListener('beforeunload',e=>{if(busy||editor){e.preventDefault();e.returnValue=''}});
+ window.addEventListener('beforeunload',e=>{if(busy||editor||study.blocked()){e.preventDefault();e.returnValue=''}});
  const observer=new MutationObserver(refresh);observer.observe(api.stage,{childList:true,subtree:true,characterData:true});
- return {load,refresh,notebook,hide,openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor};
+ return {load,refresh,notebook,hide,study:()=>{const p=api.openStudy();if(p)study.panel(p)},formula:()=>study.formula(''),openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor||study.blocked()};
 }

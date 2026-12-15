@@ -131,7 +131,7 @@ function choices(parent,label,options,selected,fn){
  for(const [v,t] of options){const b=button(t,()=>{fn(v);row.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))});b.setAttribute('aria-pressed',String(v===selected));row.append(b)}parent.append(row);
 }
 function appearance(){
- const p=openPanel('appearance','Вид чтения');if(!p)return;p.append(button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));
+ const p=openPanel('appearance','Вид чтения');if(!p)return;p.append(button('Учёба',()=>annotationUI.study(),'outline-tool'),button('Ввести формулу LaTeX',()=>annotationUI.formula(),'outline-tool'),button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));
  choices(p,'Тема',[['white','Белая'],['light','Бумага'],['dark','Чернила'],['black','Чёрная']],document.documentElement.dataset.theme,theme);
  choices(p,'Шрифт',[['serif','Антиква'],['sans','Гротеск'],['mono','Моно']],prefs.font,v=>layoutChange(()=>prefs.font=v));
  choices(p,'Межстрочный интервал',[[1.35,'Плотно'],[1.6,'Обычно'],[1.9,'Свободно']],prefs.leading,v=>layoutChange(()=>prefs.leading=v));
@@ -212,7 +212,7 @@ async function init(){
  }catch(e){$('message').textContent='Не удалось открыть книгу: '+e.message;showControls(true)}
 }
 const annotationUI=annotations({
- path,stage,roots:()=>ready?[article]:[],post,
+ path,stage,signature:()=>info?.sourceSignature,unit:()=>current,jumpUnit:n=>{closePanel();jumpChapter(n)},openStudy:()=>ready?openPanel('study','Учёба',true):null,roots:()=>ready?[article]:[],post,
  message:s=>$('saved').textContent=s,
  go:n=>openChapter(n,0),travel:fn=>jumpHistory.jump(fn),label:n=>info?.chapters[n]?.title||'Раздел '+(n+1),
  marks:()=>info?.bookmarks||[],

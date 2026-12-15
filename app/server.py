@@ -12,6 +12,7 @@ from ebook import ebook_path, read_book, MAX_CHAPTERS
 import library_features as features
 import outline_ai, signal
 import reading_stats
+import study_tools
 
 def xdg(k, fallback):
     p=Path(os.environ.get(k,'') or Path.home()/fallback)
@@ -52,6 +53,7 @@ def connect():
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
         c.executescript(features.SCHEMA)
         c.executescript(reading_stats.SCHEMA)
+        c.executescript(study_tools.SCHEMA)
         c.executescript("""BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS ebook_marks_v2(id TEXT NOT NULL,chapter INTEGER NOT NULL,position INTEGER NOT NULL,created INTEGER NOT NULL,note TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL,PRIMARY KEY(id,chapter,position));
         INSERT OR IGNORE INTO ebook_marks_v2
@@ -526,6 +528,36 @@ def annotation_state(rel):
     key,_,is_ebook=annotation_book(rel)
     with connect() as c:return {'annotations':annotation_list(c,key),'bookmarkNotes':bookmark_notes(c,key,is_ebook)}
 
+def study_request(obj):
+    rel=obj.get('path');key,row,is_ebook=annotation_book(rel)
+    p,_=reader_file(rel,ebook=is_ebook);signature=features.file_signature(p.stat())
+    action=obj.get('action')
+    if obj.get('signature')!=signature:raise ValueError('Книга изменилась. Открой её заново.')
+    target=None
+    if action in ('link','unlink'):
+        target_rel=obj.get('target_path');target,target_row,_=annotation_book(target_rel)
+    with connect() as c:
+        if action in ('put','remove','link','unlink'):c.execute('BEGIN IMMEDIATE')
+        confirm_ebook(c,rel,row,key)
+        if features.file_signature(p.stat())!=signature:raise ValueError('Книга изменилась')
+        if action in ('get','put','remove'):
+            return study_tools.mutate(c,key,signature,is_ebook,obj,Conflict)
+        if action not in ('links','search','link','unlink'):raise ValueError('Неизвестная операция')
+        ident=obj.get('id');study_tools.require_note(c,key,ident)
+        if target is not None:
+            confirm_ebook(c,target_rel,target_row,target)
+            study_tools.change_link(c,key,ident,target,obj.get('target_id'),action)
+        linked=study_tools.links(c,key,ident)
+        # Resolve current paths via the same index as the global notebook.
+        candidates=[r for r in features.notebook(c) if r.get('kind') in ('note','quote')]
+        def public(r):
+            return {k:r[k] for k in ('path','title','id','unit','quote','note','kind')}
+        result={'links':[public(r) for r in candidates if (r['book'],r['id']) in linked]}
+        if action=='search':
+            q=study_tools.clean(obj.get('query',''),200).casefold()
+            result['matches']=[public(r) for r in candidates if (r['book'],r['id'])!=(key,ident) and (r['book'],r['id']) not in linked and q in (r['title']+' '+r['quote']+' '+r['note']).casefold()][:50]
+        return result
+
 def bookmark_notes(c,key,is_ebook=False):
     if is_ebook:return [dict(r) for r in c.execute("SELECT chapter AS unit,position/1000000.0 AS offset,note,updated FROM ebook_marks_v2 WHERE id=? AND note<>'' ORDER BY chapter,position",(key,))]
     return [dict(r) for r in c.execute('SELECT unit,note,updated FROM bookmark_notes WHERE book=? ORDER BY unit',(key,))]
@@ -564,6 +596,7 @@ def annotation_change(obj):
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
         if action=='remove':
+            study_tools.remove_links(c,key,ident)
             c.execute('DELETE FROM annotations WHERE book=? AND id=?',(key,ident))
             c.execute('DELETE FROM annotation_segments WHERE book=? AND id=?',(key,ident))
             return {'annotations':annotation_list(c,key)}
@@ -643,11 +676,11 @@ def index_one(obj):
 
 def ebook_get(self):
     u=urlparse(self.path);route=u.path
-    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs','/annotations/state'):return False
+    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs','/study-tools.mjs','/annotations/state'):return False
     if self.headers.get('Sec-Fetch-Site')=='cross-site':self.reply(403,{'error':'Forbidden'});return True
     rel=parse_qs(u.query).get('path',[''])[0]
     try:
-        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
+        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs','/study-tools.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
         if route=='/annotations/state':self.reply(200,annotation_state(rel));return True
         if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
         reader_file(rel,ebook=True)
@@ -935,6 +968,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/outline-ai':return self.reply(200,AI_OUTLINES.request(obj))
             if self.path=='/api/reading-stats':return self.reply(200,reader_statistics(obj))
             if self.path=='/api/reader-regions':return self.reply(200,reader_regions(obj))
+            if self.path=='/api/study':return self.reply(200,study_request(obj))
             if self.path=='/api/ocr-search':return self.reply(200,ocr_search(obj))
             if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))
