@@ -103,7 +103,7 @@ async function renderGlobalNotebook(out,current){
  $('heading').textContent='Блокнот';$('summary').textContent='Цитаты, заметки и закладки всех книг';
  const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';const exportBtn=control('Экспорт Markdown'),jsonBtn=control('JSON');toolbar.append(q,filter,exportBtn,jsonBtn);
  function downloadNotebook(data,format){
- const safe=v=>String(v??'').replace(/[\\`*_{}\[\]<>#!|]/g,'\\toolbar.append(q,filter);');
+ const safe=v=>String(v??'').replace(/[\\`*_{}\[\]<>#!|]/g,c=>'\\'+c);
  let body;if(format==='json')body=JSON.stringify({version:1,exportedAt:new Date().toISOString(),entries:data},null,2);
  else{const books=new Map();for(const a of data){if(!books.has(a.path))books.set(a.path,[]);books.get(a.path).push(a)}
  body='# Блокнот Либры\n\n';for(const rows of books.values()){body+='## '+safe(rows[0].title)+'\n\n'+safe(rows[0].author)+'\n\n';
