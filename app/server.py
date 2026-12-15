@@ -40,6 +40,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS ebook_positions(id TEXT PRIMARY KEY,chapter INTEGER NOT NULL,offset REAL NOT NULL,progress REAL NOT NULL,updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS annotations(book TEXT NOT NULL,id TEXT NOT NULL,unit INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,quote TEXT NOT NULL,kind TEXT NOT NULL,color TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
+        CREATE TABLE IF NOT EXISTS ocr_pages(book TEXT NOT NULL,signature TEXT NOT NULL,page INTEGER NOT NULL,language TEXT NOT NULL,payload TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,signature,page));
         CREATE TABLE IF NOT EXISTS annotation_segments(book TEXT NOT NULL,id TEXT NOT NULL,segments TEXT NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS bookmark_notes(book TEXT NOT NULL,unit INTEGER NOT NULL,note TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,unit));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -593,6 +594,57 @@ def serve_document(self,rel,head=False):
                 self.wfile.write(chunk);remaining-=len(chunk)
         except (BrokenPipeError,ConnectionResetError):pass
 
+OCR_SLOT=threading.Lock()
+
+def ocr_page(obj):
+    rel=obj.get('path');page=obj.get('page');action=obj.get('action')
+    if type(page) is not int or not 1<=page<=100000 or action not in ('cached','recognize'):raise ValueError('Некорректная страница OCR')
+    p,row=reader_file(rel);key=row['id'] if row else 'path:'+rel
+    signature=features.file_signature(p.stat())
+    with connect() as c:
+        cached=c.execute('SELECT payload,language FROM ocr_pages WHERE book=? AND signature=? AND page=?',(key,signature,page)).fetchone()
+    if action=='cached':return {'result':json.loads(cached['payload']) if cached else None,'language':cached['language'] if cached else None}
+    # Keep one immutable text layer per source page so saved text anchors stay valid.
+    if cached:return {'result':json.loads(cached['payload']),'language':cached['language']}
+    lang=obj.get('language','rus+eng')
+    if lang not in ('rus+eng','eng','rus','spa+eng','fra+eng'):raise ValueError('Неподдерживаемый язык OCR')
+    if not shutil.which('tesseract') or not shutil.which('pdftoppm'):raise ValueError('Установи Tesseract и Poppler, включая выбранные языковые пакеты.')
+    if p.stat().st_size>512*1024*1024:raise ValueError('PDF превышает лимит OCR 512 МиБ')
+    if not OCR_SLOT.acquire(blocking=False):raise ValueError('OCR уже выполняется')
+    try:
+        with tempfile.TemporaryDirectory(prefix='libra-ocr-') as tmp:
+            image=Path(tmp)/'page'
+            try:
+                subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-r','180','-scale-to','2600','-cropbox','-singlefile','-png',str(p),str(image)],check=True,timeout=45,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                png=image.with_suffix('.png')
+                if not png.is_file() or png.stat().st_size>32*1024*1024:raise ValueError('Не удалось получить изображение страницы')
+                with png.open('rb') as stream:header=stream.read(24)
+                if len(header)!=24 or header[:8]!=b'\x89PNG\r\n\x1a\n':raise ValueError('Некорректное изображение')
+                width,height=int.from_bytes(header[16:20],'big'),int.from_bytes(header[20:24],'big')
+                if not 0<width<=2600 or not 0<height<=2600:raise ValueError('Размер страницы превышает лимит OCR')
+                output=subprocess.run(['tesseract',str(png),'stdout','-l',lang,'tsv'],check=True,timeout=120,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout
+            except subprocess.TimeoutExpired as exc:raise ValueError('Истекло время OCR') from exc
+            except subprocess.CalledProcessError as exc:raise ValueError('OCR не выполнен. Проверь страницу и языковые пакеты Tesseract.') from exc
+        if len(output)>4*1024*1024:raise ValueError('Слишком большой результат OCR')
+        words=[]
+        for line in csv.DictReader(output.decode('utf-8',errors='replace').splitlines(),delimiter='\t'):
+            if line.get('level')!='5':continue
+            word=(line.get('text') or '').strip()
+            if not word:continue
+            try:x,y,w,h=(int(line[k]) for k in ('left','top','width','height'))
+            except (ValueError,TypeError,KeyError):continue
+            if len(word)>500 or not (0<=x<width and 0<=y<height and 0<w<=width-x and 0<h<=height-y):continue
+            words.append({'text':word,'x':x/width,'y':y/height,'w':w/width,'h':h/height})
+            if len(words)>10000:raise ValueError('Слишком много слов на странице')
+        result={'words':words}
+        _,after=reader_file(rel)
+        if after!=row or features.file_signature(p.stat())!=signature:raise ValueError('PDF изменился во время OCR')
+        with connect() as c:
+            c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
+            c.execute('INSERT OR IGNORE INTO ocr_pages VALUES(?,?,?,?,?,?)',(key,signature,page,lang,encode(result),int(time.time()*1000)))
+        return {'result':result,'language':lang}
+    finally:OCR_SLOT.release()
+
 def reader_get(self,head=False):
     u=urlparse(self.path); path=u.path; rel=parse_qs(u.query).get('path',[''])[0]
     if not (path in ('/reader','/reader/state','/reader/document','/reader.css','/reader.mjs') or path.startswith('/pdfjs/')):return False
@@ -666,6 +718,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif self.path=='/api/text-status':result=features.index_status(c,search_root())
                     else:result=features.search(c,obj.get('query'),search_root())
                 return self.reply(200,result)
+            if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))
             if self.path=='/api/annotation': return self.reply(200,annotation_change(obj))
             if self.path=='/api/ebook-position': return self.reply(200,ebook_save(obj))
