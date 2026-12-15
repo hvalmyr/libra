@@ -781,6 +781,53 @@ http.serve_forever()`],{env,cwd:app});
   await evaluate("document.querySelector('[aria-label=\"Следующая страница коллекции\"]').click()");
   await expect("document.querySelectorAll('#items article').length===100 && document.querySelector('[aria-label=\"Страницы коллекции\"] [role=status]').textContent.startsWith('101–200 из ')","collection next page");
   await evaluate("(()=>{for(let i=data.length-1;i>=0;i--)if(data[i].id.startsWith('stress-')){catalogById.delete(data[i].id);data.splice(i,1)}$('q').value='';setMode('dashboard')})()");
+ // Reflow at an effective 320 CSS-pixel viewport; no actual browser-zoom claim.
+ await cdp('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:false});
+ async function dialogBounds(id){
+  const check="(()=>{const d=document.getElementById("+JSON.stringify(id)+");if(!d?.open)return false;const r=d.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+.5&&r.top>=0&&r.bottom<=innerHeight+.5&&d.scrollWidth<=d.clientWidth+2})()";
+  await expect(check,id+' reflows within 320px');
+ }
+ await click('globalSearchBtn');await dialogBounds('globalSearchDialog');await click('globalSearchClose');
+ await click('settingsBtn');await dialogBounds('settings');
+ await evaluate("document.getElementById('settings').scrollTop=document.getElementById('settings').scrollHeight");
+ await expect("document.getElementById('settingsNotice').getBoundingClientRect().bottom<=document.getElementById('settings').getBoundingClientRect().bottom+2","settings content reachable by scrolling");
+ await click('settingsClose');
+ await evaluate("openDetail(catalogByPath.get('Books/long.fb2'))");await dialogBounds('detail');await click('detailClose');
+ await evaluate("editPlan(null)");await dialogBounds('planDialog');
+ await evaluate("document.querySelector('#planDialog .date-trigger').click()");
+ await expect("(()=>{const p=document.querySelector('#planDialog .date-popup:popover-open');if(!p)return false;const r=p.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+.5&&r.top>=0&&r.bottom<=innerHeight+.5})()","date picker fits short narrow viewport");
+ await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+ await expect("document.getElementById('planDialog').open&&!document.querySelector('#planDialog .date-popup:popover-open') && document.activeElement.classList.contains('date-trigger')","date escape leaves parent dialog open");
+ await click('planCancel');
+ await evaluate("editTask(planList()[0],null)");await dialogBounds('taskDialog');await click('taskCancel');
+ await cdp('Emulation.clearDeviceMetricsOverride');
+ // Real empty library with a separate origin, config and SQLite state.
+ const emptyRoot=path.join(tmp,'empty-library'),emptyPortFile=path.join(tmp,'empty-port');
+ await fs.mkdir(path.join(emptyRoot,'Books'),{recursive:true});await fs.mkdir(path.join(emptyRoot,'Courses'));
+ launch('python3',['-c',`import os,json,server
+from pathlib import Path
+from http.server import ThreadingHTTPServer
+http=ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+port=http.server_address[1]
+server.CONFIG.parent.mkdir(parents=True)
+server.CONFIG.write_text(json.dumps({'base':os.environ['LIBRA_TEST_ROOT'],'port':port,'instance':'empty-browser-fixture'}))
+server.refresh()
+Path(os.environ['LIBRA_TEST_PORT']).write_text(str(port))
+http.serve_forever()`],{env:{...env,XDG_STATE_HOME:path.join(tmp,'empty-state'),XDG_CONFIG_HOME:path.join(tmp,'empty-config'),LIBRA_TEST_ROOT:emptyRoot,LIBRA_TEST_PORT:emptyPortFile},cwd:app});
+ const emptyPort=await waitFor(async()=>Number(await fs.readFile(emptyPortFile,'utf8')),'empty fixture server');
+ await cdp('Page.navigate',{url:'http://127.0.0.1:'+emptyPort+'/'});
+ await expect("data.length===0 && document.querySelector('.empty-library-guide') && document.getElementById('heading').textContent==='Главная'","fresh empty library shows onboarding");
+ await evaluate("setMode('all')");
+ await expect("document.querySelector('.empty-library-guide').textContent.includes('library --refresh') && document.getElementById('catalogPager').hidden","empty catalog explains adding files");
+ await evaluate("[...document.querySelectorAll('.empty-library-guide button')].find(b=>b.textContent==='Настройки библиотеки').click()");
+ await expect("document.getElementById('settings').open && document.getElementById('dataRoot').textContent.includes('empty-library')","empty onboarding opens actual library settings");
+ await click('settingsClose');
+ await evaluate("[...document.querySelectorAll('.empty-library-guide button')].find(b=>b.textContent==='Открыть папки').click()");
+ await expect("mode==='folders' && document.getElementById('folderbar').hidden===false","empty onboarding opens folder browser");
+ await evaluate("setMode('notebook')");
+ await expect("document.getElementById('items').textContent.includes('Нет записей.')","fresh empty notebook");
+ await evaluate("setMode('planner')");
+ await expect("document.querySelector('.calendar-grid') && planList().length===0","empty planner calendar remains available");
  assert.deepEqual(errors,[],'no uncaught browser errors');
  console.log('Chromium: animated sidebar, centered dashboard, mobile overlay, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture, centered controls, reader navigation, popup sides, metadata, collections, full-text search and global notebook passed.');
 }catch(e){for(const p of children)console.error(p.log());throw e}

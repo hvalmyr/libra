@@ -375,3 +375,16 @@ svg{width:15px;height:15px}
 .navbutton[aria-current=page]{box-shadow:inset 2px 0 currentColor}
 .favorite-filter[aria-pressed=true],.feature-filters button[aria-pressed=true]{font-weight:600}
 @media(forced-colors:active){.navbutton[aria-current=page],.tab[aria-pressed=true],.viewgroup button[aria-pressed=true],.date-day[aria-pressed=true],.favorite-filter[aria-pressed=true]{border-color:Highlight!important}.progressline span{background:Highlight!important;forced-color-adjust:none}}
+
+/* Empty-library guidance and dialog reflow at small effective viewport widths. */
+.empty-library-guide,.catalog-empty{display:grid;gap:12px;min-width:0;padding:16px 0;overflow-wrap:anywhere}
+.empty-library-guide p{line-height:1.55}
+.empty-library-guide .feature-toolbar,.catalog-empty{justify-items:start}
+.empty-library-guide .feature-toolbar button{white-space:normal;text-align:left}
+dialog{max-width:calc(100vw - 24px);overflow-wrap:anywhere}
+dialog .dialoghead h2{min-width:0}
+dialog .dialoghead>.iconbtn{flex:none}
+dialog input:not([type=checkbox]):not([type=radio]),dialog textarea,dialog select,dialog .select-button,dialog .date-trigger{max-width:100%;min-width:0}
+dialog .feature-toolbar,dialog .settingsbuttons,dialog .themecontrols{min-width:0}
+dialog .feature-toolbar button,dialog .settingsbuttons button,dialog .themecontrols button{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:420px){dialog{padding:14px;max-height:calc(100dvh - 16px)}.top{flex-wrap:wrap}.top h1{overflow-wrap:anywhere}.top .global-search-trigger{margin-left:0}.toolbar>*{max-width:100%}.global-search-form{grid-template-columns:minmax(0,1fr)}.global-search-form input{grid-column:auto}.global-search-form button{justify-self:stretch}.date-popup{padding:6px}.date-head{gap:3px}.date-month{min-width:0}.date-month select,.date-month input{min-width:0;max-width:100%}}
