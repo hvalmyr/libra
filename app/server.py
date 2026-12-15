@@ -40,6 +40,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS ebook_positions(id TEXT PRIMARY KEY,chapter INTEGER NOT NULL,offset REAL NOT NULL,progress REAL NOT NULL,updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS annotations(book TEXT NOT NULL,id TEXT NOT NULL,unit INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,quote TEXT NOT NULL,kind TEXT NOT NULL,color TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
+        CREATE TABLE IF NOT EXISTS annotation_segments(book TEXT NOT NULL,id TEXT NOT NULL,segments TEXT NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS bookmark_notes(book TEXT NOT NULL,unit INTEGER NOT NULL,note TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,unit));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
@@ -419,7 +420,11 @@ def annotation_book(rel):
     return key,row,ebook_path(p)
 
 def annotation_list(c,key):
-    return [dict(r) for r in c.execute('SELECT id,unit,start,end,quote,kind,color,note,created,updated FROM annotations WHERE book=? ORDER BY unit,start,created',(key,))]
+    rows=[dict(r) for r in c.execute('SELECT id,unit,start,end,quote,kind,color,note,created,updated FROM annotations WHERE book=? ORDER BY unit,start,created',(key,))]
+    segments={r['id']:json.loads(r['segments']) for r in c.execute('SELECT id,segments FROM annotation_segments WHERE book=?',(key,))}
+    for r in rows:
+        if r['id'] in segments:r['segments']=segments[r['id']]
+    return rows
 
 def annotation_state(rel):
     key,_,is_ebook=annotation_book(rel)
@@ -464,19 +469,32 @@ def annotation_change(obj):
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
         if action=='remove':
             c.execute('DELETE FROM annotations WHERE book=? AND id=?',(key,ident))
+            c.execute('DELETE FROM annotation_segments WHERE book=? AND id=?',(key,ident))
             return {'annotations':annotation_list(c,key)}
         unit,start,end,quote,kind,color,note=(obj.get(k) for k in ('unit','start','end','quote','kind','color','note'))
         if type(unit) is not int or not (0<=unit<MAX_CHAPTERS if is_ebook else 1<=unit<=100000):raise ValueError('Invalid location')
         if type(start) is not int or type(end) is not int or not 0<=start<end<=25000000:raise ValueError('Invalid range')
-        if not isinstance(quote,str) or not quote.strip() or len(quote)>4000 or len(quote.encode('utf-16-le'))//2!=end-start:raise ValueError('Invalid quote')
+        segments=obj.get('segments')
+        if not isinstance(quote,str) or not quote.strip() or len(quote)>4000:raise ValueError('Invalid quote')
+        if segments is None:
+            if len(quote.encode('utf-16-le'))//2!=end-start:raise ValueError('Invalid quote')
+        else:
+            if is_ebook or not isinstance(segments,list) or not 2<=len(segments)<=12:raise ValueError('Invalid segments')
+            for i,seg in enumerate(segments):
+                if not isinstance(seg,dict) or set(seg)!= {'unit','start','end','quote'}:raise ValueError('Invalid segment')
+                u,a,b,t=(seg[k] for k in ('unit','start','end','quote'))
+                if type(u) is not int or u!=unit+i or u>100000 or type(a) is not int or type(b) is not int or not 0<=a<b<=25000000 or not isinstance(t,str) or len(t)>4000 or len(t.encode('utf-16-le'))//2!=b-a:raise ValueError('Invalid segment')
+            if (start,end)!=(segments[0]['start'],segments[0]['end']) or quote!='\n'.join(x['quote'] for x in segments):raise ValueError('Invalid combined quote')
         if kind not in ('quote','note') or color not in ANNOTATION_COLORS or not isinstance(note,str) or len(note)>10000 or (kind=='quote' and note):raise ValueError('Invalid note')
         # Reject malformed Unicode before it reaches SQLite.
         quote.encode('utf-8');note.encode('utf-8')
         old=c.execute('SELECT unit,start,end,quote FROM annotations WHERE book=? AND id=?',(key,ident)).fetchone()
-        if old and tuple(old)!=(unit,start,end,quote):raise ValueError('Annotation anchor is immutable')
+        prior=c.execute('SELECT segments FROM annotation_segments WHERE book=? AND id=?',(key,ident)).fetchone()
+        if old and (tuple(old)!=(unit,start,end,quote) or (json.loads(prior[0]) if prior else None)!=segments):raise ValueError('Annotation anchor is immutable')
         if not old and c.execute('SELECT count(*) FROM annotations WHERE book=?',(key,)).fetchone()[0]>=1000:raise ValueError('Максимум 1000 аннотаций на книгу')
         now=int(time.time()*1000)
         c.execute('INSERT INTO annotations VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(book,id) DO UPDATE SET kind=excluded.kind,color=excluded.color,note=excluded.note,updated=excluded.updated',(key,ident,unit,start,end,quote,kind,color,note,now,now))
+        if segments is not None:c.execute('INSERT OR IGNORE INTO annotation_segments VALUES(?,?,?)',(key,ident,encode(segments)))
         return {'annotations':annotation_list(c,key)}
 
 INDEX_SLOT=threading.Lock()
