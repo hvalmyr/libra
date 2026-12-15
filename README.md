@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **4.6.1**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **4.7.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -20,6 +20,12 @@ library --update
 This requires a clean checkout of `main` and the official `hvalmyr/libra` origin. It fetches and fast-forwards only, then deploys. Close old browser tabs before updating. If deployment fails, the checkout stays updated and you can retry after resolving the reported issue. Manual `git pull --ff-only && python3 deploy.py` remains supported.
 
 Close the app's old browser tabs before deployment. `deploy.py` checks the installed code, takes a consistent SQLite backup, stops only the existing Library server, and copies tracked application files into XDG_DATA_HOME (default `~/.local/share/library`). It installs the tracked launcher at `~/.local/bin/library` and records the checkout location in the deployment receipt. Modified launchers are rejected rather than overwritten. User data and PDF.js are never committed. Unmodified installations of 4.3.1 and 4.3.2 can be adopted; the existing launcher must match the known source or be absent.
+
+## Library discovery
+
+Use the sidebar text-search section to build or refresh a local, incremental text index. It covers indexed PDF (via optional local Poppler pdftotext), EPUB and FB2/FB2.ZIP books with readable text, not OCR, video, or arbitrary documents. It stores per-page/chapter text in SQLite and searches case-insensitive phrases. New/replaced books are indexed on demand. A run can be stopped between books; failed books are reported and can be retried. Limits: 512 MiB input, 24 MiB extracted PDF text, 5000 PDF pages, 60 seconds per PDF; EPUB/FB2 parser limits apply. Results open the matching page/chapter, with up to 100 matches per query.
+
+The book details editor changes title, author, publication year, publisher, language, description, tags, collection membership and a local raster cover (up to 4 MiB). Original files are unchanged. Collections may be created, renamed or removed independently of books. The global notebook aggregates quotes, notes and bookmarks across available books, filters by type/color/text, and opens an existing annotation by its stored anchor. It displays up to 200 filtered entries from a bounded recent-record list.
 
 ## Annotations
 
