@@ -40,6 +40,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS ebook_positions(id TEXT PRIMARY KEY,chapter INTEGER NOT NULL,offset REAL NOT NULL,progress REAL NOT NULL,updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS annotations(book TEXT NOT NULL,id TEXT NOT NULL,unit INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,quote TEXT NOT NULL,kind TEXT NOT NULL,color TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
+        CREATE TABLE IF NOT EXISTS bookmark_notes(book TEXT NOT NULL,unit INTEGER NOT NULL,note TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,unit));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
         c.executescript(features.SCHEMA)
@@ -329,7 +330,9 @@ def reader_bookmark(obj):
         if row:
             actual=c.execute('SELECT path,mtime,size FROM items WHERE id=? AND present=1',(key,)).fetchone()
             if not actual or (actual['path'],actual['mtime'],actual['size'])!=(rel,row['mtime'],row['size']): raise ValueError('PDF изменился. Обнови каталог.')
-        if action=='remove':c.execute('DELETE FROM reader_bookmarks WHERE id=? AND page=?',(key,page))
+        if action=='remove':
+            c.execute('DELETE FROM reader_bookmarks WHERE id=? AND page=?',(key,page))
+            c.execute('DELETE FROM bookmark_notes WHERE book=? AND unit=?',(key,page))
         else:
             if c.execute('SELECT count(*) FROM reader_bookmarks WHERE id=?',(key,)).fetchone()[0]>=1000 and not c.execute('SELECT 1 FROM reader_bookmarks WHERE id=? AND page=?',(key,page)).fetchone():raise ValueError('Максимум 1000 закладок на документ')
             c.execute('INSERT INTO reader_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,page) DO UPDATE SET label=excluded.label',(key,page,label.strip(),int(time.time()*1000)))
@@ -388,7 +391,9 @@ def ebook_bookmark(obj):
     if action not in ('put','remove'):raise ValueError('Invalid bookmark action')
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
-        if action=='remove':c.execute('DELETE FROM ebook_bookmarks WHERE id=? AND chapter=?',(key,chapter))
+        if action=='remove':
+            c.execute('DELETE FROM ebook_bookmarks WHERE id=? AND chapter=?',(key,chapter))
+            c.execute('DELETE FROM bookmark_notes WHERE book=? AND unit=?',(key,chapter))
         else:
             c.execute('INSERT INTO ebook_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,chapter) DO UPDATE SET offset=excluded.offset',(key,chapter,offset,int(time.time()*1000)))
         return {'bookmarks':[dict(x) for x in c.execute('SELECT chapter,offset FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,))]}
@@ -405,7 +410,24 @@ def annotation_list(c,key):
 
 def annotation_state(rel):
     key,_,_=annotation_book(rel)
-    with connect() as c:return {'annotations':annotation_list(c,key)}
+    with connect() as c:return {'annotations':annotation_list(c,key),'bookmarkNotes':bookmark_notes(c,key)}
+
+def bookmark_notes(c,key):
+    return [dict(r) for r in c.execute('SELECT unit,note,updated FROM bookmark_notes WHERE book=? ORDER BY unit',(key,))]
+
+def bookmark_note_change(obj):
+    rel=obj.get('path');key,row,is_ebook=annotation_book(rel)
+    unit=obj.get('unit');note=obj.get('note')
+    if type(unit) is not int or not (0<=unit<MAX_CHAPTERS if is_ebook else 1<=unit<=100000):raise ValueError('Некорректная позиция')
+    note=features.clean_text(note,10000)
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
+        table,col=('ebook_bookmarks','chapter') if is_ebook else ('reader_bookmarks','page')
+        if not c.execute(f'SELECT 1 FROM {table} WHERE id=? AND {col}=?',(key,unit)).fetchone():raise ValueError('Закладка не найдена')
+        now=int(time.time()*1000)
+        if note:c.execute('INSERT INTO bookmark_notes VALUES(?,?,?,?) ON CONFLICT(book,unit) DO UPDATE SET note=excluded.note,updated=excluded.updated',(key,unit,note,now))
+        else:c.execute('DELETE FROM bookmark_notes WHERE book=? AND unit=?',(key,unit))
+        return {'bookmarkNotes':bookmark_notes(c,key)}
 
 def annotation_change(obj):
     if not isinstance(obj,dict):raise ValueError('Invalid annotation')
@@ -600,6 +622,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif self.path=='/api/text-status':result=features.index_status(c,search_root())
                     else:result=features.search(c,obj.get('query'),search_root())
                 return self.reply(200,result)
+            if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))
             if self.path=='/api/annotation': return self.reply(200,annotation_change(obj))
             if self.path=='/api/ebook-position': return self.reply(200,ebook_save(obj))
             if self.path=='/api/ebook-bookmark': return self.reply(200,ebook_bookmark(obj))
