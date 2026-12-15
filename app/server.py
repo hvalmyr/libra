@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from contextlib import contextmanager
 from indexer import scan, scan_folders
 from ebook import ebook_path, read_book, MAX_CHAPTERS
+import library_features as features
 
 def xdg(k, fallback):
     p=Path(os.environ.get(k,'') or Path.home()/fallback)
@@ -41,6 +42,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
+        c.executescript(features.SCHEMA)
         yield c
 
 def digest(p):
@@ -97,6 +99,7 @@ def load(c):
     positions={r['id']:r['page'] for r in c.execute('SELECT id,page FROM reader_positions')}
     ebooks={r['id']:r['progress'] for r in c.execute('SELECT id,progress FROM ebook_positions')}
     for r in data:
+        features.enrich(c,r)
         if r['id'] in positions: r['readerPage']=positions[r['id']]
         if r['id'] in ebooks: r['ebookProgress']=ebooks[r['id']]
     fs=[json.loads(r[0]) for r in c.execute('SELECT payload FROM folders ORDER BY path')]
@@ -105,6 +108,7 @@ def load(c):
     for r in data+fs: r['url']='/open-placeholder?path='+quote(r['path'],safe='')
     rows=list(c.execute('SELECT * FROM progress'))
     state={'statuses':{r['id']:r['status'] for r in rows if r['status'] in STATUSES},'details':{r['id']:json.loads(r['detail']) for r in rows},'preferences':json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0]),'revision':int(c.execute("SELECT value FROM settings WHERE key='revision'").fetchone()[0])}
+    state['collections']=features.groups(c)
     return data,fs,state
 
 def clean_preferences(pp, items):
@@ -170,7 +174,10 @@ def epub_cover(p):
 
 def cover_for(ident):
     if not re.fullmatch(r'[a-f0-9-]{36}',ident): return None
-    with connect() as c: row=c.execute('SELECT path,hash,size,mtime FROM items WHERE id=? AND present=1',(ident,)).fetchone()
+    with connect() as c:
+        row=c.execute('SELECT path,hash,size,mtime FROM items WHERE id=? AND present=1',(ident,)).fetchone()
+        custom=c.execute('SELECT mime,body FROM custom_covers WHERE id=?',(ident,)).fetchone() if row else None
+        if custom:return custom['body'],custom['mime']
     if not row or not row['hash'] or not re.fullmatch(r'[0-9a-f]{64}',row['hash']): return None
     root=base(); p=root/row['path']; ext=p.suffix.lower()
     if ext not in ('.pdf','.epub') or p.resolve()!=p or not p.is_file() or not any(p.is_relative_to(root/n) for n in ('Books','Courses')): return None
@@ -276,6 +283,8 @@ def reader_state(rel):
         bookmarks=[dict(x) for x in c.execute('SELECT page,label,created FROM reader_bookmarks WHERE id=? ORDER BY page',(key,))]
     detail=json.loads(d['detail']) if d else {}
     rec=json.loads(row['payload']) if row else {}
+    if row:
+        with connect() as c:rec.update(features.overrides(c,key))
     return dict(path=rel,title=rec.get('title',p.stem),author=rec.get('author',''),page=r['page'] if r else max(1,detail.get('page',1)),zoom=r['zoom'] if r else 'page',theme=prefs.get('theme','light'),status=d['status'] if d and d['status'] in STATUSES else STATUSES[0],tracked=bool(row),bookmarks=bookmarks,token=TOKEN)
 
 def valid_zoom(v):
@@ -340,7 +349,8 @@ def ebook_state(rel):
         marks=[dict(x) for x in c.execute('SELECT chapter,offset FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,)) if x['chapter']<len(book['chapters'])]
     rec=json.loads(row['payload']) if row else {}
     position=dict(pos) if pos and pos['chapter']<len(book['chapters']) else {'chapter':0,'offset':0,'progress':0}
-    return dict(path=rel,title=book['title'] or rec.get('title') or p.stem,author=book['author'] or rec.get('author',''),chapters=book['chapters'],position=position,bookmarks=marks,theme=prefs.get('theme','light'),status=progress['status'] if progress and progress['status'] in STATUSES else STATUSES[0],tracked=bool(row),token=TOKEN)
+    with connect() as c:override=features.overrides(c,key) if row else {}
+    return dict(path=rel,title=override.get('title',book['title'] or rec.get('title') or p.stem),author=override.get('author',book['author'] or rec.get('author','')),chapters=book['chapters'],position=position,bookmarks=marks,theme=prefs.get('theme','light'),status=progress['status'] if progress and progress['status'] in STATUSES else STATUSES[0],tracked=bool(row),token=TOKEN)
 
 def ebook_location(obj):
     if not isinstance(obj,dict):raise ValueError('Invalid ebook position')
@@ -421,6 +431,41 @@ def annotation_change(obj):
         c.execute('INSERT INTO annotations VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(book,id) DO UPDATE SET kind=excluded.kind,color=excluded.color,note=excluded.note,updated=excluded.updated',(key,ident,unit,start,end,quote,kind,color,note,now,now))
         return {'annotations':annotation_list(c,key)}
 
+INDEX_SLOT=threading.Lock()
+
+def index_one(obj):
+    ident=obj.get('id')
+    if not INDEX_SLOT.acquire(blocking=False):raise ValueError('Индексация уже выполняется в другой вкладке')
+    try:
+        with connect() as c:
+            row=dict(features.record(c,ident))
+            prior=c.execute('SELECT status FROM text_index WHERE id=? AND hash=?',(ident,row['hash'])).fetchone()
+        if not row['hash'] or not features.supported(row['path']):raise ValueError('Формат не поддерживается')
+        if prior and prior['status']!='error':return {'status':prior['status']}
+        p,verified=reader_file(row['path'],ebook=ebook_path(row['path']))
+        if not verified or verified['id']!=ident or verified['mtime']!=row['mtime'] or verified['size']!=row['size']:raise ValueError('Книга изменилась. Обнови каталог.')
+        chunks=[];message=''
+        try:
+            if row['size']>512*1024*1024:raise ValueError('Файл превышает лимит 512 МиБ')
+            raw,limited=features.extract(p)
+            chunks=[(ident,i,features.plain(t),features.norm(features.plain(t))) for i,t in raw if t.strip()]
+            status='limited' if limited else 'ok' if chunks else 'empty'
+            if limited:message='Первые 5000 страниц'
+            elif not chunks:message='Нет текстового слоя; требуется OCR'
+        except (ValueError,OSError,subprocess.TimeoutExpired,zipfile.BadZipFile) as exc:
+            status='error';message=str(exc)[:300]
+        p,after=reader_file(row['path'],ebook=ebook_path(row['path']))
+        if verified!=after:raise ValueError('Книга изменилась. Обнови каталог.')
+        with connect() as c:
+            c.execute('BEGIN IMMEDIATE');confirm_ebook(c,row['path'],verified,ident)
+            current=features.record(c,ident)
+            if current['hash']!=row['hash']:raise ValueError('Книга изменилась')
+            c.execute('DELETE FROM text_chunks WHERE id=?',(ident,))
+            c.executemany('INSERT INTO text_chunks VALUES(?,?,?,?)',chunks)
+            c.execute('INSERT INTO text_index VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash,status=excluded.status,message=excluded.message',(ident,row['hash'],status,message))
+        return {'status':status,'message':message}
+    finally:INDEX_SLOT.release()
+
 def ebook_get(self):
     u=urlparse(self.path);route=u.path
     if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/annotations/state'):return False
@@ -500,13 +545,13 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.6.1','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.7.0','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
-                for r in c.execute("SELECT i.path,i.payload,r.page,e.chapter FROM items i LEFT JOIN reader_positions r ON i.id=r.id LEFT JOIN ebook_positions e ON i.id=e.id WHERE i.present=1 ORDER BY max(coalesce(r.updated,0),coalesce(e.updated,0)) DESC,i.path"):
+                for r in c.execute("SELECT i.id,i.path,i.payload,r.page,e.chapter FROM items i LEFT JOIN reader_positions r ON i.id=r.id LEFT JOIN ebook_positions e ON i.id=e.id WHERE i.present=1 ORDER BY max(coalesce(r.updated,0),coalesce(e.updated,0)) DESC,i.path"):
                     if not (r['path'].lower().endswith('.pdf') or ebook_path(r['path'])):continue
-                    d=json.loads(r['payload']);data.append(dict(path=r['path'],title=d.get('title',Path(r['path']).stem),author=d.get('author',''),page=r['page'],chapter=r['chapter']))
+                    d=json.loads(r['payload']);d.update(features.overrides(c,r['id']));data.append(dict(path=r['path'],title=d.get('title',Path(r['path']).stem),author=d.get('author',''),page=r['page'],chapter=r['chapter']))
             return self.reply(200,data)
         if ebook_get(self) or reader_get(self): return
         if self.path.startswith('/cover/'):
@@ -531,6 +576,17 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=8*1024*1024 or self.headers.get_content_type()!='application/json': raise ValueError('Invalid body')
             obj=json.loads(self.rfile.read(n))
+            if not isinstance(obj,dict):raise ValueError('Invalid body')
+            if self.path=='/api/text-index':return self.reply(200,index_one(obj))
+            if self.path in ('/api/metadata','/api/collections','/api/notebook','/api/text-status','/api/text-search'):
+                with connect() as c:
+                    if self.path in ('/api/metadata','/api/collections'):c.execute('BEGIN IMMEDIATE')
+                    if self.path=='/api/metadata':result=features.metadata_change(c,obj)
+                    elif self.path=='/api/collections':result=features.collection_change(c,obj)
+                    elif self.path=='/api/notebook':result={'entries':features.notebook(c)}
+                    elif self.path=='/api/text-status':result=features.index_status(c)
+                    else:result=features.search(c,obj.get('query'))
+                return self.reply(200,result)
             if self.path=='/api/annotation': return self.reply(200,annotation_change(obj))
             if self.path=='/api/ebook-position': return self.reply(200,ebook_save(obj))
             if self.path=='/api/ebook-bookmark': return self.reply(200,ebook_bookmark(obj))
