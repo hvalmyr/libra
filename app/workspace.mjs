@@ -2,6 +2,54 @@
 const $=id=>document.getElementById(id);
 const tabs=$('workspaceTabs'),panes=$('workspacePanes'),picker=$('workspacePicker'),results=$('workspaceResults'),query=$('workspaceQuery');
 const maxTabs=4,books=new Map(),opened=new Map();
+const tools=$('workspaceTools');
+let toolSource=null,toolObserver=null,toolButtons=new Map();
+function activeRecord(){return opened.get(active)}
+function refreshTools(){
+ const record=activeRecord();
+ let source=null;
+ try{source=record?.frame.contentDocument?.querySelector('#toolbar .tools')||null}catch{}
+ if(source!==toolSource){
+  toolObserver?.disconnect();toolObserver=null;toolSource=source;toolButtons.clear();tools.replaceChildren();
+  if(source){
+   toolObserver=new MutationObserver(refreshTools);
+   toolObserver.observe(source,{subtree:true,childList:true,attributes:true,characterData:true})
+  }
+ }
+ if(!source)return;
+ const originals=[...source.querySelectorAll('button[id]')];
+ if(originals.length!==toolButtons.size||originals.some(b=>!toolButtons.has(b.id))){
+  tools.replaceChildren();toolButtons.clear();
+  for(const original of originals){
+   const id=original.id,proxy=button('',()=>{
+    // Re-resolve the current reader at click time; never dispatch to a stale tab.
+    const current=activeRecord();
+    if(busy||!menuOpen||current!==record||!visible(current.path))return;
+    const doc=current.frame.contentDocument,action=doc?.getElementById(id);
+    if(!action||action.disabled||doc.querySelector('dialog[open]'))return;
+    action.click();
+    refreshTools()
+   });
+   proxy.dataset.readerControl=id;
+   toolButtons.set(id,proxy);tools.append(proxy)
+  }
+ }
+ for(const original of originals){
+  const proxy=toolButtons.get(original.id);
+  proxy.className=original.className;proxy.disabled=busy||original.disabled;
+  proxy.hidden=original.hidden;
+  for(const name of ['title','aria-label','aria-pressed','aria-expanded','aria-haspopup','data-current']){
+   const value=original.getAttribute(name);
+   if(value===null)proxy.removeAttribute(name);else proxy.setAttribute(name,value)
+  }
+  // Trusted local reader markup; clone only the display, not IDs or handlers.
+  const markup=original.innerHTML;
+  if(proxy.dataset.renderedMarkup!==markup){
+   proxy.replaceChildren(...[...original.childNodes].map(n=>document.importNode(n,true)));
+   proxy.dataset.renderedMarkup=markup
+  }
+ }
+}
 let primary=null,secondary=null,active=null,busy=false,pickMode='open',menuOpen=false,syncingMenu=false;
 const initialURL=new URL(location.href);let initialPending=true;
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
@@ -50,8 +98,8 @@ function draw(){
   select.disabled=close.disabled=busy;tab.append(select,close);tabs.append(tab);notify(record)
  }
  panes.classList.toggle('is-split',!!secondary);
- $('workspaceSplit').setAttribute('aria-pressed',String(!!secondary));$('workspaceSplit').textContent=secondary?'Одна книга':'Две книги';
- $('workspaceSplit').disabled=busy||!primary;$('workspaceAdd').disabled=busy;$('workspaceLibrary').disabled=busy;syncMenu();updateAddress()
+ $('workspaceSplit').setAttribute('aria-pressed',String(!!secondary));$('workspaceSplit').setAttribute('aria-label',secondary?'Одна книга':'Две книги');$('workspaceSplit').title=secondary?'Вернуться к одной книге':'Открыть две книги рядом';
+ $('workspaceSplit').disabled=busy||!primary;$('workspaceAdd').disabled=busy;$('workspaceLibrary').disabled=busy;syncMenu();refreshTools();updateAddress()
 }
 function selectTab(path){
  if(busy||!opened.has(path))return;
@@ -65,7 +113,7 @@ function open(path,mode='open'){
   if(opened.size>=maxTabs){status('Открыто 4 книги. Закрой одну из вкладок.');return false}
   const book=books.get(path),frame=el('iframe'),url=readerURL(path,initialPending&&path===initialURL.searchParams.get('path'));initialPending=false;frame.title=book.title;frame.src=url;frame.allowFullscreen=true;
   const record={path,title:book.title,frame,url};opened.set(path,record);
-  frame.addEventListener('load',()=>{if(opened.get(path)===record){notify(record);syncMenu()}});panes.append(frame)
+  frame.addEventListener('load',()=>{if(opened.get(path)===record){notify(record);syncMenu();refreshTools()}});panes.append(frame)
  }
  if(mode==='split'){secondary=path;active=path}
  else if(!primary){primary=active=path}
@@ -74,7 +122,8 @@ function open(path,mode='open'){
 }
 function sourceRecord(source){return [...opened.values()].find(record=>record.frame.contentWindow===source)}
 window.libraWorkspaceVisible=source=>{const r=sourceRecord(source);return !!r&&visible(r.path)&&!busy};
-window.libraWorkspaceMenu=(source,value)=>{const r=sourceRecord(source);if(syncingMenu||!r||!visible(r.path)||typeof value!=='boolean')return;menuOpen=value;syncMenu()};
+window.libraWorkspaceMenu=(source,value)=>{const r=sourceRecord(source);if(syncingMenu||!r||!visible(r.path)||typeof value!=='boolean')return;menuOpen=value;syncMenu();refreshTools()};
+window.libraWorkspaceTheme=source=>{if(sourceRecord(source))syncTheme()};
 window.libraWorkspaceFocus=source=>{const r=sourceRecord(source);if(r&&visible(r.path)&&active!==r.path){active=r.path;draw()}};
 window.libraWorkspaceNavigate=(source,path)=>{
  const r=sourceRecord(source);if(!r||!visible(r.path)||busy)return false;
@@ -116,6 +165,7 @@ function drawPicker(){
 function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
 $('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};
 $('workspaceLibrary').onclick=leave;$('workspacePickerClose').onclick=()=>picker.close();query.oninput=drawPicker;
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menuOpen&&!picker.open&&!busy){event.preventDefault();menuOpen=false;syncMenu();activeRecord()?.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})}});
 async function init(){
  try{
   const r=await fetch('/reader/catalog');if(!r.ok)throw Error('Каталог недоступен');

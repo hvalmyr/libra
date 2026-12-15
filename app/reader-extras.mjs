@@ -101,6 +101,8 @@ export function workspaceMenu(value){if(inWorkspace())try{window.parent.libraWor
 export function connectWorkspace(prepare,setMenu){
  if(!inWorkspace())return;
  document.body.classList.add('in-workspace');
+ const header=document.getElementById('toolbar');if(header){header.hidden=true;header.setAttribute('aria-hidden','true')}
+ const themeObserver=new MutationObserver(()=>{try{window.parent.libraWorkspaceTheme(window)}catch{}});themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
  window.libraReaderPrepareExit=prepare;
  window.libraReaderSetMenu=setMenu;
  const focus=()=>{try{window.parent.libraWorkspaceFocus(window)}catch{}};
