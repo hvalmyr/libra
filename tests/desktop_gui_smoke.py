@@ -72,7 +72,18 @@ def drive_gui(module, mode, archive):
                         brands=[w for w in widgets(window) if w.winfo_class()=='TLabel' and w.cget('text')=='Либра.']
                         assert len(brands)==1,'native setup wordmark'
                         assert tkfont.Font(root=window,font=brands[0].cget('font')).actual('slant')=='roman','upright native wordmark'
-                        control('Установить').invoke()
+                        bars=[w for w in widgets(window) if w.winfo_class()=='TProgressbar']
+                        assert len(bars)==1
+                        bar=bars[0]
+                        assert str(bar.cget('mode'))=='determinate' and float(bar.cget('value'))==0
+                        window.geometry('420x340')
+                        window.update_idletasks()
+                        button=control('Установить')
+                        assert button.winfo_rooty()+button.winfo_height()<=window.winfo_rooty()+window.winfo_height()
+                        assert bar.winfo_rooty()+bar.winfo_height()<=window.winfo_rooty()+window.winfo_height()
+                        button.invoke()
+                        assert str(bar.cget('mode'))=='indeterminate'
+                        assert button.instate(['disabled'])
                     else:
                         # Both data dialogs select a real path via the picker callback.
                         choices = [w for w in widgets(window) if w.winfo_class() == 'TButton' and w.cget('text') == 'Выбрать…']
@@ -97,6 +108,10 @@ def drive_gui(module, mode, archive):
                     if any(s.startswith(prefix) for s in labels):
                         if mode in ('install','restore'):
                             assert confirmations, 'explicit confirmation was not used'
+                        if mode == 'install':
+                            bar=next(w for w in widgets(window) if w.winfo_class()=='TProgressbar')
+                            assert str(bar.cget('mode'))=='determinate' and float(bar.cget('value'))==100
+                            assert control('Открыть Либру').instate(['!disabled'])
                         completed.append(mode)
                         window.destroy()
                         return
@@ -175,7 +190,7 @@ def main(pdfjs):
         pidfile=tmp/'browser.json'
         script=('#!'+sys.executable+'\nimport os,sys,json\n'
                 +'open('+repr(str(pidfile))+',"w").write(json.dumps({"pid":os.getpid(),"args":sys.argv[1:]}))\n'
-                +'os.execv('+repr(real_chrome)+',['+repr(real_chrome)+',"--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--no-proxy-server","--no-first-run","--user-data-dir='+str(tmp/'profile')+'",*sys.argv[1:]])\n')
+                +'os.execv('+repr(real_chrome)+',['+repr(real_chrome)+',"--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--no-proxy-server","--user-data-dir='+str(tmp/'profile')+'",*sys.argv[1:]])\n')
         for browser in ('chromium','chromium-browser','google-chrome','google-chrome-stable','brave','brave-browser','brave-browser-stable','microsoft-edge','microsoft-edge-stable','vivaldi','vivaldi-stable'):
             p=wrappers/browser
             p.write_text(script)
@@ -199,7 +214,7 @@ def main(pdfjs):
             launched=json.loads(pidfile.read_text())
             conf=json.loads((home/'config/library/config.json').read_text())
             origin='http://127.0.0.1:'+str(conf['port'])
-            assert launched['args']==['--app='+origin+'/libra-desktop'],launched
+            assert launched['args']==['--no-first-run','--no-default-browser-check','--app='+origin+'/libra-desktop'],launched
             opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open(origin+'/health',timeout=5) as r:
                 assert json.load(r)['version']==VERSION

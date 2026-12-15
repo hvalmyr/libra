@@ -67,7 +67,9 @@ def window_command(url):
     for name in dict.fromkeys((*BROWSERS.get(default, ()), *FALLBACK_BROWSERS)):
         executable = shutil.which(name)
         if executable:
-            return [executable, '--app='+url]
+            # Suppress first-run/default-browser UI only for this invocation.
+            # Do not modify the regular profile or browser security settings.
+            return [executable, '--no-first-run', '--no-default-browser-check', '--app='+url]
     raise SystemExit('No supported Chromium browser found. Install Chromium or use library --browser.')
 
 def open_interface(command, state):

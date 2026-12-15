@@ -17,10 +17,16 @@ class DesktopLauncher(unittest.TestCase):
             return launcher.window_command(URL)
 
     def test_prefer_chromium_default_profile(self):
-        self.assertEqual(self.command('google-chrome.desktop\n',{'chromium':'/usr/bin/chromium','google-chrome':'/usr/bin/google-chrome'}),['/usr/bin/google-chrome','--app='+URL])
+        self.assertEqual(self.command('google-chrome.desktop\n',{'chromium':'/usr/bin/chromium','google-chrome':'/usr/bin/google-chrome'}),['/usr/bin/google-chrome','--no-first-run','--no-default-browser-check','--app='+URL])
 
     def test_unknown_default_uses_known_browser(self):
-        self.assertEqual(self.command('firefox.desktop',{'chromium':'/usr/bin/chromium'}),['/usr/bin/chromium','--app='+URL])
+        self.assertEqual(self.command('firefox.desktop',{'chromium':'/usr/bin/chromium'}),['/usr/bin/chromium','--no-first-run','--no-default-browser-check','--app='+URL])
+
+    def test_app_mode_preserves_profile_and_security(self):
+        for names in launcher.BROWSERS.values():
+            name=names[0]
+            command=self.command('unknown.desktop',{name:'/usr/bin/'+name})
+            self.assertEqual(command,['/usr/bin/'+name,'--no-first-run','--no-default-browser-check','--app='+URL])
 
     def test_no_browser_explicit_error(self):
         with self.assertRaisesRegex(SystemExit,'library --browser'):
@@ -28,11 +34,11 @@ class DesktopLauncher(unittest.TestCase):
 
     def test_xdg_failure_uses_known_browser(self):
         with patch.object(launcher.subprocess,'check_output',side_effect=subprocess.TimeoutExpired('xdg-settings',2)),patch.object(launcher.shutil,'which',side_effect={'chromium-browser':'/usr/bin/chromium-browser'}.get):
-            self.assertEqual(launcher.window_command(URL),['/usr/bin/chromium-browser','--app='+URL])
+            self.assertEqual(launcher.window_command(URL),['/usr/bin/chromium-browser','--no-first-run','--no-default-browser-check','--app='+URL])
 
     def test_detached_launch_uses_argv_and_log(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(launcher.subprocess,'Popen') as popen:
-            command=['/usr/bin/chromium','--app='+URL]
+            command=['/usr/bin/chromium','--no-first-run','--no-default-browser-check','--app='+URL]
             launcher.open_interface(command,pathlib.Path(tmp))
             self.assertEqual(popen.call_args.args,(command,))
             self.assertTrue(popen.call_args.kwargs['start_new_session'])

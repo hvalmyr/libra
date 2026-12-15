@@ -256,7 +256,7 @@ with tempfile.TemporaryDirectory() as tmp:
             refuse(lambda:recovery.require_disjoint((app,state),moving=moving),'Non-spatial')
         with patch.object(lifecycle,'locations',return_value=(app,state,t/'config/config.json',t/'bin/library')),patch.object(recovery,'move_lock',side_effect=AssertionError('reached mutation')):
             refuse(lambda:lifecycle.install(Path(sys.argv[1]).parent,recovery.APP_NAMES,library,t/'pdfjs'),'Non-spatial')
-        assert not (state/recovery.MOVE_PENDING).exists()
+        assert not recovery.present(recovery.move_marker(state))
         # A namespace file under Books must not pass library access.
         bind(library/'Books'/'netns')
         with patch.object(server,'config',return_value={'base':str(library)}):
