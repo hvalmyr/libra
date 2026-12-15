@@ -58,9 +58,11 @@ with server.connect() as c:
 annotation={'path':'Books/book.fb2','action':'put','id':str(uuid.uuid4()),'unit':0,'start':0,'end':5,'quote':'First','kind':'note','color':'mint','note':'Keep note'}
 server.annotation_change(annotation)
 server.ebook_bookmark({'path':'Books/book.fb2','chapter':1,'chapters':2,'offset':.25,'action':'put'})
+assert server.bookmark_note_change({'path':'Books/book.fb2','unit':1,'note':'Read again'})['bookmarkNotes'][0]['note']=='Read again'
 with server.connect() as c:
     records=f.notebook(c)
     assert {a['kind'] for a in records}=={'mark','note'}
+    assert next(a for a in records if a['kind']=='mark')['note']=='Read again'
     assert all(a['title']=='Моя книга' for a in records)
     f.collection_change(c,{'action':'rename','id':group,'name':'Математика'})
     assert f.groups(c)[0]['name']=='Математика'
@@ -74,6 +76,7 @@ with server.connect() as c:
     assert state['details'][ident]=={'note':'keep','favorite':True}
     assert f.search(c,'linear')['hits'][0]['path']=='Books/moved.fb2'
     assert f.notebook(c)[0]['path']=='Books/moved.fb2'
+    assert next(a for a in f.notebook(c) if a['kind']=='mark')['note']=='Read again'
     f.collection_change(c,{'action':'delete','id':group})
     assert not f.groups(c)
     assert f.enrich(c,json.loads(f.record(c,ident)['payload']))['collections']==[]
