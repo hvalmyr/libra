@@ -135,3 +135,5 @@ svg{width:15px;height:15px}
 .metadata-collections{display:grid;gap:6px}
 .metadata-collections label{display:flex;flex-direction:row-reverse;justify-content:flex-end;align-items:center;gap:8px}
 .metadata-collections input[type=checkbox]{width:15px;height:15px;accent-color:var(--green)}
+
+.book-tags{color:var(--muted);font-size:11px;overflow-wrap:anywhere;margin-top:3px}
