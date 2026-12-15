@@ -101,11 +101,22 @@ function renderCollections(out){
 }
 async function renderGlobalNotebook(out,current){
  $('heading').textContent='Блокнот';$('summary').textContent='Цитаты, заметки и закладки всех книг';
- const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';toolbar.append(q,filter);
+ const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';const exportBtn=control('Экспорт Markdown'),jsonBtn=control('JSON');toolbar.append(q,filter,exportBtn,jsonBtn);
+ function downloadNotebook(data,format){
+ const safe=v=>String(v??'').replace(/[\\`*_{}\[\]<>#!|]/g,'\\toolbar.append(q,filter);');
+ let body;if(format==='json')body=JSON.stringify({version:1,exportedAt:new Date().toISOString(),entries:data},null,2);
+ else{const books=new Map();for(const a of data){if(!books.has(a.path))books.set(a.path,[]);books.get(a.path).push(a)}
+ body='# Блокнот Либры\n\n';for(const rows of books.values()){body+='## '+safe(rows[0].title)+'\n\n'+safe(rows[0].author)+'\n\n';
+ for(const a of rows){const location=isEbook(a.path)?'Раздел '+(a.unit+1)+(a.kind==='mark'?' · '+Math.round((a.offset||0)*100)+'%':''):'Страница '+a.unit;
+ body+='### '+({quote:'Цитата',note:'Заметка',mark:'Закладка'}[a.kind]||a.kind)+' · '+location+'\n\n'+new Date(a.updated).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})+'\n\n';
+ if(a.quote)body+=safe(a.quote).split('\n').map(l=>'> '+l).join('\n')+'\n\n';if(a.note)body+=safe(a.note)+'\n\n';}}
+ }
+ const url=URL.createObjectURL(new Blob([body],{type:format==='json'?'application/json':'text/markdown;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='libra-notebook.'+(format==='json'?'json':'md');document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
  const tabs=el('div','feature-filters'),list=el('div','global-notebook'),feedback=errorLine();out.append(toolbar,tabs,feedback,list);feedback.textContent='Загрузка…';
  const colors={yellow:'#FFD675',coral:'#FF8676',blue:'#86E1FF',mint:'#75F1DA',gray:'#D3D3D3'};
  const labels={yellow:'Жёлтый',coral:'Коралловый',blue:'Голубой',mint:'Мятный',gray:'Серый'};for(const [k,v] of [['','Все'],...Object.entries(labels)]){const b=control(k?'':v,k?'global-color-dot':'global-color-all');b.dataset.color=k;b.title=v;b.setAttribute('aria-label',v);if(k)b.style.setProperty('--swatch',colors[k]);filter.append(b)}
- try{const {entries}=await api('/api/notebook',{});if(!current())return;feedback.textContent='';let tab='all';const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];
+ try{const {entries}=await api('/api/notebook',{});if(!current())return;feedback.textContent='';exportBtn.onclick=()=>downloadNotebook(entries,'md');jsonBtn.onclick=()=>downloadNotebook(entries,'json');let tab='all';const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];
  function draw(){filter.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor));b.disabled=tab==='mark'});tabs.replaceChildren();list.replaceChildren();for(const [k,label] of keys){const b=control(label+' · '+entries.filter(a=>k==='all'||a.kind===k).length);b.setAttribute('aria-pressed',String(tab===k));b.onclick=()=>{tab=k;if(k==='mark')selectedColor='';draw()};tabs.append(b)}
  const needle=normalize(q.value.trim());for(const a of entries.filter(a=>(tab==='all'||tab===a.kind)&&(!selectedColor||a.color===selectedColor)&&normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(needle)).slice(0,200)){
  const card=el('article','global-note');if(a.color)card.style.borderLeftColor=colors[a.color];const link=control(a.title,'textbutton name');link.onclick=()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset);
