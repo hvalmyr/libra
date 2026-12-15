@@ -13,5 +13,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install Poppler for real PDF text extraction
+        run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils
       - run: python3 -m unittest discover -s tests -v
       - run: node tests/test_ebook_browser.mjs
