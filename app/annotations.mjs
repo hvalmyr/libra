@@ -134,7 +134,7 @@ export function annotations(api){
  }
  async function notebook(){
    const p=api.openPanel();if(!p)return;
-   p.append(el('p','Блокнот загружается…'));const ok=await load();if(!p.isConnected||p.closest('[hidden]'))return;p.replaceChildren();if(!ok){p.append(el('p','Не удалось загрузить блокнот.'));return}
+   const loading=el('p','Блокнот загружается…');p.append(loading);const ok=await load();if(!loading.isConnected||p.closest('[hidden]'))return;loading.remove();if(!ok){p.append(el('p','Не удалось загрузить блокнот.'));return}
    const head=el('div','','notebook-head');const q=el('input','','searchbox');q.type='search';q.placeholder='Поиск по блокноту';q.setAttribute('aria-label','Поиск по блокноту');
    let selectedColor='';
    const colors=el('div','','notebook-color-filter');colors.setAttribute('aria-label','Фильтр по цвету');
