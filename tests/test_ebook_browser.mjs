@@ -511,6 +511,14 @@ http.serve_forever()`],{env,cwd:app});
  await expect("location.pathname==='/' && document.getElementById('nav').childElementCount>0",'planner return');
  await section('Планы');
  await expect("document.querySelector('.schedule-agenda input[type=checkbox]')?.checked",'schedule survives reopen');
+  await evaluate("(()=>{document.querySelector('#nav [data-section=all]').click();const q=document.getElementById('q');q.value='Edited fixture';q.dispatchEvent(new Event('input',{bubbles:true}))})()");
+  await expect("document.querySelector('#items article [aria-label=\"Подробности\"]')","reading material in catalog");
+  await evaluate("document.querySelector('#items article [aria-label=\"Подробности\"]').click();document.getElementById('detailPlanReading').click()");
+  await expect("document.querySelector('#items select[aria-label=\"Книга\"]')?.selectedOptions[0]?.textContent==='Edited fixture' && [...document.querySelectorAll('#items label')].some(l=>l.firstElementChild?.textContent==='Первый раздел (с 1)' && l.querySelector('input')?.value==='2')","context planning selects ebook and saved chapter");
+  await evaluate("(()=>{const form=document.querySelector('#items .plan-work');const fields=[...form.querySelectorAll('label')];const last=fields.find(l=>l.firstElementChild?.textContent==='Последний раздел').querySelector('input');last.value='2';last.dispatchEvent(new Event('input',{bubbles:true}));[...form.querySelectorAll('button')].find(b=>b.textContent==='Рассчитать чтение').click()})()");
+  await expect("[...document.querySelectorAll('#items button')].some(b=>b.textContent==='Создать 1 занятий')","ebook preview generates one chapter session");
+  await evaluate("document.querySelector('#items .planner-top [aria-label=\"Календарь\"]').click()");
+  await expect("document.querySelector('.calendar-grid') && document.querySelector('.schedule-agenda input[type=checkbox]')?.checked","preview is non-mutating and existing calendar retained");
  // Cycle settings live in Settings, and calendar periods follow cycles instead of months.
  await expect("!document.querySelector('.calendar-grid.with-cycles') && !document.querySelector('#items .cycle-settings')",'ordinary calendar default');
  await click('settingsBtn');

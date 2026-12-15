@@ -119,6 +119,15 @@ for(let i=1;i<reading.sessions.length;i++){assert.equal(reading.sessions[i].firs
 assert.equal(readingSchedule([{id:'p',tasks:[]}],{...opts,end:opts.start},{...book,last:100}).remaining,70);
 assert.throws(()=>readingSchedule([{id:'p',tasks:[t('range',10,'',{material:'book',unit:5,endUnit:9})]}],opts,book));
 assert.throws(()=>readingSchedule([{id:'p',tasks:[]}],opts,{...book,last:101}));
+const ebook={material:'ebook',chapters:5,first:2,last:5,minutes:30};
+const chapterPlans=[{id:'p',tasks:[]},{id:'other',tasks:[t('fixed',30,'2027-01-04')]}];
+const chapters=chapterSchedule(chapterPlans,opts,ebook);
+assert.equal(chapters.remaining,0);assert.deepEqual(chapters.sessions.map(x=>[x.day,x.first,x.last,x.minutes]),[['2027-01-04',2,2,30],['2027-01-05',3,3,30],['2027-01-05',4,4,30],['2027-01-06',5,5,30]]);
+assert.equal(chapterPlans[0].tasks.length,0);
+assert.equal(chapterSchedule(chapterPlans,{...opts,end:opts.start},ebook).remaining,3);
+assert.throws(()=>chapterSchedule([{id:'p',tasks:[t('existing',10,'',{material:'ebook',unit:1})]}],opts,ebook));
+assert.throws(()=>chapterSchedule(chapterPlans,opts,{...ebook,last:6}));
+assert.equal(chapterSchedule(chapterPlans,{...opts,start:'2027-03-29',end:'2027-04-04',now:'2027-03-29',skipRest:true,cycle:{enabled:true,start:'2027-01-04'}},ebook).sessions.length,0);
 `,{assert});
 """
         subprocess.run(['node','-e',code],cwd=ROOT,check=True)
