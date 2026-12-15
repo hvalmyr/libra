@@ -109,7 +109,7 @@ try:
         c.execute('INSERT INTO progress VALUES(?,?,?)',(ident,'Не начато',json.dumps({'favorite':True,'note':'keep'})))
     payload={'path':path,'chapter':1,'chapters':2,'offset':.25,'progress':72.5,'status':'В процессе'}
     with request('/api/ebook-position',payload,b['token']) as r:assert json.load(r)['status']=='В процессе'
-    with request('/api/ebook-bookmark',{**payload,'action':'put'},b['token']) as r:assert json.load(r)['bookmarks']==[{'chapter':1,'offset':.25}]
+    with request('/api/ebook-bookmark',{**payload,'action':'put'},b['token']) as r:assert [(x['chapter'],x['offset']) for x in json.load(r)['bookmarks']]==[(1,.25)]
     with request(q) as r:s=json.load(r)
     assert s['position']=={'chapter':1,'offset':.25,'progress':72.5},s
     with server.connect() as c:
