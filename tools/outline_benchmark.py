@@ -160,6 +160,9 @@ def docling_converter():
     from docling.datamodel.settings import settings
     options=PdfPipelineOptions()
     options.artifacts_path=docling_model_path(settings)
+    # The outline benchmark only needs text, layout and section headings.
+    # TableFormer is irrelevant and loads additional OpenCV/model dependencies.
+    options.do_table_structure=False
     options.ocr_options=TesseractCliOcrOptions(lang=["rus","eng"])
     if hasattr(options,"heading_hierarchy_options"):
         options.heading_hierarchy_options.enabled=True

@@ -46,3 +46,26 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(bench.docling_model_path(settings),root/"models")
             custom=root/"custom";custom.mkdir();settings.artifacts_path=custom
             self.assertEqual(bench.docling_model_path(settings),custom)
+
+    def test_docling_converter_disables_tableformer(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"models").mkdir()
+            options=SimpleNamespace(do_table_structure=True,heading_hierarchy_options=SimpleNamespace(enabled=False,use_bookmarks=True))
+            modules={}
+            for name in ("docling.document_converter","docling.datamodel.base_models","docling.datamodel.pipeline_options","docling.datamodel.settings"):
+                modules[name]=ModuleType(name)
+            modules["docling.document_converter"].DocumentConverter=lambda **kw:kw
+            modules["docling.document_converter"].PdfFormatOption=lambda **kw:kw
+            modules["docling.datamodel.base_models"].InputFormat=SimpleNamespace(PDF="pdf")
+            modules["docling.datamodel.pipeline_options"].PdfPipelineOptions=lambda:options
+            modules["docling.datamodel.pipeline_options"].TesseractCliOcrOptions=lambda **kw:kw
+            modules["docling.datamodel.settings"].settings=SimpleNamespace(cache_dir=root,artifacts_path=None)
+            with patch.dict(sys.modules,modules):
+                result=bench.docling_converter()
+            self.assertFalse(options.do_table_structure)
+            self.assertEqual(options.ocr_options["lang"],["rus","eng"])
+            self.assertTrue(options.heading_hierarchy_options.enabled)
+            self.assertFalse(options.heading_hierarchy_options.use_bookmarks)
+            self.assertIs(result["format_options"]["pdf"]["pipeline_options"],options)
