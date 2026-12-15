@@ -18,14 +18,14 @@ export class ReadingClock{
  flush(){if(this.pending){const p=this.pending;this.pending=null;this.send(p)}}
 }
 export function attachReadingStats({post,identity,reading}){
- const requests=new Set();let suspended=false,focused=document.hasFocus(),failed=0,lastState='';
+ const requests=new Set();let suspended=false,failed=0,lastState='';
  const clock=new ReadingClock(interval=>{
   const id=identity();if(!id?.signature)return;
   const request=post('/api/reading-stats',{...id,action:'record',...interval},true).catch(()=>{failed++});
   requests.add(request);request.finally(()=>requests.delete(request))
  });
- function tick(){
-  const active=!suspended&&focused&&document.hasFocus()&&document.visibilityState==='visible'&&reading()&&!!identity()?.signature;
+ function tick(forcePause=false){
+  const active=forcePause!==true&&!suspended&&document.hasFocus()&&document.visibilityState==='visible'&&!document.querySelector('dialog[open]')&&reading()&&!!identity()?.signature;
   clock.sample(active,Date.now(),performance.now());
   const state=active?'reading':'paused';if(state!==lastState){lastState=state;document.body.dataset.readingTime=state}
  }
@@ -33,13 +33,14 @@ export function attachReadingStats({post,identity,reading}){
  const observer=new MutationObserver(tick);
  observer.observe(document.body,{attributes:true,attributeFilter:['class']});
  for(const node of document.querySelectorAll('#popup,#outline,#panel,.annotation-menu'))observer.observe(node,{attributes:true,attributeFilter:['hidden']});
- window.addEventListener('focus',()=>{focused=true;tick()});
- window.addEventListener('blur',()=>{focused=false;tick()});
+ const dialogs=new MutationObserver(()=>tick());dialogs.observe(document.body,{attributes:true,subtree:true,attributeFilter:['open']});
+ window.addEventListener('focus',()=>tick());
+ window.addEventListener('blur',()=>tick(true));
  document.addEventListener('visibilitychange',tick);
  window.addEventListener('pagehide',()=>{suspended=true;tick()});
- window.addEventListener('pageshow',()=>{suspended=false;focused=document.hasFocus();tick()});
+ window.addEventListener('pageshow',()=>{suspended=false;tick()});
  document.addEventListener('freeze',()=>{suspended=true;tick()});
- document.addEventListener('resume',()=>{suspended=false;focused=document.hasFocus();tick()});
+ document.addEventListener('resume',()=>{suspended=false;tick()});
  setInterval(tick,1000);tick();
  return {async summary(){tick();clock.flush();await Promise.all([...requests]);const data=await post('/api/reading-stats',{...identity(),action:'summary'},false);return {...data,failed}},tick}
 }

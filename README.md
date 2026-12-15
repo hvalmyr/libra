@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.2.1**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.2.2**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -107,3 +107,6 @@ Plans → Statistics (and a seven-day dashboard summary). Rolling 7/28/90/365-da
 
 ## Reader statistics (5.2.1)
 PDF, EPUB and FB2 readers share a local foreground reading-time estimate. A chart icon in the reader controls shows current position, time today, all recorded time for the book, and 7/28-day activity. Timing starts only after the text/page is ready and the reader is focused and visible with the reading controls hidden. Opening the controls (including any reader panel) or selection menu pauses it; closing controls resumes it. It does not require scrolling or mouse movement. Blur, hidden tabs, pagehide and long scheduling gaps stop time accrual; a crash or network failure can lose the last short unsaved interval. Validated intervals are stored in SQLite, merged when adjacent, with overlapping time counted only once across all tabs and books. Dates use the machine's local civil midnight; no Varnothing integration, network provider, actual attention detection, backfill, or modification of book files. This is separate from the study-plan statistics. The existing JSON progress export does not include these reader intervals; SQLite backup preserves them.
+
+## Saved outline drafts (5.2.2)
+Generated or manually edited PDF outlines save a separate local SQLite draft before acceptance, including printed-page anchors and partial entries. Reopen the PDF and select Continue draft; cancel returns to the accepted outline without erasing the draft. Explicit discard is separate. A revision token prevents stale tabs from overwriting or deleting newer drafts; acceptance also checks the accepted-outline snapshot and clears the draft in the same transaction. No repeat model request on restoration. Autosave is debounced for edits, with immediate saves at phase boundaries and best-effort flush on navigation; unfinished recognition jobs are not persisted, and an interrupted request or abrupt process exit can lose unsaved changes. Source signature changes isolate stale drafts. Existing deployment SQLite backup covers the new table; JSON export does not yet include it. Reading time now uses current document focus without a redundant cached focus flag, and pauses for modal note dialogs too. No new runtime dependencies.

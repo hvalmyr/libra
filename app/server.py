@@ -43,6 +43,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS annotations(book TEXT NOT NULL,id TEXT NOT NULL,unit INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,quote TEXT NOT NULL,kind TEXT NOT NULL,color TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
         CREATE TABLE IF NOT EXISTS generated_outlines(book TEXT NOT NULL,signature TEXT NOT NULL,pages INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(book,signature));
+        CREATE TABLE IF NOT EXISTS outline_drafts(book TEXT NOT NULL,signature TEXT NOT NULL,pages INTEGER NOT NULL,revision TEXT NOT NULL,payload TEXT NOT NULL,base_payload TEXT NOT NULL,PRIMARY KEY(book,signature));
         CREATE TABLE IF NOT EXISTS ocr_pages(book TEXT NOT NULL,signature TEXT NOT NULL,page INTEGER NOT NULL,language TEXT NOT NULL,payload TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,signature,page));
         CREATE TABLE IF NOT EXISTS annotation_segments(book TEXT NOT NULL,id TEXT NOT NULL,segments TEXT NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS bookmark_notes(book TEXT NOT NULL,unit INTEGER NOT NULL,note TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,unit));
@@ -657,11 +658,38 @@ def serve_document(self,rel,head=False):
                 self.wfile.write(chunk);remaining-=len(chunk)
         except (BrokenPipeError,ConnectionResetError):pass
 
+def validate_outline_draft(payload,pages):
+    if not isinstance(payload,dict) or set(payload)!={'stage','entries','anchors','message'} or payload['stage'] not in ('mapping','editor'):
+        raise ValueError('Некорректный черновик')
+    entries,anchors,message=payload['entries'],payload['anchors'],payload['message']
+    if not isinstance(entries,list) or len(entries)>1000 or not isinstance(message,str) or len(message)>2000:
+        raise ValueError('Некорректные данные черновика')
+    if not isinstance(anchors,dict) or not set(anchors)<={'arabic','roman'}:raise ValueError('Некорректная привязка')
+    for a in anchors.values():
+        if not isinstance(a,list) or len(a)!=2 or any(not isinstance(x,str) or len(x)>32 for x in a):raise ValueError('Некорректная привязка')
+    for e in entries:
+        if not isinstance(e,dict) or not {'title','level'}<=set(e)<={'title','page','printed','level'}:
+            raise ValueError('Некорректный раздел черновика')
+        if not isinstance(e['title'],str) or len(e['title'])>250 or type(e['level']) is not int or not 0<=e['level']<=3:raise ValueError('Некорректный раздел черновика')
+        if 'printed' in e and (not isinstance(e['printed'],str) or not re.fullmatch(r'(?:[1-9][0-9]{0,5}|[IVXLCDM]{1,15})?',e['printed'])):raise ValueError('Некорректный печатный номер')
+        page=e.get('page')
+        if page is not None and (type(page) is not int or not 0<=page<=1000000):raise ValueError('Некорректная страница черновика')
+    if payload['stage']=='editor' and anchors:raise ValueError('Некорректный этап черновика')
+    return payload
+
+def outline_draft_row(c,key,signature,pages):
+    row=c.execute('SELECT pages,revision,payload,base_payload FROM outline_drafts WHERE book=? AND signature=?',(key,signature)).fetchone()
+    if row and row['pages']!=pages:raise ValueError('Число страниц документа изменилось')
+    return row
+
+def outline_draft_result(row):
+    return {'revision':row['revision'],'payload':json.loads(row['payload'])} if row else None
+
 def generated_outline(obj):
     rel=obj.get('path');p,row=reader_file(rel);key=row['id'] if row else 'path:'+rel
     signature=features.file_signature(p.stat());action=obj.get('action');pages=obj.get('pages')
     if signature!=obj.get('signature'):raise ValueError('Документ изменился. Открой его заново.')
-    if type(pages) is not int or not 1<=pages<=100000 or action not in ('get','put','remove'):raise ValueError('Некорректное оглавление')
+    if type(pages) is not int or not 1<=pages<=100000 or action not in ('get','put','remove','draft-put','draft-remove'):raise ValueError('Некорректное оглавление')
     if action=='put':
         entries=obj.get('entries')
         if not isinstance(entries,list) or len(entries)>1000:raise ValueError('Максимум 1000 разделов')
@@ -683,15 +711,41 @@ def generated_outline(obj):
         if action!='get':c.execute('BEGIN IMMEDIATE')
         confirm_ebook(c,rel,row,key)
         if features.file_signature(p.stat())!=signature:raise ValueError('Документ изменился. Открой его заново.')
+        if action in ('draft-put','draft-remove') or action=='put' and 'draft_revision' in obj:
+            draft=outline_draft_row(c,key,signature,pages)
+            expected_revision=obj.get('draft_revision')
+            if 'draft_revision' not in obj or expected_revision!=(draft['revision'] if draft else None):
+                raise Conflict('Черновик изменился в другом окне. Не перезаписывай его; открой книгу заново.')
+            if action=='draft-put':
+                payload=validate_outline_draft(obj.get('draft'),pages)
+                if draft:base_payload=draft['base_payload']
+                else:
+                    old=c.execute('SELECT pages,payload FROM generated_outlines WHERE book=? AND signature=?',(key,signature)).fetchone()
+                    accepted=json.loads(old['payload']) if old else None
+                    if 'expected' not in obj or accepted!=obj['expected'] or old and old['pages']!=pages:raise Conflict('Принятое оглавление изменилось. Открой книгу заново.')
+                    base_payload=encode(accepted)
+                revision=uuid.uuid4().hex
+                c.execute('INSERT INTO outline_drafts VALUES(?,?,?,?,?,?) ON CONFLICT(book,signature) DO UPDATE SET revision=excluded.revision,payload=excluded.payload',(key,signature,pages,revision,encode(payload),base_payload))
+                return {'draft':{'revision':revision,'payload':payload}}
+            if action=='draft-remove':
+                c.execute('DELETE FROM outline_drafts WHERE book=? AND signature=?',(key,signature))
+                return {'draft':None}
+            if not draft:raise Conflict('Черновик не найден')
+            payload=json.loads(draft['payload'])
+            if payload['stage']!='editor' or payload['entries']!=obj['entries']:raise Conflict('Сначала сохрани текущие правки черновика')
+            old=c.execute('SELECT pages,payload FROM generated_outlines WHERE book=? AND signature=?',(key,signature)).fetchone()
+            if (old and old['pages']!=pages) or (json.loads(old['payload']) if old else None)!=json.loads(draft['base_payload']):
+                raise Conflict('Принятое оглавление изменилось. Черновик сохранён, но не применён.')
         if action=='put':
             if 'expected' in obj:
                 old=c.execute('SELECT pages,payload FROM generated_outlines WHERE book=? AND signature=?',(key,signature)).fetchone()
                 if (old and old['pages']!=pages) or (json.loads(old['payload']) if old else None)!=obj['expected']:
                     raise ValueError('Оглавление изменилось в другом окне. Открой его заново; черновик не сохранён.')
             c.execute('INSERT INTO generated_outlines VALUES(?,?,?,?) ON CONFLICT(book,signature) DO UPDATE SET pages=excluded.pages,payload=excluded.payload',(key,signature,pages,encode(clean)))
+            if 'draft_revision' in obj:c.execute('DELETE FROM outline_drafts WHERE book=? AND signature=?',(key,signature))
         elif action=='remove':c.execute('DELETE FROM generated_outlines WHERE book=? AND signature=?',(key,signature))
         result=c.execute('SELECT payload FROM generated_outlines WHERE book=? AND signature=? AND pages=?',(key,signature,pages)).fetchone()
-        return {'entries':json.loads(result[0]) if result else None}
+        return {'entries':json.loads(result[0]) if result else None,'draft':outline_draft_result(outline_draft_row(c,key,signature,pages))}
 
 def resolve_ai_book(owner):
     rel,signature,pages=owner
@@ -798,7 +852,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.2.1','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.2.2','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]

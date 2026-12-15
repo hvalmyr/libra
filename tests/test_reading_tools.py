@@ -280,3 +280,42 @@ tick(false,70500);
 assert.deepEqual(sent[4],{start_ms:170000,end_ms:170500});
 """
         subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)
+
+
+    def test_outline_draft_restore_conflict_apply(self):
+        self.execute(r"""import server,os
+from pathlib import Path
+from unittest.mock import patch
+p=Path(os.environ['TEST_ROOT'])/'book.pdf';p.write_bytes(b'PDF')
+obj={'path':'Books/book.pdf','pages':10,'signature':server.features.file_signature(p.stat())}
+entry={'title':'Chapter','page':4,'level':0}
+mapping={'stage':'mapping','entries':[{'title':'Chapter','printed':'2','level':0}],'anchors':{'arabic':['2','4']},'message':'AI draft'}
+editor={'stage':'editor','entries':[entry],'anchors':{},'message':'AI draft'}
+with patch.object(server,'reader_file',return_value=(p,None)):
+    def req(action,**extra):return server.generated_outline({**obj,'action':action,**extra})
+    d=req('draft-put',draft_revision=None,expected=None,draft=mapping)['draft']
+    assert req('get')['draft']==d and req('get')['entries'] is None
+    d2=req('draft-put',draft_revision=d['revision'],draft=editor)['draft']
+    assert d['revision']!=d2['revision']
+    for action,extra in [('draft-put',{'draft_revision':d['revision'],'draft':mapping}),('draft-remove',{'draft_revision':d['revision']}),('put',{'draft_revision':d['revision'],'entries':[entry]})]:
+        try:req(action,**extra)
+        except server.Conflict:pass
+        else:raise AssertionError(action)
+    assert req('get')['draft']==d2
+    req('put',entries=[{'title':'Other window','page':1}])
+    try:req('put',entries=[entry],draft_revision=d2['revision'])
+    except server.Conflict:pass
+    else:raise AssertionError('stale base')
+    assert req('get')['draft']==d2
+    req('draft-remove',draft_revision=d2['revision'])
+    base=req('get')['entries']
+    d3=req('draft-put',draft_revision=None,expected=base,draft=editor)['draft']
+    applied=req('put',entries=[entry],draft_revision=d3['revision'])
+    assert applied['entries']==[entry] and applied['draft'] is None
+    assert req('get')['draft'] is None
+    for bad in ({**mapping,'anchors':{'x':['1','2']}},{**editor,'entries':[{'title':'x','level':True}]},{**editor,'entries':[{'title':'x'*251,'level':0}]}):
+        try:req('draft-put',draft_revision=None,expected=[entry],draft=bad)
+        except ValueError:pass
+        else:raise AssertionError('bad draft accepted')
+    assert p.read_bytes()==b'PDF'
+""")

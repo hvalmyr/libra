@@ -76,7 +76,7 @@ http.serve_forever()`],{env,cwd:app});
    if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);
  });
  function cdp(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;inflight.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
- await cdp('Runtime.enable');await cdp('Page.enable');
+ await cdp('Runtime.enable');await cdp('Page.enable');await cdp('Page.bringToFront');await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});
  async function evaluate(expression){
    const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
    if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);
@@ -132,6 +132,7 @@ http.serve_forever()`],{env,cwd:app});
  await expect("document.querySelectorAll('.reading-stats-day').length===28",'28-day history');
  await click('close');
  await show();
+ await expect("document.hasFocus() && document.visibilityState==='visible'",'headless reader focused');
  await expect("document.getElementById('readerNav').hidden && document.body.dataset.readingTime==='reading'",'ebook time resumes in text');
  await show();
  const geometry=await evaluate("(()=>{const b=document.getElementById('next'),r=b.getBoundingClientRect(),s=b.querySelector('svg').getBoundingClientRect();return [r.width,r.height,(r.left+r.right-s.left-s.right)/2,(r.top+r.bottom-s.top-s.bottom)/2]})()");
@@ -230,7 +231,18 @@ http.serve_forever()`],{env,cwd:app});
  await evaluate("document.querySelector('[aria-label=\"Номер на странице книги\"]').value='3';document.querySelector('[aria-label=\"Номер этой страницы PDF\"]').value='6';[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Проверить разделы').click()");
  await expect("document.querySelector('.generated-outline-row input').value==='AI fixture heading' && document.querySelector('.generated-outline-row').children[1].value==='6'",'AI draft editable');
  await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Отмена').click()");
- await expect("[...document.querySelectorAll('#toc button')].some(b=>b.textContent==='Сгенерировать оглавление')",'cancel draft preserves original');
+ await expect("[...document.querySelectorAll('#toc button')].some(b=>b.textContent==='Продолжить черновик')",'cancel keeps draft');
+ await expect("document.querySelector('.outline-draft-status')?.textContent==='Черновик сохранён на устройстве'",'draft persisted');
+ await go('/reader?path=Books%2Fsample.pdf');
+ await expect("document.querySelector('.pdf-page canvas')!==null",'PDF reopen with draft');
+ await click('chapter');
+ await expect("[...document.querySelectorAll('#toc button')].some(b=>b.textContent==='Продолжить черновик')",'draft restored after reload');
+ await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Продолжить черновик').click()");
+ await expect("document.querySelector('.generated-outline-row input')?.value==='AI fixture heading' && document.querySelector('.generated-outline-row').children[1].value==='6'",'saved AI draft restored without model');
+ await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Отмена').click()");
+ await expect("document.querySelector('.outline-draft-status')?.textContent==='Черновик сохранён на устройстве'",'draft stable');
+ await evaluate("window.confirm=()=>true;[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Удалить черновик').click()");
+ await expect("[...document.querySelectorAll('#toc button')].some(b=>b.textContent==='Сгенерировать оглавление')",'explicit discard restores generation');
  await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сгенерировать оглавление').click()");
  await expect("document.querySelector('input[name=outline-mode]').checked",'new task defaults to local');
 
