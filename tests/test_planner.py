@@ -166,3 +166,28 @@ server.store({'revision':rev,'preferences':{'studyMinutes':log}})
 with server.connect() as c:assert json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])['studyMinutes']==log
 """
             subprocess.run([sys.executable,'-c',code],env=env,check=True)
+
+    @unittest.skipUnless(shutil.which('node'),'node required for rescheduling')
+    def test_replanning(self):
+        code=r"""const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('app/views.js','utf8');
+const read=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+vm.runInNewContext(read('function smartSchedule(','function readingSchedule(')+read('function replanSchedule(','function renderReplan(')+`
+const t=(id,due,minutes,extra={})=>({id,title:id,due,minutes,done:false,repeat:'none',time:'',...extra});
+const opts={planId:'p',start:'2027-01-04',end:'2027-01-08',now:'2027-01-04',days:[1,2,3,4,5],budget:60,skipRest:false};
+const r=(id,due,unit,endUnit,extra={})=>t(id,due,30,{unit,endUnit,material:'book',...extra});
+const plans=[{id:'p',due:'2027-01-07',tasks:[r('done','2027-01-01',1,10,{done:true}),r('late','2027-01-02',11,20),r('future','2027-01-07',21,30),r('fixed','2027-01-07',31,40,{time:'09:00'}),t('repeat','2027-01-04',30,{repeat:'daily'}),t('outside','2027-01-09',30)]},{id:'other',tasks:[t('fixed-other','2027-01-04',30)]}];
+const before=JSON.stringify(plans),out=replanSchedule(plans,opts);
+assert.equal(JSON.stringify(plans),before);assert(out.feasible);assert.equal(out.count,2);
+assert.equal(out.changes.find(x=>x.id==='late').day,'2027-01-05');assert.equal(out.changes.find(x=>x.id==='future').day,'2027-01-06');
+assert(!smartSchedule(plans,{...opts,includeOverdue:true}).changes.some(x=>x.id==='late'));
+const fail=replanSchedule(plans,{...opts,end:'2027-01-05'});assert(fail.feasible);assert.equal(fail.count,1);
+const noSpace=replanSchedule(plans,{...opts,budget:30});assert(!noSpace.feasible);assert.equal(noSpace.changes.length,0);
+const unknown=replanSchedule([{id:'p',tasks:[t('unknown','2027-01-01',0)]}],opts);assert(!unknown.feasible);
+const anchor=replanSchedule([{id:'p',tasks:[r('first','2027-01-07',1,10,{time:'09:00'}),r('second','2027-01-02',11,20)]}],opts);
+assert(anchor.feasible);assert.equal(anchor.changes[0].day,'2027-01-07');
+const bad=replanSchedule([{id:'p',tasks:[r('second','2027-01-02',11,20),r('first','2027-01-03',1,10)]}],opts);assert(!bad.feasible);
+const rest=replanSchedule([{id:'p',tasks:[t('late','2027-01-01',30)]}],{...opts,start:'2027-03-29',end:'2027-04-04',now:'2027-03-29',skipRest:true,cycle:{enabled:true,start:'2027-01-04'}});assert(!rest.feasible);
+`,{assert});
+"""
+        subprocess.run(['node','-e',code],cwd=ROOT,check=True)

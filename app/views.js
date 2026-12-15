@@ -174,7 +174,7 @@ function smartSchedule(plans, options){
  const plan=plans.find(p=>p.id===planId);if(!plan)throw Error('План не найден.');
  const limit=plan.due&&plan.due<end?plan.due:end;
  const repeat=t=>t.repeat==='daily'||t.repeat==='weekly';
- const eligible=t=>!t.done&&!repeat(t)&&!t.time&&(!t.due||includeOverdue&&t.due<now);
+ const eligible=t=>!t.done&&!repeat(t)&&!t.time&&!Number.isInteger(t.endUnit)&&(!t.due||includeOverdue&&t.due<now);
  const movable=options.capacityOnly?[]:plan.tasks.filter(eligible), slots=[], changes=[], unplaced=[];
  const occurs=(t,d)=>!!t.due&&t.due<=d&&(!t.until||d<=t.until)&&(!repeat(t)?t.due===d:t.repeat==='daily'||(Date.parse(d)-Date.parse(t.due))/step%7===0);
  let blocked=0,existingOverload=0,restExcluded=0;
@@ -261,11 +261,74 @@ function renderReadingPlanner(host,common){
  },'primary'));
 }
 
+function replanSchedule(plans,options){
+ const plan=plans.find(p=>p.id===options.planId);
+ if(!plan)throw Error('План не найден.');
+ // Validate dates and calculate the deadline before deciding which tasks are movable.
+ const original=smartSchedule(plans,{...options,capacityOnly:true});
+ const range=t=>Number.isInteger(t.unit)&&Number.isInteger(t.endUnit)&&!!t.material;
+ const tasks=plan.tasks.map((t,index)=>({t,index}));
+ const moving=tasks.filter(({t})=>!t.done&&t.repeat!=='daily'&&t.repeat!=='weekly'&&!t.time&&!!t.due&&t.due<=original.limit);
+ const ids=new Set(moving.map(x=>x.t.id));
+ const capacity=smartSchedule(plans.map(p=>p.id===plan.id?{...p,tasks:p.tasks.filter(t=>!ids.has(t.id))}:p),{...options,capacityOnly:true});
+ const changes=[],unplaced=[];
+ const fail=(reason)=>({...capacity,changes:[],unplaced:moving.map(({t})=>({id:t.id,title:t.title,reason})),count:moving.length,feasible:false});
+ if(!moving.length)return {...capacity,changes,unplaced,count:0,feasible:true};
+ if(moving.some(({t})=>!Number.isInteger(t.minutes)||t.minutes<=0))return fail('У одного или нескольких переносимых этапов не указана длительность.');
+ // The task list is the order of work. Refuse ambiguous reading order rather than
+ // silently moving one range ahead of a preceding range.
+ const books=new Set(moving.filter(({t})=>range(t)).map(({t})=>t.material));
+ for(const book of books){
+  const list=tasks.filter(({t})=>range(t)&&t.material===book);
+  for(let i=0;i<list.length;i++){
+   const a=list[i];
+   if(!ids.has(a.t.id)&&!a.t.due)return fail('У фиксированного диапазона чтения отсутствует дата.');
+   if(i&&list[i-1].t.endUnit>=a.t.unit)return fail('Диапазоны одной книги пересекаются или расположены не по порядку в списке этапов.');
+  }
+ }
+ let floor=options.start;
+ for(const {t,index} of moving){
+  let lower=floor,upper=capacity.limit;
+  if(range(t)){
+   for(const fixed of tasks){
+    const f=fixed.t;
+    if(ids.has(f.id)||!range(f)||f.material!==t.material)continue;
+    if(fixed.index<index&&f.due>lower)lower=f.due;
+    if(fixed.index>index&&f.due<upper)upper=f.due;
+   }
+  }
+  const slot=capacity.slots.find(s=>s.day>=lower&&s.day<=upper&&s.used+t.minutes<=options.budget);
+  if(!slot)return fail('Недостаточно времени до дедлайна с учётом порядка этапов и фиксированных диапазонов.');
+  slot.used+=t.minutes;floor=slot.day;
+  if(t.due!==slot.day)changes.push({id:t.id,title:t.title,from:t.due,day:slot.day,minutes:t.minutes});
+ }
+ return {...capacity,changes,unplaced,count:moving.length,feasible:true};
+}
+
+function renderReplan(host,common){
+ host.append(el('p','meta','Переносит незавершённые разовые этапы с датой до конца выбранного периода, включая просроченные. Сохраняет порядок списка этапов, длительность и диапазоны страниц. Занятия с заданным временем, повторы, выполненные и этапы за пределами периода остаются на своих местах. Дата этапа изменяется; дедлайн плана остаётся прежним.'));
+ host.append(btn('Рассчитать перенос',()=>{
+  const preview=common.preview;preview.replaceChildren();
+  const options=common.options(),snapshot=JSON.stringify([planList(),prefs.cycleCalendar]);let result;
+  try{result=replanSchedule(planList(),options)}catch(e){preview.append(el('p','meta',e.message));return}
+  preview.append(el('h2','','Предварительное расписание'),el('p','meta',result.count+' этапов проверено · '+result.changes.length+' новых дат'));
+  if(!result.feasible){preview.append(el('p','meta',result.unplaced[0]?.reason||'Не удалось разместить все этапы.'));preview.append(el('p','meta','Расписание не изменено. Увеличь период или дневной лимит, уточни длительность либо порядок этапов.'));return}
+  if(!result.changes.length){preview.append(el('p','empty',result.count?'Все этапы уже расположены на предложенных датах.':'Нет подходящих этапов.'));return}
+  for(const item of result.changes){const row=el('div','schedule-row'),info=el('div','schedule-info');info.append(el('div','task-name',item.title),el('div','meta',dueLabel(item.from)+' → '+dueLabel(item.day)+' · '+item.minutes+' мин'));row.append(info);preview.append(row)}
+  const apply=btn('Применить перенос ('+result.changes.length+')',async()=>{
+   if(saveBlocked||snapshot!==JSON.stringify([planList(),prefs.cycleCalendar])||options.now!==today()){notice('Данные изменились. Рассчитай расписание заново.');return}
+   apply.disabled=true;const p=planList().find(x=>x.id===options.planId);
+   for(const item of result.changes)p.tasks.find(t=>t.id===item.id).due=item.day;
+   await save();if(!saveBlocked){notice('Расписание обновлено.');plannerView='calendar';calendarDay=result.changes[0].day;calendarMonth=calendarDay.slice(0,7);render()}else preview.append(el('p','meta','Не сохранено на диск. Экспортируй несохранённые данные и перезагрузи страницу.'));
+  },'primary');preview.append(apply)
+ },'primary'));
+}
+
 function renderSmartPlanner(out){
  const plans=planList();
  if(!plans.length){out.append(el('div','empty','Создай план и добавь этапы с длительностью.'));return}
  const form=el('div','plan-work'),controls=el('div','schedule-fields'),preview=el('div','schedule-agenda'),modeSelect=el('select'),modeHost=el('div');
- for(const [v,label] of [['tasks','Существующие этапы'],['reading','Чтение PDF']]){const o=el('option','',label);o.value=v;modeSelect.append(o)}
+ for(const [v,label] of [['tasks','Существующие этапы'],['reading','Чтение PDF'],['replan','Перепланирование']]){const o=el('option','',label);o.value=v;modeSelect.append(o)}
  const select=el('select');select.setAttribute('aria-label','План для автопланирования');
  for(const p of plans){const option=el('option','',p.title);option.value=p.id;select.append(option)}
  select.value=currentPlan()?.id||plans[0].id;
@@ -305,7 +368,7 @@ function renderSmartPlanner(out){
    else preview.append(el('p','meta','Расписание не сохранено на диск. Экспортируй несохранённые данные и перезагрузи страницу.'));
   },'primary');preview.append(apply);
  },'primary');
- function renderMode(){reset();modeHost.replaceChildren();overdueLabel.hidden=modeSelect.value==='reading';if(modeSelect.value==='reading')renderReadingPlanner(modeHost,{options:optionsFor,preview});else modeHost.append(el('p','meta','Распределяет незавершённые этапы без даты и времени. Порядок и зависимости этапов не учитываются.'),calculate)}
+ function renderMode(){reset();modeHost.replaceChildren();overdueLabel.hidden=modeSelect.value!=='tasks';if(modeSelect.value==='reading')renderReadingPlanner(modeHost,{options:optionsFor,preview});else if(modeSelect.value==='replan')renderReplan(modeHost,{options:optionsFor,preview});else modeHost.append(el('p','meta','Распределяет незавершённые этапы без даты и времени. Для переноса диапазонов чтения используй режим «Перепланирование». Порядок и зависимости этапов не учитываются.'),calculate)}
  modeSelect.onchange=renderMode;renderMode();form.append(preview);out.append(form);syncDateFields()
 }
 
