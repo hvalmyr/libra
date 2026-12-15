@@ -82,7 +82,10 @@ assert(source.includes("calendarCell(localDay(d),d.getMonth()!==month.getMonth()
 assert(source.includes("cell.classList.toggle('month-alternate',cycleMonthAlternate(iso))"));
 assert.match(css,/\.calendar-day\.outside\{[^}]*background:color-mix/);
 assert.match(css,/\.calendar-day\.month-alternate:not\(\[aria-pressed=true\]\)/);
-assert.match(css,/\.calendar-day\.month-alternate\.cycle-rest-day:not\(\[aria-pressed=true\]\)/);
+assert.match(css,/\.calendar-day\.cycle-rest-day\{border-color:var\(--green\)\}/);
+assert.match(css,/\.cycle-week\.rest\{border-color:var\(--green\)/);
+assert.doesNotMatch(css,/\.calendar-day\.cycle-rest-day[^{}]*\{[^}]*background:/);
+assert.match(css,/\.cycle-modes\{[^}]*border:0/);
 assert.match(css,/\.calendar-day\[aria-pressed=true\]\{[^}]*background:var\(--active\)/);
 """
         subprocess.run(['node','-e',code],cwd=ROOT,check=True)

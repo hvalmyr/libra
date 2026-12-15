@@ -203,23 +203,29 @@ svg{width:15px;height:15px}
 .calendar-grid.with-cycles{grid-template-columns:52px repeat(7,minmax(0,1fr))}
 .calendar-cycle-label{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .calendar-cycle-label.rest{color:var(--green)}
-.calendar-day.cycle-rest-day:not([aria-pressed=true]){background:color-mix(in srgb,var(--green) 8%,transparent)}
-.calendar-day.outside.cycle-rest-day:not([aria-pressed=true]),.calendar-day.month-alternate.cycle-rest-day:not([aria-pressed=true]){background:color-mix(in srgb,var(--muted) 9%,color-mix(in srgb,var(--green) 8%,transparent))}
+.calendar-day.cycle-rest-day{border-color:var(--green)}
+.calendar-day.cycle-rest-day[aria-pressed=true]{border-color:var(--green)}
 .cycle-year-map{display:grid;grid-template-columns:1fr;gap:6px}
 .cycle-quarter{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:4px}
 .cycle-week{min-width:0;height:30px;padding:0;border:1px solid var(--line);border-radius:4px;background:transparent;font-size:11px;font-variant-numeric:tabular-nums}
 .cycle-week:nth-child(4),.cycle-week:nth-child(8),.cycle-week:nth-child(12){margin-right:3px}
-.cycle-week.rest{background:color-mix(in srgb,var(--green) 17%,transparent);color:var(--green)}
+.cycle-week.rest{border-color:var(--green);color:var(--green)}
 .cycle-week[aria-pressed=true]{border-color:var(--accent);font-weight:600;background:var(--active)}
+.cycle-week.rest[aria-pressed=true]{border-color:var(--green)}
 .cycle-week:focus-visible,.cycle-date-form input:focus-visible,.cycle-switch input:focus-visible{outline:none;border-color:var(--accent)}
 @media(max-width:650px){.calendar-grid.with-cycles{grid-template-columns:34px repeat(7,minmax(0,1fr))}.cycle-quarter{gap:2px}.cycle-week{font-size:10px;height:26px}.cycle-week:nth-child(4),.cycle-week:nth-child(8),.cycle-week:nth-child(12){margin-right:1px}}
 
 /* Direct metadata editing and a shared themed date popover. */
 .inline-edit{cursor:text;border:1px solid transparent;border-radius:4px;padding:3px 4px;margin:-3px -4px;overflow-wrap:anywhere;white-space:pre-wrap}
-.inline-edit:hover,.inline-edit:focus-within{border-color:var(--line)}
+.inline-edit:hover{border-color:var(--line)}
+.inline-edit.editing,.inline-edit:focus-within{border-color:var(--accent);color:var(--text)}
 .inline-edit:focus-visible,#detailCover:focus-visible{outline:none;border-color:var(--accent)}
 .inline-edit.empty-value{color:var(--muted)}
-.inline-edit input,.inline-edit textarea{display:block;width:100%;min-width:0;font:inherit;line-height:inherit;color:inherit;padding:2px 3px;background:var(--bg);border:1px solid var(--accent);border-radius:4px;box-sizing:border-box}
+.inline-edit input,.inline-edit textarea{display:block;width:100%;min-width:0;min-height:0;font:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;padding:0!important;margin:0;background:transparent;border:0!important;outline:none!important;box-shadow:none;border-radius:0;box-sizing:border-box;resize:none}
+.inline-edit input:focus-visible,.inline-edit textarea:focus-visible{border:0!important;outline:none!important}
+.inline-edit textarea{overflow:auto}
+.inline-edit.editing.empty-value{color:var(--text)}
+#detail .detail-cover-row>div:last-child{flex:1;min-width:0}
 .inline-metadata-fields{display:grid;gap:12px}
 .inline-metadata-row{display:grid;gap:4px;min-width:0}
 .inline-metadata-value{font-size:13px;min-height:20px}
@@ -261,9 +267,9 @@ svg{width:15px;height:15px}
 
 /* Cycle, quarter and year are mutually exclusive calendar views. */
 .cycle-summary-left{display:flex;align-items:center;gap:12px}
-.cycle-modes{display:flex;gap:2px;padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:7px}
+.cycle-modes{display:flex;gap:2px;padding:0;background:transparent;border:0}
 .cycle-mode{border:1px solid transparent;background:transparent;font-size:12px;padding:5px 10px}
-.cycle-mode[aria-pressed=true]{background:var(--active);border-color:var(--line)}
+.cycle-mode[aria-pressed=true]{background:var(--active);border-color:transparent;color:var(--accent);font-weight:600}
 .cycle-head{display:grid;grid-template-columns:32px minmax(0,1fr) 32px;width:100%;align-items:center}
 .cycle-head>.iconbtn:last-child{justify-self:end}
 .cycle-period .calendar-month{text-transform:none}
