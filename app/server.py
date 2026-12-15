@@ -596,6 +596,20 @@ def serve_document(self,rel,head=False):
 
 OCR_SLOT=threading.Lock()
 
+def ocr_search(obj):
+    rel=obj.get('path');p,row=reader_file(rel);key=row['id'] if row else 'path:'+rel
+    signature=features.file_signature(p.stat())
+    query=features.norm(features.plain(features.clean_text(obj.get('query'),300)))
+    if not query:return {'hits':{}}
+    hits={}
+    with connect() as c:
+        for r in c.execute('SELECT page,payload FROM ocr_pages WHERE book=? AND signature=? ORDER BY page',(key,signature)):
+            body=' '.join(w['text'] for w in json.loads(r['payload'])['words'])
+            normalized=features.norm(body);at=normalized.find(query)
+            if at>=0:hits[str(r['page'])]=normalized[max(0,at-50):at+len(query)+80]
+            if len(hits)>=200:break
+    return {'hits':hits}
+
 def ocr_page(obj):
     rel=obj.get('path');page=obj.get('page');action=obj.get('action')
     if type(page) is not int or not 1<=page<=100000 or action not in ('cached','recognize'):raise ValueError('Некорректная страница OCR')
@@ -718,6 +732,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif self.path=='/api/text-status':result=features.index_status(c,search_root())
                     else:result=features.search(c,obj.get('query'),search_root())
                 return self.reply(200,result)
+            if self.path=='/api/ocr-search':return self.reply(200,ocr_search(obj))
             if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))
             if self.path=='/api/annotation': return self.reply(200,annotation_change(obj))
