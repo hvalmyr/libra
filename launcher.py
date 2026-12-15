@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse,fcntl,json,os,shutil,subprocess,sys,time,urllib.request
+import argparse,fcntl,hashlib,json,os,shutil,subprocess,sys,time,urllib.request
 from pathlib import Path
 
 def xdg(k,f):
@@ -86,7 +86,13 @@ def main():
     state=xdg('XDG_STATE_HOME','.local/state')/'library'
     if len(sys.argv)>1 and sys.argv[1]=='--recover':
         helper=state/'pending-transaction/recover.py'
-        if not helper.is_file() or helper.is_symlink() or helper.parent.is_symlink():raise SystemExit('No safe recovery helper; use python3 app/recovery.py --recover --yes from trusted checkout')
+        manifest=helper.parent/'manifest.json'
+        try:
+            if helper.parent.is_symlink() or helper.is_symlink() or not helper.is_file() or manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size>65536 or helper.stat().st_size>1024*1024:raise ValueError('Unsafe recovery helper')
+            expected=json.loads(manifest.read_text())['helper_sha256']
+            if hashlib.sha256(helper.read_bytes()).hexdigest()!=expected:raise ValueError('Recovery helper checksum mismatch')
+        except (OSError,ValueError,TypeError,KeyError) as e:
+            raise SystemExit('No safe recovery helper; use python3 app/recovery.py --recover --yes from trusted checkout: '+str(e))
         os.execv(sys.executable,[sys.executable,str(helper),*sys.argv[1:]])
     if sys.argv[1:2]!=['--stop']:assert_idle(state)
     if len(sys.argv)>1 and sys.argv[1]=='--data-dialog':

@@ -85,7 +85,8 @@ def refresh():
         return _refresh()
     STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
     with (STATE/'launch.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as exc:raise ValueError('Libra launch or maintenance active; retry refresh') from exc
         recovery.assert_idle(STATE)
         return _refresh()
 

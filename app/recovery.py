@@ -263,7 +263,8 @@ def data_access(state,db):
         return
     state.mkdir(parents=True,exist_ok=True,mode=0o700)
     with (state/'data.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_SH)
+        try:fcntl.flock(lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
+        except BlockingIOError as exc:raise ValueError('Libra maintenance active; retry after it finishes') from exc
         assert_idle(state)
         yield
 

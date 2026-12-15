@@ -46,3 +46,7 @@ Acceptance: use a Linux pidfd when supported, validate identity after obtaining 
 - Owner approves exact stable SHA, tag and publication.
 
 No claim of complete safety, independent acceptance, or final licensing clearance is made.
+
+## RC15–RC16 follow-up
+
+Candidate implementation addresses the three findings with durable rollback journaling, fail-closed launcher/database access, nonblocking live-refresh fencing, and pidfd termination. Additional fault-injection tests cover changed code, the live database/configuration boundary, receipt replacement, interrupted rollback and corrupt journal/helper. Closure is subject to exact-commit CI and independent review. The first update from older code must be offline; those old entry points do not know the new marker. Physical power-loss behavior and initial installation/retirement crash recovery are not certified.

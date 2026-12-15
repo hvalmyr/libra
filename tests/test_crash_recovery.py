@@ -100,13 +100,24 @@ recovery.recover()
         self.cli('--recover','--yes')
         self.assert_prior()
 
+    def candidate(self):
+        candidate=self.home/'candidate'
+        candidate.mkdir()
+        shutil.copytree(ROOT/'app',candidate/'app',ignore=shutil.ignore_patterns('__pycache__'))
+        for name in ('deploy.py','launcher.py','VERSION','baseline-4.3.1.json','baseline-4.3.2-blobs.json'):
+            shutil.copyfile(ROOT/name,candidate/name)
+        modified=candidate/'app/core.js'
+        modified.write_bytes(modified.read_bytes()+b'\n/* changed candidate */\n')
+        return candidate
+
     def test_interrupted_update_and_corrupt_journal(self):
+        candidate=self.candidate()
         receipt=self.state/'git-deployment.json'
         before=json.loads(receipt.read_text())
         before['repository']='/old/bundle'
         receipt.write_text(json.dumps(before))
         old=receipt.read_bytes()
-        original=(self.app/'server.py').read_bytes()
+        original=(self.app/'core.js').read_bytes()
         self.inject("""import os,signal,sys,runpy,recovery
 from pathlib import Path
 app,state,cfg,launcher=recovery.locations()
@@ -118,8 +129,15 @@ def crash(p,data,mode=0o600):
 recovery.atomic=crash
 sys.argv=[sys.argv[1]]
 runpy.run_path(sys.argv[0],run_name='__main__')
-""",ROOT/'deploy.py',source=True)
+""",candidate/'deploy.py',source=True)
         self.assertTrue(self.pending.is_dir())
+        self.assertNotEqual((self.app/'core.js').read_bytes(),original)
+        helper=self.pending/'recover.py'
+        original_helper=helper.read_bytes()
+        helper.write_bytes(original_helper+b'\nraise SystemExit("corrupt")\n')
+        refused=self.cli('--recover','--yes',ok=False)
+        self.assertIn('checksum mismatch',refused.stderr)
+        helper.write_bytes(original_helper)
         saved=self.pending/'config'
         data=saved.read_bytes()
         saved.write_bytes(data+b'corrupt')
@@ -129,22 +147,60 @@ runpy.run_path(sys.argv[0],run_name='__main__')
         saved.write_bytes(data)
         self.cmd(ROOT/'app/recovery.py','--recover','--yes')
         self.assertEqual(receipt.read_bytes(),old)
-        self.assertEqual((self.app/'server.py').read_bytes(),original)
+        self.assertEqual((self.app/'core.js').read_bytes(),original)
         self.assert_prior()
         self.cmd(ROOT/'deploy.py')
+
+    def test_update_crash_after_receipt(self):
+        candidate=self.candidate()
+        receipt=self.state/'git-deployment.json'
+        original=receipt.read_bytes()
+        original_code=(self.app/'core.js').read_bytes()
+        self.inject("""import os,signal,sys,runpy,recovery
+app,state,cfg,launcher=recovery.locations()
+orig=recovery.atomic
+def crash(p,data,mode=0o600):
+    orig(p,data,mode)
+    if p==state/'git-deployment.json':
+        os.kill(os.getpid(),signal.SIGKILL)
+recovery.atomic=crash
+sys.argv=[sys.argv[1]]
+runpy.run_path(sys.argv[0],run_name='__main__')
+""",candidate/'deploy.py',source=True)
+        self.assertTrue(self.pending.is_dir())
+        self.assertNotEqual(receipt.read_bytes(),original)
+        self.assertNotEqual((self.app/'core.js').read_bytes(),original_code)
+        self.cli('--recover','--yes')
+        self.assertEqual(receipt.read_bytes(),original)
+        self.assertEqual((self.app/'core.js').read_bytes(),original_code)
+        self.assert_prior()
+
+    def test_restore_crash_after_config(self):
+        new=self.home/'Other'
+        (new/'Books').mkdir(parents=True)
+        (new/'Courses').mkdir()
+        shutil.copyfile(self.book,new/'Books/book.pdf')
+        self.inject("""import os,signal,sys,lifecycle,recovery
+app,state,cfg,launcher=lifecycle.locations()
+orig=recovery.atomic
+def crash(p,data,mode=0o600):
+    orig(p,data,mode)
+    if p==cfg:
+        os.kill(os.getpid(),signal.SIGKILL)
+recovery.atomic=crash
+lifecycle.replace_data(app,state,cfg,new_root=sys.argv[1])
+""",new)
+        self.assertEqual(json.loads(self.cfg.read_text())['base'],str(new))
+        self.assertTrue(self.pending.is_dir())
+        self.cli('--recover','--yes')
+        self.assert_prior()
 
     def test_direct_refresh_serializes_with_launch_lock(self):
         with (self.state/'launch.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
-            child=subprocess.Popen([sys.executable,str(self.app/'server.py'),'refresh'],env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-            try:
-                time.sleep(.5)
-                self.assertIsNone(child.poll(),'direct refresh bypassed launch lock')
-                fcntl.flock(lock,fcntl.LOCK_UN)
-                out,err=child.communicate(timeout=30)
-                self.assertEqual(child.returncode,0,out+err)
-            finally:
-                if child.poll() is None:child.kill();child.communicate()
+            result=self.cmd(self.app/'server.py','refresh',ok=False)
+            self.assertIn('maintenance active',result.stderr)
+        self.cmd(self.app/'server.py','refresh')
 
     def test_database_client_fences_maintenance(self):
         with (self.state/'data.lock').open('a') as lock:
