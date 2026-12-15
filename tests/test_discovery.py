@@ -1,0 +1,76 @@
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+
+class Discovery(unittest.TestCase):
+    def test_metadata_collections_index_notebook_and_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env={**os.environ,'XDG_STATE_HOME':str(pathlib.Path(tmp)/'state'),'XDG_CONFIG_HOME':str(pathlib.Path(tmp)/'config'),'PYTHONPATH':str(ROOT/'app'),'TEST_ROOT':tmp}
+            code=r"""import server,library_features as f,os,json,base64,uuid
+from pathlib import Path
+root=Path(os.environ['TEST_ROOT'])
+(root/'Books').mkdir();(root/'Courses').mkdir()
+p=root/'Books/book.fb2'
+source='<FictionBook><body><section><title><p>First</p></title><p>Первая глава — ёлка.</p></section><section><title><p>Second</p></title><p>Linear algebra is useful.</p></section></body></FictionBook>'
+p.write_text(source)
+server.CONFIG.parent.mkdir(parents=True)
+server.CONFIG.write_text(json.dumps({'base':str(root),'port':18764,'instance':'test'}))
+server.refresh()
+with server.connect() as c:
+    ident=c.execute('SELECT id FROM items WHERE path=?',('Books/book.fb2',)).fetchone()[0]
+    group=f.collection_change(c,{'action':'create','name':'Учёба'})['id']
+    c.execute('INSERT INTO progress VALUES(?,?,?)',(ident,'В процессе',json.dumps({'note':'keep','favorite':True})))
+    data=f.metadata_change(c,{'id':ident,'metadata':{'title':'Моя книга','author':'Автор','year':'2026','tags':['Алгебра','алгебра','теория']},'collections':[group],'cover':base64.b64encode(b'\x89PNG\r\n\x1a\nfixture').decode()})
+    assert data['record']['title']=='Моя книга' and data['record']['tags']==['Алгебра','теория']
+    assert data['record']['customCover'] and data['groups'][0]['count']==1
+assert p.read_text()==source
+assert server.cover_for(ident)[1]=='image/png'
+assert server.ebook_state('Books/book.fb2')['title']=='Моя книга'
+assert server.ebook_state('Books/book.fb2')['author']=='Автор'
+with server.connect() as c:
+    assert f.index_status(c)['pending']==[ident]
+assert server.index_one({'id':ident})['status']=='ok'
+with server.connect() as c:
+    assert f.index_status(c)['indexed']==1
+    assert f.search(c,'ЕЛКА')['hits'][0]['unit']==0
+    assert f.search(c,'linear algebra')['hits'][0]['unit']==1
+    assert not f.search(c,"%' OR 1=1 --")['hits']
+    assert f.search(c,'linear')['hits'][0]['title']=='Моя книга'
+    assert f.index_status(c)['pending']==[]
+annotation={'path':'Books/book.fb2','action':'put','id':str(uuid.uuid4()),'unit':0,'start':0,'end':5,'quote':'First','kind':'note','color':'mint','note':'Keep note'}
+server.annotation_change(annotation)
+server.ebook_bookmark({'path':'Books/book.fb2','chapter':1,'chapters':2,'offset':.25,'action':'put'})
+with server.connect() as c:
+    records=f.notebook(c)
+    assert {a['kind'] for a in records}=={'mark','note'}
+    assert all(a['title']=='Моя книга' for a in records)
+    f.collection_change(c,{'action':'rename','id':group,'name':'Математика'})
+    assert f.groups(c)[0]['name']=='Математика'
+    try:f.metadata_change(c,{'id':ident,'metadata':{'title':'bad'},'collections':['missing']})
+    except ValueError:pass
+    else:raise AssertionError('unknown collection accepted')
+p.rename(root/'Books/moved.fb2');server.refresh()
+with server.connect() as c:
+    data,_,state=server.load(c);r=data[0]
+    assert r['id']==ident and r['title']=='Моя книга' and r['collections']==[group],r
+    assert state['details'][ident]=={'note':'keep','favorite':True}
+    assert f.search(c,'linear')['hits'][0]['path']=='Books/moved.fb2'
+    assert f.notebook(c)[0]['path']=='Books/moved.fb2'
+    f.collection_change(c,{'action':'delete','id':group})
+    assert not f.groups(c)
+    assert f.enrich(c,json.loads(f.record(c,ident)['payload']))['collections']==[]
+    f.metadata_change(c,{'id':ident,'metadata':{'title':'Моя книга','tags':[]},'collections':[],'cover':''})
+assert (root/'Books/moved.fb2').read_text()==source
+assert server.cover_for(ident) is None
+(root/'Books/moved.fb2').write_text(source.replace('Linear algebra','Geometry'))
+server.refresh()
+with server.connect() as c:
+    assert not f.search(c,'linear')['hits']
+    assert len(f.index_status(c)['pending'])==1
+"""
+            subprocess.run([sys.executable,'-c',code],env=env,check=True)
