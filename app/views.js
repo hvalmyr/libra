@@ -28,7 +28,7 @@ function dashSection(out,title,count,build){
 function dashboardRow(r,active){const a=el('article','dashrow'),d=detail(r),info=el('div','info'),name=btn(r.title,()=>openMaterial(r),'textbutton name');info.append(name,el('div','meta',[r.kind==='Course'?'Курс':'Книга',r.author,d.nextAction].filter(Boolean).join(' · ')));info.append(progressBar(r));if(!active&&d.opened)info.append(el('div','meta',new Date(d.opened).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));a.append(makeCover(r),info,cardActions(r));return clickableCard(a,()=>openMaterial(r))}
 function renderDashboard(){$('heading').textContent='Дашборд';const books=data.filter(r=>r.kind!=='Course').length;$('summary').textContent=`${books} ${plural(books,['книга','книги','книг'])} · ${data.length-books} ${plural(data.length-books,['курс','курса','курсов'])}`;const out=$('items');out.className='dashboard';out.replaceChildren();const active=data.filter(r=>status(r)===statuses[1]).sort((a,b)=>(detail(a).targetDate||'9999').localeCompare(detail(b).targetDate||'9999')||(detail(b).opened||0)-(detail(a).opened||0));const planned=data.filter(r=>!active.includes(r)&&status(r)!==statuses[2]&&(detail(r).nextAction||detail(r).targetDate));const excluded=new Set([...active,...planned].map(r=>r.id));dashSection(out,'Продолжить',active.length,s=>{if(!active.length)s.append(el('p','empty','Выбери материал и начни обучение через подробности.'));else active.forEach(r=>s.append(dashboardRow(r,true)))});const due=scheduleEntries(today(),true).filter(x=>x.deadline?!x.p.tasks.length||planPct(x.p)<100:!occurrenceDone(x.t,x.day));dashSection(out,'На сегодня',due.length,s=>{if(!due.length)s.append(el('p','empty','Нет занятий и просроченных задач.'));else due.forEach(x=>s.append(scheduleRow(x)));s.append(btn('Открыть календарь',()=>{plannerView='calendar';calendarDay=today();calendarMonth=calendarDay.slice(0,7);setMode('planner')},'textbutton accent'))});const plans=planList().filter(p=>!p.tasks.length||planPct(p)<100);dashSection(out,'Планы обучения',plans.length,s=>{for(const p of plans)s.append(planCard(p));s.append(btn(plans.length?'Все планы':'+ Создать план',()=>plans.length?setMode('planner'):editPlan(null),'textbutton accent'))});if(planned.length)dashSection(out,'Запланировано',planned.length,s=>planned.forEach(r=>s.append(dashboardRow(r,false))));const recent=data.filter(r=>detail(r).opened&&!excluded.has(r.id)).sort((a,b)=>detail(b).opened-detail(a).opened).slice(0,8);if(recent.length)dashSection(out,'Недавно открытые',recent.length,s=>recent.forEach(r=>s.append(dashboardRow(r,false))))}
 let plannerView='calendar',calendarDay=today(),calendarMonth=calendarDay.slice(0,7);
-function localDay(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function localDay(d){return [String(d.getFullYear()).padStart(4,'0'),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function calendarDate(s){return new Date(s+'T12:00:00')}
 // Civil-day arithmetic: DST and calendar-year boundaries never change week numbers.
 const cycleDayMs=86400000;
@@ -50,7 +50,7 @@ function renderCalendarSettings(){
  const form=el('form','cycle-date-form'),date=el('input');date.type='date';date.required=true;date.step='7';date.min='0001-01-01';date.dataset.monday='true';date.setAttribute('aria-label','Понедельник начала отсчёта');date.value=setting.start||cycleShift(today(),-((new Date(today()).getUTCDay()+6)%7));
  const apply=el('button','primary','Применить');apply.type='submit';form.append(date,apply);form.hidden=!setting.enabled;const feedback=errorLine();
  host.append(field('Система календаря',modeSelect),form,feedback);decorateDate(date);
- function commit(enabled,start){prefs.cycleCalendar={enabled,start};cycleOverview=false;save();render()}
+ function commit(enabled,start){prefs.cycleCalendar={enabled,start};cycleOverview=false;if(enabled&&calendarDay<start)calendarDay=start;calendarMonth=calendarDay.slice(0,7);save();render()}
  modeSelect.onchange=()=>{form.hidden=modeSelect.value!=='cycle';if(form.hidden){commit(false,prefs.cycleCalendar?.start||'');return}if(cycleMonday(date.value))commit(true,date.value)};
  form.onsubmit=e=>{e.preventDefault();if(!cycleMonday(date.value)){feedback.textContent='Выбери понедельник.';return}feedback.textContent='';commit(true,date.value)};
  date.oninput=()=>feedback.textContent=date.value&&!cycleMonday(date.value)?'Начало должно приходиться на понедельник.':'';
@@ -89,23 +89,38 @@ function scheduleRow(x){
  const rec=catalogById.get(t.material);if(rec)info.append(btn(rec.title+(taskLocation(t)?' · '+taskLocation(t):''),()=>openTaskMaterial(t),'task-link'));else if(t.material)info.append(el('div','meta','Материал не найден'));
  row.classList.toggle('done',ch.checked);row.append(ch,info);return row;
 }
+function calendarCell(iso,outside=false,rest=false){
+ const entries=scheduleEntries(iso),open=entries.filter(x=>x.deadline||!occurrenceDone(x.t,iso)).length,d=calendarDate(iso);
+ const cell=btn('',()=>{calendarDay=iso;calendarMonth=iso.slice(0,7);render()},'calendar-day');cell.dataset.day=iso;cell.classList.toggle('outside',outside);cell.classList.toggle('today',iso===today());cell.classList.toggle('cycle-rest-day',rest);cell.setAttribute('aria-pressed',String(iso===calendarDay));cell.setAttribute('aria-label',dueLabel(iso)+', занятий: '+entries.length+', осталось: '+open);
+ cell.append(el('span','calendar-number',String(d.getDate())));if(entries.length){const dots=el('span','calendar-dots');for(const x of entries.slice(0,4))dots.append(el('span','calendar-dot'+(x.deadline?' deadline':occurrenceDone(x.t,iso)?' finished':'')));if(entries.length>4)dots.append(el('small','', '+'+(entries.length-4)));cell.append(dots)}return cell
+}
+function calendarToday(){calendarDay=today();calendarMonth=calendarDay.slice(0,7);render()}
+function renderCycleCalendar(out,setting){
+ if(calendarDay<setting.start)calendarDay=setting.start;
+ const info=cycleInfo(calendarDay,setting.start),start=cycleShift(info.monday,info.rest?0:-(info.cycleWeek-1)*7),weeks=info.rest?1:4,end=cycleShift(start,weeks*7-1),head=el('div','calendar-head cycle-head');
+ const prev=btn('Предыдущий цикл',()=>{calendarDay=cycleShift(start,-1);calendarMonth=calendarDay.slice(0,7);render()},'iconbtn','left');prev.disabled=start===setting.start;
+ const next=btn('Следующий цикл',()=>{calendarDay=cycleShift(end,1);calendarMonth=calendarDay.slice(0,7);render()},'iconbtn','right');
+ const title=el('div','cycle-period');title.append(el('h2','calendar-month',info.rest?'Rest week':'Цикл '+info.cycle+' из 12'),el('span','meta',dueLabel(start)+' — '+dueLabel(end)));
+ head.append(prev,title,next,btn('Сегодня',calendarToday,'textbutton'));out.append(head);cycleControls(out);
+ const grid=el('div','calendar-grid with-cycles cycle-period-grid');grid.append(el('div','calendar-weekday','Нед.'));for(const d of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(el('div','calendar-weekday',d));
+ for(let w=0;w<weeks;w++){const monday=cycleShift(start,w*7),ci=cycleInfo(monday,setting.start),label=el('div','calendar-cycle-label'+(ci.rest?' rest':''),String(ci.week));label.title=cycleLabel(ci);label.append(el('small','',ci.rest?'Rest':(w+1)+'/4'));grid.append(label);
+ for(let d=0;d<7;d++){const iso=cycleShift(monday,d);const cell=calendarCell(iso,false,ci.rest);if(d===0||iso.endsWith('-01'))cell.querySelector('.calendar-number').textContent=calendarDate(iso).toLocaleDateString('ru-RU',{day:'numeric',month:'short'});grid.append(cell)}}
+ out.append(grid)
+}
 function renderCalendar(out){
+ const setting=prefs.cycleCalendar;
+ if(setting?.enabled&&cycleMonday(setting.start))renderCycleCalendar(out,setting);
+ else{
  const month=calendarDate(calendarMonth+'-01'),head=el('div','calendar-head');
  const prev=btn('Предыдущий месяц',()=>shift(-1),'iconbtn','left'),next=btn('Следующий месяц',()=>shift(1),'iconbtn','right');
  function shift(delta){const d=new Date(month.getFullYear(),month.getMonth()+delta,1,12);calendarMonth=localDay(d).slice(0,7);calendarDay=calendarMonth+'-01';render()}
- head.append(prev,el('h2','calendar-month',month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})),next,btn('Сегодня',()=>{calendarDay=today();calendarMonth=calendarDay.slice(0,7);render()},'textbutton'));out.append(head);cycleControls(out);
- const cyc=prefs.cycleCalendar?.enabled?prefs.cycleCalendar:null;
- const grid=el('div','calendar-grid'+(cyc?' with-cycles':''));if(cyc)grid.append(el('div','calendar-weekday','Нед.'));for(const day of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(el('div','calendar-weekday',day));
+ head.append(prev,el('h2','calendar-month',month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})),next,btn('Сегодня',calendarToday,'textbutton'));out.append(head);
+ const grid=el('div','calendar-grid');for(const day of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(el('div','calendar-weekday',day));
  const first=new Date(month);first.setDate(1-(first.getDay()+6)%7);
  const last=new Date(month.getFullYear(),month.getMonth()+1,0,12),weeks=Math.ceil(((month.getDay()+6)%7+last.getDate())/7);
- for(let i=0;i<weeks*7;i++){
-  const d=new Date(first);d.setDate(first.getDate()+i);const iso=localDay(d),entries=scheduleEntries(iso),open=entries.filter(x=>x.deadline||!occurrenceDone(x.t,iso)).length;
-  const ci=cyc?cycleInfo(iso,cyc.start):null;
-  if(cyc&&i%7===0){const weekLabel=el('div','calendar-cycle-label'+(ci?.rest?' rest':''),ci?String(ci.week):'—');if(ci){weekLabel.title=cycleLabel(ci);weekLabel.append(el('small','',ci.rest?'Rest':'C'+ci.cycle+' · '+ci.cycleWeek))}grid.append(weekLabel)}
-  const cell=btn('',()=>{calendarDay=iso;calendarMonth=iso.slice(0,7);render()},'calendar-day');cell.dataset.day=iso;if(ci?.rest)cell.classList.add('cycle-rest-day');cell.classList.toggle('outside',d.getMonth()!==month.getMonth());cell.classList.toggle('today',iso===today());cell.setAttribute('aria-pressed',String(iso===calendarDay));cell.setAttribute('aria-label',dueLabel(iso)+', занятий: '+entries.length+', осталось: '+open);
-  cell.append(el('span','calendar-number',String(d.getDate())));if(entries.length){const dots=el('span','calendar-dots');for(const x of entries.slice(0,4))dots.append(el('span','calendar-dot'+(x.deadline?' deadline':occurrenceDone(x.t,iso)?' finished':'')));if(entries.length>4)dots.append(el('small','', '+'+(entries.length-4)));cell.append(dots)}grid.append(cell);
- }
+ for(let i=0;i<weeks*7;i++){const d=new Date(first);d.setDate(first.getDate()+i);grid.append(calendarCell(localDay(d),d.getMonth()!==month.getMonth()))}
  out.append(grid);
+ }
  const dayHead=el('div','schedule-day-head');dayHead.append(el('h2','',calendarDate(calendarDay).toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'})));
  const add=btn('+ Занятие',()=>{const p=planList().find(p=>p.id===planSelect.value);if(!p)return;editTask(p,null);$('taskDate').value=calendarDay;syncDateFields()},'primary');
  const planSelect=el('select');planSelect.setAttribute('aria-label','План для нового занятия');for(const p of planList()){const o=el('option','',p.title);o.value=p.id;planSelect.append(o)}if(selectedPlan)planSelect.value=selectedPlan;if(!planSelect.value&&planList().length)planSelect.value=planList()[0].id;
@@ -243,4 +258,4 @@ function renderTextSearch(out,current){
  search.onclick=find;q.onkeydown=e=>{if(e.key==='Enter')find()};info().catch(e=>{if(current())feedback.textContent=e.message});
 }
 
-syncSidebar();render();
+syncDateFields();syncSidebar();render();
