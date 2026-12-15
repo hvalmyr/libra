@@ -5,7 +5,7 @@
 <button class="brand" id="library" title="Вернуться в библиотеку"><strong>Либра.</strong></button>
 <button class="identity" id="identity" title="Быстрый доступ к книгам" aria-expanded="false"><strong id="title"></strong><small id="author"></small></button>
 <div class="tools">
-<div class="zoom-tools" aria-label="Размер текста"><button class="icon" id="smaller" title="Уменьшить текст" aria-label="Уменьшить текст">−</button><button class="zoom-reset" id="fontReset" title="Сбросить размер текста">Aa</button><button class="icon" id="larger" title="Увеличить текст" aria-label="Увеличить текст">+</button></div>
+<div class="zoom-tools" aria-label="Размер текста"><button class="icon" id="smaller" title="Уменьшить текст" aria-label="Уменьшить текст"><svg class="control-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><button class="zoom-reset" id="fontReset" title="Сбросить размер текста">Aa</button><button class="icon" id="larger" title="Увеличить текст" aria-label="Увеличить текст"><svg class="control-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button></div>
 <button class="icon" id="tocBtn" title="Оглавление" aria-label="Оглавление" data-glyph="list"></button>
 <button class="icon" id="searchBtn" title="Поиск по тексту" aria-label="Поиск по тексту" data-glyph="search"></button>
 <button class="icon" id="markBtn" title="Добавить закладку" aria-label="Добавить закладку" data-glyph="bookmark" disabled></button>
@@ -16,6 +16,11 @@
 <main id="stage" class="ebook-stage" tabindex="0" aria-label="Текст книги"><article id="text" class="ebook-text"></article><p id="message" role="status">Загрузка книги…</p></main>
 <button class="edge prev" id="prev" title="Назад" aria-label="Назад" data-glyph="left" disabled></button>
 <button class="edge next" id="next" title="Вперёд" aria-label="Вперёд" data-glyph="right" disabled></button>
+<section class="reader-nav" id="readerNav" hidden aria-label="Навигация по книге">
+<div class="reader-nav-head"><button id="menuChapter" type="button" title="Оглавление"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span id="menuChapterTitle">—</span></button><span id="menuRemaining"></span></div>
+<input id="menuProgress" type="range" min="0" max="100" step="1" value="0" aria-label="Позиция в книге" disabled>
+<button id="menuPosition" type="button" title="Перейти к позиции">—</button>
+</section>
 <div class="bottom"><button id="chapter" title="Оглавление">—</button><span id="saved" role="status"></span><button id="position" title="Прогресс чтения">0%</button></div>
 <div class="progress" id="progress" role="slider" tabindex="0" aria-label="Позиция в книге" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="fill"></span></div>
 <aside id="panel" class="popup" hidden><div class="pophead"><h2 id="panelTitle"></h2><button class="icon" id="close" aria-label="Закрыть" data-glyph="close"></button></div><div id="panelBody" class="ebook-panel-body"></div></aside>
