@@ -9,7 +9,8 @@ class Smoke(unittest.TestCase):
     def test_adopt_existing(self):
         with tempfile.TemporaryDirectory() as tmp:
             home=pathlib.Path(tmp);app=home/'data/library';state=home/'state/library';cfg=home/'config/library';app.mkdir(parents=True);state.mkdir(parents=True);cfg.mkdir(parents=True)
-            for p in (ROOT/'app').iterdir():shutil.copy2(p,app/p.name)
+            for p in (ROOT/'app').iterdir():
+                if p.is_file():shutil.copy2(p,app/p.name)
             for name in ['build/pdf.mjs','build/pdf.worker.mjs','web/pdf_viewer.css']:
                 p=app/'pdfjs'/name;p.parent.mkdir(parents=True,exist_ok=True);p.touch()
             (cfg/'config.json').write_text(json.dumps({'port':18764,'instance':'test','base':str(home)}))
