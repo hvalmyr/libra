@@ -152,7 +152,7 @@ finally:
                 c.execute('CREATE TABLE sentinel(value TEXT)');c.execute("INSERT INTO sentinel VALUES('preserved')")
             env={**os.environ,'HOME':str(home),'XDG_DATA_HOME':str(home/'data'),'XDG_STATE_HOME':str(home/'state'),'XDG_CONFIG_HOME':str(home/'config')}
             subprocess.run([sys.executable,str(ROOT/'deploy.py')],env=env,check=True)
-            for n in ('ebook.py','ebook.html','ebook.mjs','annotations.mjs'):
+            for n in ('ebook.py','ebook.html','ebook.mjs','annotations.mjs','library_features.py'):
                 self.assertEqual((app/n).read_bytes(),(ROOT/'app'/n).read_bytes())
             with sqlite3.connect(state/'library.sqlite3') as c:
                 self.assertEqual(c.execute('SELECT value FROM sentinel').fetchone()[0],'preserved')

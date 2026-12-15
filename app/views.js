@@ -27,4 +27,108 @@ function renderPlanner(){ $('heading').textContent='Планы';$('summary').tex
 
 
 
+
+let groups=initial.collections||[],chosenGroup='',chosenTag='',indexRunning=false,indexStop=false;
+let discoveryGeneration=0;
+function control(label,cls=''){const b=el('button',cls,label);b.type='button';return b}
+function field(label,input){const wrap=el('label','');wrap.append(el('span','',label),input);return wrap}
+function textInput(label,value='',max=500){const i=el('input');i.type='text';i.value=value||'';i.maxLength=max;i.setAttribute('aria-label',label);return i}
+function selectField(label,values,value){const s=el('select');s.setAttribute('aria-label',label);for(const [v,t] of values){const o=el('option','',t);o.value=v;s.append(o)}s.value=value;return s}
+function errorLine(){const e=el('p','feature-feedback');e.setAttribute('role','status');return e}
+async function featureOpen(rel,unit,annotation,offset){
+ await saveQueue;if(saveBlocked){notice('Сначала сохрани несохранённые данные.');return}
+ const q=new URLSearchParams({path:rel});if(Number.isInteger(unit))q.set('at',String(unit));if(annotation)q.set('annotation',annotation);if(Number.isFinite(offset))q.set('offset',String(offset));
+ location.href=(isEbook(rel)?'/ebook':'/reader')+'?'+q;
+}
+function editMetadata(r,draft){
+ function reopen(){openDetail(r);if(draft){$('note').value=draft.note;$('percent').value=draft.percent}}
+ const dialog=el('dialog','metadata-dialog'),head=el('div','dialoghead');
+ const close=control('','iconbtn');close.append(icon('close'));close.setAttribute('aria-label','Закрыть');
+ head.append(el('h2','','Метаданные'),close);
+ const fields=el('div','fields'),inputs={};
+ for(const [k,label,max] of [['title','Название',500],['author','Автор',500],['year','Год издания',32],['publisher','Издательство',300],['language','Язык',80]]){
+   const i=textInput(label,r[k],max);inputs[k]=i;if(k==='title')i.required=true;fields.append(field(label,i));
+ }
+ const description=el('textarea');description.rows=3;description.maxLength=5000;description.value=r.description||'';inputs.description=description;fields.append(field('Описание',description));
+ const tags=textInput('Теги',(r.tags||[]).join(', '),2500);tags.placeholder='математика, экзамен, теория';fields.append(field('Теги через запятую',tags));
+ const cover=el('div','metadata-cover'),preview=el('div','metadata-preview');preview.append(makeCover(r));const choices=el('div','metadata-cover-actions'),file=el('input');file.type='file';file.accept='image/jpeg,image/png,image/webp,image/gif';file.setAttribute('aria-label','Выбрать обложку');let coverValue=null,coverLoading=false,busy=false;
+ const reset=control('Восстановить исходную','textbutton');reset.onclick=()=>{coverValue='';file.value='';preview.replaceChildren(el('span','meta','Исходная обложка'));};
+ choices.append(file,reset);cover.append(preview,choices);fields.append(cover);
+ const memberships=el('div','metadata-collections');memberships.append(el('h3','','Коллекции'));const boxes=[];
+ for(const g of groups){const c=el('input');c.type='checkbox';c.checked=(r.collections||[]).includes(g.id);boxes.push([c,g.id]);memberships.append(field(g.name,c))}
+ if(!groups.length)memberships.append(el('p','meta','Создай коллекцию в отдельном разделе.'));
+ fields.append(memberships);
+ const feedback=errorLine(),saveButton=control('Сохранить','primary'),form=el('form');form.append(fields,feedback,saveButton);saveButton.type='submit';dialog.append(head,form);
+ function dismiss(){if(!busy&&!coverLoading){dialog.close();dialog.remove();reopen()}}
+ close.onclick=dismiss;dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
+ file.onchange=async()=>{const f=file.files[0];if(!f)return;if(f.size>4*1024*1024){feedback.textContent='Обложка должна быть до 4 МиБ.';file.value='';return}coverLoading=true;saveButton.disabled=reset.disabled=true;
+ try{const url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});const img=el('img');img.alt='Предпросмотр обложки';img.src=url;await img.decode();coverValue=url.split(',')[1];preview.replaceChildren(img);feedback.textContent='';}
+ catch{feedback.textContent='Не удалось открыть изображение.';file.value=''}finally{coverLoading=false;saveButton.disabled=reset.disabled=false}};
+ form.onsubmit=async e=>{e.preventDefault();if(busy||coverLoading)return;busy=true;saveButton.disabled=close.disabled=true;
+ try{const metadata=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value.trim()]));metadata.tags=tags.value.split(',').map(t=>t.trim()).filter(Boolean);
+ const result=await api('/api/metadata',{id:r.id,metadata,collections:boxes.filter(([c])=>c.checked).map(([,id])=>id),cover:coverValue});
+ // Retain position fields from the current browser snapshot.
+ Object.assign(r,result.record);groups=result.groups;dialog.close();dialog.remove();render();reopen();
+ }catch(e){feedback.textContent=e.message;busy=false;saveButton.disabled=close.disabled=false}};
+ document.body.append(dialog);dialog.showModal();inputs.title.focus();
+}
+function renderDiscovery(){
+ const generation=++discoveryGeneration,out=$('items');out.className='discovery';out.replaceChildren();$('summary').textContent='';
+ const current=()=>generation===discoveryGeneration&&discoveryModes.includes(mode);
+ if(mode==='collections'){renderCollections(out);return}
+ if(mode==='notebook'){renderGlobalNotebook(out,current);return}
+ renderTextSearch(out,current);
+}
+function renderCollections(out){
+ $('heading').textContent='Коллекции';$('summary').textContent='Собственные подборки и теги';
+ const toolbar=el('div','feature-toolbar'),name=textInput('Название коллекции','',120);name.placeholder='Новая коллекция';const create=control('Создать','primary'),feedback=errorLine();toolbar.append(name,create);
+ create.onclick=async()=>{if(!name.value.trim())return;create.disabled=true;try{const result=await api('/api/collections',{action:'create',name:name.value});groups=result.groups;chosenGroup=result.id;chosenTag='';if(mode==='collections')render()}catch(e){feedback.textContent=e.message;create.disabled=false}};
+ name.onkeydown=e=>{if(e.key==='Enter')create.click()};
+ out.append(toolbar,feedback);
+ const filters=el('div','feature-filters'),all=control('Все материалы');all.setAttribute('aria-pressed',String(!chosenGroup));all.onclick=()=>{chosenGroup='';render()};filters.append(all);
+ for(const g of groups){const b=control(g.name+' · '+g.count);b.setAttribute('aria-pressed',String(chosenGroup===g.id));b.onclick=()=>{chosenGroup=g.id;render()};filters.append(b)}out.append(filters);
+ const group=groups.find(g=>g.id===chosenGroup);
+ if(group){const tools=el('div','feature-toolbar'),rename=textInput('Название выбранной коллекции',group.name,120),renameBtn=control('Переименовать'),del=control('Удалить коллекцию','textbutton');
+ async function mutate(action){renameBtn.disabled=del.disabled=true;try{const result=await api('/api/collections',{id:group.id,action,name:rename.value});groups=result.groups;if(action==='delete'){for(const r of data)r.collections=(r.collections||[]).filter(x=>x!==group.id);chosenGroup=''}if(mode==='collections')render()}catch(e){feedback.textContent=e.message;renameBtn.disabled=del.disabled=false}}
+ renameBtn.onclick=()=>mutate('rename');del.onclick=()=>{if(confirm('Удалить коллекцию? Книги останутся без изменений.'))mutate('delete')};tools.append(rename,renameBtn,del);out.append(tools)}
+ const pool=data.filter(r=>!chosenGroup||(r.collections||[]).includes(chosenGroup));
+ const tags=[...new Set(pool.flatMap(r=>r.tags||[]))].sort((a,b)=>a.localeCompare(b,'ru'));
+ if(chosenTag&&!tags.includes(chosenTag))chosenTag='';
+ const tagBar=el('div','feature-filters');const tagAll=control('Все теги');tagAll.setAttribute('aria-pressed',String(!chosenTag));tagAll.onclick=()=>{chosenTag='';render()};tagBar.append(tagAll);
+ for(const t of tags){const b=control(t);b.setAttribute('aria-pressed',String(chosenTag===t));b.onclick=()=>{chosenTag=t;render()};tagBar.append(b)}if(tags.length)out.append(tagBar);
+ const rows=pool.filter(r=>!chosenTag||(r.tags||[]).includes(chosenTag));out.append(el('p','meta',rows.length+' материалов · изменить теги и коллекции можно через подробности книги.'));
+ const list=el('div','items');rows.forEach(r=>list.append(catalogRow(r)));if(!rows.length)list.append(el('p','empty','В этой подборке пока нет материалов.'));out.append(list);
+}
+async function renderGlobalNotebook(out,current){
+ $('heading').textContent='Блокнот';$('summary').textContent='Цитаты, заметки и закладки всех книг';
+ const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=selectField('Цвет',[['','Все цвета'],['yellow','Жёлтый'],['coral','Коралловый'],['blue','Голубой'],['mint','Мятный'],['gray','Серый']],'');toolbar.append(q,filter);
+ const tabs=el('div','feature-filters'),list=el('div','global-notebook'),feedback=errorLine();out.append(toolbar,tabs,feedback,list);feedback.textContent='Загрузка…';
+ const colors={yellow:'#FFD675',coral:'#FF8676',blue:'#86E1FF',mint:'#75F1DA',gray:'#D3D3D3'};
+ try{const {entries}=await api('/api/notebook',{});if(!current())return;feedback.textContent='';let tab='all';const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];
+ function draw(){tabs.replaceChildren();list.replaceChildren();for(const [k,label] of keys){const b=control(label+' · '+entries.filter(a=>k==='all'||a.kind===k).length);b.setAttribute('aria-pressed',String(tab===k));b.onclick=()=>{tab=k;draw()};tabs.append(b)}
+ const needle=normalize(q.value.trim());for(const a of entries.filter(a=>(tab==='all'||tab===a.kind)&&(!filter.value||a.color===filter.value)&&normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(needle)).slice(0,200)){
+ const card=el('article','global-note');if(a.color)card.style.borderLeftColor=colors[a.color];const link=control(a.title,'textbutton name');link.onclick=()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset);
+ card.append(link,el('div','meta',[a.author,(isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit),new Date(a.updated).toLocaleDateString('ru-RU')].filter(Boolean).join(' · ')));
+ if(a.quote){const quote=control(a.quote,'global-quote');quote.onclick=link.onclick;card.append(quote)}if(a.note)card.append(el('p','global-note-body',a.note));if(a.kind==='mark'){const b=control('Перейти к закладке','textbutton');b.onclick=link.onclick;card.append(b)}list.append(card)}
+ if(!list.childElementCount)list.append(el('p','empty','Нет записей.'));else if(list.childElementCount===200)list.append(el('p','meta','Первые 200 записей. Уточни поиск.'));}
+ q.oninput=filter.onchange=draw;draw();
+ }catch(e){if(current())feedback.textContent=e.message}
+}
+function renderTextSearch(out,current){
+ $('heading').textContent='Поиск по тексту';$('summary').textContent='PDF, EPUB и FB2 · локальный индекс';
+ const tools=el('div','feature-toolbar'),q=textInput('Поиск по содержимому','',300);q.type='search';q.placeholder='Слово или фраза во всех книгах';const search=control('Найти','primary');tools.append(q,search);
+ const actions=el('div','feature-toolbar'),build=control('Обновить индекс'),stop=control('Остановить'),retry=control('Повторить ошибки');stop.hidden=true;
+ const statusLine=el('p','meta'),feedback=errorLine(),results=el('div','items'),issues=el('details','index-issues');issues.append(el('summary','','Пропущенные и ограниченные книги'));const issueList=el('div');issues.append(issueList);actions.append(build,retry,stop,statusLine);out.append(tools,actions,feedback,issues,results);
+ async function info(){const s=await api('/api/text-status',{});if(!current())return s;statusLine.textContent=s.done+' / '+s.total+' обработано · '+s.indexed+' с текстом';issueList.replaceChildren();for(const x of s.issues)issueList.append(el('p','meta',x.path+' — '+x.message));issues.hidden=!s.issues.length;retry.hidden=!s.retry.length;build.disabled=indexRunning||!s.pending.length;retry.disabled=indexRunning;stop.hidden=!indexRunning;stop.disabled=indexStop;return s}
+ async function index(again=false){if(indexRunning)return;indexRunning=true;indexStop=false;stop.disabled=false;build.disabled=retry.disabled=true;stop.hidden=false;feedback.textContent='';
+ try{const s=await info(),ids=again?s.retry:s.pending;for(let i=0;i<ids.length&&!indexStop;i++){if(current())statusLine.textContent='Индексация '+(i+1)+' / '+ids.length;await api('/api/text-index',{id:ids[i]})}if(current())feedback.textContent=indexStop?'Индексация остановлена.':'Индекс обновлён.'}
+ catch(e){if(current())feedback.textContent=e.message}
+ finally{indexRunning=false;if(current())info().catch(e=>feedback.textContent=e.message);else if(mode==='text-search')render()}}
+ build.onclick=()=>index(false);retry.onclick=()=>index(true);stop.onclick=()=>{indexStop=true;stop.disabled=true};
+ let request=0;
+ async function find(){const run=++request;results.replaceChildren();feedback.textContent='Поиск…';try{const r=await api('/api/text-search',{query:q.value});if(!current()||run!==request)return;feedback.textContent=r.hits.length?(r.more?'Первые 100 совпадений. Уточни запрос.':r.hits.length+' совпадений'):'Ничего не найдено в текущем индексе.';
+ for(const a of r.hits){const card=el('article','search-hit'),b=control(a.title,'textbutton name');b.onclick=()=>featureOpen(a.path,a.unit);card.append(b,el('div','meta',[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · ')),el('p','',a.snippet));results.append(card)}}catch(e){if(current()&&run===request)feedback.textContent=e.message}}
+ search.onclick=find;q.onkeydown=e=>{if(e.key==='Enter')find()};info().catch(e=>{if(current())feedback.textContent=e.message});
+}
+
 syncSidebar();render();

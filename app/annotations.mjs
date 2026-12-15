@@ -33,7 +33,7 @@ export function annotations(api){
  let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
  function error(e){api.message(e instanceof Error?e.message:String(e))}
  async function load(){
-   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;loaded=true;refresh();return true}
+   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;loaded=true;document.body.dataset.annotationsReady='true';refresh();return true}
    catch(e){error(e);return false}
  }
  function refresh(){
@@ -181,5 +181,5 @@ export function annotations(api){
  api.stage.addEventListener('scroll',hide,{passive:true});window.addEventListener('resize',hide);
  window.addEventListener('beforeunload',e=>{if(busy||editor){e.preventDefault();e.returnValue=''}});
  const observer=new MutationObserver(refresh);observer.observe(api.stage,{childList:true,subtree:true,characterData:true});
- return {load,refresh,notebook,hide,blocked:()=>busy||!!editor};
+ return {load,refresh,notebook,hide,openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor};
 }
