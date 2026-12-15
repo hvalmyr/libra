@@ -33,8 +33,8 @@ export function annotations(api){
  let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
  function error(e){api.message(e instanceof Error?e.message:String(e))}
  async function load(){
-   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;loaded=true;refresh()}
-   catch(e){error(e)}
+   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;loaded=true;refresh();return true}
+   catch(e){error(e);return false}
  }
  function refresh(){
    if(frame)return;frame=requestAnimationFrame(()=>{frame=0;paint()});
@@ -73,7 +73,7 @@ export function annotations(api){
  }
  function showSelection(){
    if(!loaded||busy||editor)return;const a=selection();if(!a){hide();return}
-   active=a;menu.replaceChildren();
+   if(!enabled){error('Для разметки нужен браузер с CSS Custom Highlights');return}active=a;menu.replaceChildren();
    const first=el('div','','annotation-menu-row');
    first.append(btn('Цитата',()=>commitSelection('quote'),'annotation-action'),palette(a.color,c=>{lastColor=c;commitSelection('quote',c)}),el('kbd','Q'));
    menu.append(first,action('Заметка','N',()=>commitSelection('note')),action('Копировать','C',async()=>{try{await navigator.clipboard.writeText(a.quote);hide()}catch(e){error(e)}}));
@@ -101,7 +101,7 @@ export function annotations(api){
    const dialog=el('dialog','','annotation-editor');editor=dialog;
    const head=el('div','','annotation-editor-head');
    const close=btn('×',()=>finish(),'annotation-close');close.setAttribute('aria-label','Закрыть и сохранить');
-   head.append(el('h2','Заметка'),close);dialog.append(head);
+   head.append(el('h2',a.kind==='quote'?'Цитата':'Заметка'),close);dialog.append(head);
    const quote=el('blockquote',a.quote,'annotation-quote');quote.style.borderColor=COLORS[draft.color];dialog.append(quote);
    const input=el('textarea');input.placeholder='Ваш комментарий…';input.setAttribute('aria-label','Комментарий к цитате');input.maxLength=10000;input.value=a.note||'';dialog.append(input);
    const p=palette(draft.color,c=>{draft.color=c;quote.style.borderColor=COLORS[c];p.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.color===c)))});
@@ -112,7 +112,7 @@ export function annotations(api){
    function dismiss(){dialog.close();dialog.remove();editor=null}
    async function finish(){
      if(finishing)return;finishing=true;close.disabled=cancel.disabled=true;input.disabled=true;p.querySelectorAll('button').forEach(b=>b.disabled=true);
-     draft.kind='note';draft.note=input.value;
+     draft.kind=a.kind==='quote'&&!input.value.trim()?'quote':'note';draft.note=draft.kind==='quote'?'':input.value;
      try{await save(draft);lastColor=draft.color;dismiss()}
      catch(e){feedback.textContent=e.message;finishing=false;close.disabled=cancel.disabled=input.disabled=false;p.querySelectorAll('button').forEach(b=>b.disabled=false)}
    }
@@ -131,7 +131,7 @@ export function annotations(api){
  }
  function notebook(){
    const p=api.openPanel();if(!p)return;
-   if(!loaded){p.append(el('p','Блокнот загружается…'));load().then(()=>{if(p.isConnected){api.closePanel();notebook()}});return}
+   if(!loaded){p.append(el('p','Блокнот загружается…'));load().then(ok=>{if(ok&&p.isConnected){api.closePanel();notebook()}else if(p.isConnected)p.textContent='Не удалось загрузить блокнот. Откройте его повторно.'});return}
    const head=el('div','','notebook-head');const q=el('input','','searchbox');q.type='search';q.placeholder='Поиск по блокноту';q.setAttribute('aria-label','Поиск по блокноту');
    const colors=el('select','','notebook-color-filter');colors.setAttribute('aria-label','Фильтр по цвету');
    for(const [key,label] of [['','Все цвета'],...Object.entries(LABELS)]){const o=el('option',label);o.value=key;colors.append(o)}
