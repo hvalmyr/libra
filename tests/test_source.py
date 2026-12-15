@@ -16,7 +16,11 @@ class Smoke(unittest.TestCase):
             with sqlite3.connect(state/'library.sqlite3') as c:c.execute('create table sentinel(value text)');c.execute("insert into sentinel values('preserved')")
             env={**os.environ,'HOME':str(home),'XDG_DATA_HOME':str(home/'data'),'XDG_STATE_HOME':str(home/'state'),'XDG_CONFIG_HOME':str(home/'config')}
             subprocess.run([sys.executable,str(ROOT/'deploy.py')],env=env,check=True)
-            self.assertEqual(json.loads((state/'git-deployment.json').read_text())['version'],'4.3.2')
+            self.assertEqual(json.loads((state/'git-deployment.json').read_text())['version'],(ROOT/'VERSION').read_text().strip())
+            installed=home/'.local/bin/library'
+            self.assertEqual(installed.read_bytes(),(ROOT/'launcher.py').read_bytes())
+            self.assertTrue(os.access(installed,os.X_OK))
+            self.assertEqual(json.loads((state/'git-deployment.json').read_text())['repository'],str(ROOT))
             with sqlite3.connect(state/'library.sqlite3') as c:self.assertEqual(c.execute('select value from sentinel').fetchone()[0],'preserved')
             (app/'core.js').write_text('local edit')
             r=subprocess.run([sys.executable,str(ROOT/'deploy.py')],env=env,capture_output=True)

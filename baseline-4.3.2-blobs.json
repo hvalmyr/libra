@@ -1,0 +1,12 @@
+{
+  "core.js": "5be56abbb6cffc200e03c7cce873d2d92ead23da",
+  "indexer.py": "136feae74fbba9d1c2a95f7c3d384d7a6cc63b33",
+  "reader.css": "d37d33f12f4aeebde26d40a70925209cae0725bb",
+  "reader.html": "5f57386abd041a10cb17d95c944101d74aced564",
+  "reader.mjs": "5af4f1ce3e1c6505915365ad08ca5362b227e25d",
+  "server.py": "c7eb4df36e8fe72800bda93f8201a4d85087adde",
+  "styles.css": "3914859b8a4fdc8d1028f33e5b33af9e449bcdfc",
+  "template-v3.html": "dc836b2398890ab4021e20cc9e08608d23c3a0f8",
+  "views.js": "ee08e2f0ab620197d5c5c07dc60477701999edba",
+  "launcher.py": "59ce5282714366b61673f4cb47b89db989999dc0"
+}
