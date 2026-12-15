@@ -37,6 +37,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS reader_bookmarks(id TEXT NOT NULL,page INTEGER NOT NULL,label TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,page));
         CREATE TABLE IF NOT EXISTS reader_positions(id TEXT PRIMARY KEY,page INTEGER NOT NULL,zoom TEXT NOT NULL,updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS ebook_positions(id TEXT PRIMARY KEY,chapter INTEGER NOT NULL,offset REAL NOT NULL,progress REAL NOT NULL,updated INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS annotations(book TEXT NOT NULL,id TEXT NOT NULL,unit INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,quote TEXT NOT NULL,kind TEXT NOT NULL,color TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
@@ -382,13 +383,52 @@ def ebook_bookmark(obj):
             c.execute('INSERT INTO ebook_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,chapter) DO UPDATE SET offset=excluded.offset',(key,chapter,offset,int(time.time()*1000)))
         return {'bookmarks':[dict(x) for x in c.execute('SELECT chapter,offset FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,))]}
 
+ANNOTATION_COLORS=('yellow','coral','blue','mint','gray')
+
+def annotation_book(rel):
+    p,row=reader_file(rel,ebook=ebook_path(rel) if isinstance(rel,str) else False)
+    key=row['id'] if row else ('ebook-path:' if ebook_path(p) else 'path:')+rel
+    return key,row,ebook_path(p)
+
+def annotation_list(c,key):
+    return [dict(r) for r in c.execute('SELECT id,unit,start,end,quote,kind,color,note,created,updated FROM annotations WHERE book=? ORDER BY unit,start,created',(key,))]
+
+def annotation_state(rel):
+    key,_,_=annotation_book(rel)
+    with connect() as c:return {'annotations':annotation_list(c,key)}
+
+def annotation_change(obj):
+    if not isinstance(obj,dict):raise ValueError('Invalid annotation')
+    rel=obj.get('path');key,row,is_ebook=annotation_book(rel)
+    action=obj.get('action');ident=obj.get('id')
+    if action not in ('put','remove') or not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9-]{36}',ident):raise ValueError('Invalid annotation operation')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
+        if action=='remove':
+            c.execute('DELETE FROM annotations WHERE book=? AND id=?',(key,ident))
+            return {'annotations':annotation_list(c,key)}
+        unit,start,end,quote,kind,color,note=(obj.get(k) for k in ('unit','start','end','quote','kind','color','note'))
+        if type(unit) is not int or not (0<=unit<MAX_CHAPTERS if is_ebook else 1<=unit<=100000):raise ValueError('Invalid location')
+        if type(start) is not int or type(end) is not int or not 0<=start<end<=25000000:raise ValueError('Invalid range')
+        if not isinstance(quote,str) or not quote.strip() or len(quote)>4000 or len(quote.encode('utf-16-le'))//2!=end-start:raise ValueError('Invalid quote')
+        if kind not in ('quote','note') or color not in ANNOTATION_COLORS or not isinstance(note,str) or len(note)>10000 or (kind=='quote' and note):raise ValueError('Invalid note')
+        # Reject malformed Unicode before it reaches SQLite.
+        quote.encode('utf-8');note.encode('utf-8')
+        old=c.execute('SELECT unit,start,end,quote FROM annotations WHERE book=? AND id=?',(key,ident)).fetchone()
+        if old and tuple(old)!=(unit,start,end,quote):raise ValueError('Annotation anchor is immutable')
+        if not old and c.execute('SELECT count(*) FROM annotations WHERE book=?',(key,)).fetchone()[0]>=1000:raise ValueError('Максимум 1000 аннотаций на книгу')
+        now=int(time.time()*1000)
+        c.execute('INSERT INTO annotations VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(book,id) DO UPDATE SET kind=excluded.kind,color=excluded.color,note=excluded.note,updated=excluded.updated',(key,ident,unit,start,end,quote,kind,color,note,now,now))
+        return {'annotations':annotation_list(c,key)}
+
 def ebook_get(self):
     u=urlparse(self.path);route=u.path
-    if route not in ('/ebook','/ebook/state','/ebook.mjs'):return False
+    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/annotations/state'):return False
     if self.headers.get('Sec-Fetch-Site')=='cross-site':self.reply(403,{'error':'Forbidden'});return True
     rel=parse_qs(u.query).get('path',[''])[0]
     try:
-        if route=='/ebook.mjs':self.reply(200,(APP/'ebook.mjs').read_bytes(),'text/javascript');return True
+        if route in ('/ebook.mjs','/annotations.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
+        if route=='/annotations/state':self.reply(200,annotation_state(rel));return True
         if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
         reader_file(rel,ebook=True)
         self.reply(200,(APP/'ebook.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP)
@@ -460,7 +500,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.5.0','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.6.0','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
@@ -491,6 +531,7 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=8*1024*1024 or self.headers.get_content_type()!='application/json': raise ValueError('Invalid body')
             obj=json.loads(self.rfile.read(n))
+            if self.path=='/api/annotation': return self.reply(200,annotation_change(obj))
             if self.path=='/api/ebook-position': return self.reply(200,ebook_save(obj))
             if self.path=='/api/ebook-bookmark': return self.reply(200,ebook_bookmark(obj))
             if self.path=='/api/reader-bookmark': return self.reply(200,reader_bookmark(obj))
