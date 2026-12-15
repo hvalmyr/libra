@@ -167,7 +167,8 @@ def unpack(source,dst,expected_version):
         if meta.file_size>16384 or data.file_size<=0 or data.file_size>MAX_DB or any(i.compress_type!=zipfile.ZIP_STORED for i in infos):raise ValueError('Unsupported archive size or compression')
         manifest=json.loads(z.read(meta))
         compatible={expected_version}
-        if expected_version=='6.0.0-rc.2':compatible.add('6.0.0-rc.1')
+        if expected_version in ('6.0.0-rc.2','6.0.0-rc.3'):compatible.add('6.0.0-rc.1')
+        if expected_version=='6.0.0-rc.3':compatible.add('6.0.0-rc.2')
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
         if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')
         with z.open(data) as src,dst.open('xb') as out:shutil.copyfileobj(src,out,1024*1024)
@@ -246,11 +247,12 @@ def refresh_staged(app,db,root):
     code="import server,sys;from pathlib import Path;server.DB=Path(sys.argv[1]);server.base=lambda:Path(sys.argv[2]);server.refresh()"
     subprocess.run([sys.executable,'-c',code,str(db),str(root)],cwd=app,check=True)
 
-def replace_data(app,state,cfg,source=None,new_root=None):
+def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
     conf=read_config(cfg);db=state/'library.sqlite3'
     root=root_path(new_root if new_root is not None else conf['base'])
     with maintenance(app,state,conf):
         if read_config(cfg)!=conf:raise ValueError('Configuration changed; retry')
+        if expected_version is not None and version(state)!=expected_version:raise ValueError('Libra version changed; retry')
         with tempfile.TemporaryDirectory(dir=state,prefix='.restore-') as tmp:
             tmp=Path(tmp);staged=tmp/'staged.sqlite3';prior=tmp/'prior.sqlite3'
             snapshot(db,prior)

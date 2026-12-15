@@ -14,6 +14,7 @@ import outline_ai, signal
 import reading_stats
 import study_tools
 import pdf_ink
+import importlib.util
 
 def xdg(k, fallback):
     p=Path(os.environ.get(k,'') or Path.home()/fallback)
@@ -925,6 +926,27 @@ def reader_get(self,head=False):
     if p.suffix.lower() in ('.html','.htm'):self.reply(404,{'error':'Asset not found'});return True
     self.reply(200,p.read_bytes(),typ,csp=READER_CSP);return True
 
+# Only fixed native actions are accepted. Paths are selected by the user in
+# the desktop dialog, never supplied by a browser or passed through a shell.
+DATA_ACTIONS=frozenset(('backup','export','restore','import','relocate'))
+DATA_DIALOG_LOCK=threading.Lock()
+DATA_DIALOG_PROCESS=None
+
+def data_settings(obj):
+    global DATA_DIALOG_PROCESS
+    action=obj.get('action')
+    if action=='info' and set(obj)=={'action'}:
+        return {'base':str(base()),'version':'6.0.0-rc.3','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
+    if not isinstance(action,str) or action not in DATA_ACTIONS or set(obj)!={'action'}:
+        raise ValueError('Недопустимая операция с данными')
+    if not importlib.util.find_spec('tkinter') or not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        raise ValueError('Системные диалоги требуют Python Tk и графический сеанс. Доступны команды library --backup / --restore / --relocate.')
+    with DATA_DIALOG_LOCK:
+        if DATA_DIALOG_PROCESS is not None and DATA_DIALOG_PROCESS.poll() is None:raise Conflict('Окно обслуживания уже открыто')
+        with (STATE/'maintenance-gui.log').open('a') as log:
+            DATA_DIALOG_PROCESS=subprocess.Popen([sys.executable,str(APP/'maintenance_gui.py'),action],cwd=APP,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+        return {'opened':True}
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def reply(self,status,body,typ='application/json; charset=utf-8',csp=None,framed=False):
@@ -933,7 +955,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.2','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.3','instance':config()['instance']})
         if urlparse(self.path).path in ('/workspace','/workspace.mjs'):
             if self.headers.get('Sec-Fetch-Site')=='cross-site':return self.reply(403,{'error':'Forbidden'})
             if urlparse(self.path).path=='/workspace.mjs':return self.reply(200,(APP/'workspace.mjs').read_bytes(),'text/javascript')
@@ -956,7 +978,7 @@ class Handler(BaseHTTPRequestHandler):
         tpl=(APP/'template-v3.html').read_text(encoding='utf-8')
         assets={'__STYLES__':'styles.css','__CORE__':'core.js','__VIEWS__':'views.js'}
         tpl=re.sub('|'.join(assets),lambda m:(APP/assets[m.group()]).read_text(encoding='utf-8'),tpl)
-        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN)}
+        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.3'}
         html=re.sub('|'.join(mapping),lambda m:mapping[m.group()],tpl)
         self.reply(200,html.encode(),'text/html; charset=utf-8')
     def do_HEAD(self):
@@ -969,6 +991,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=8*1024*1024 or self.headers.get_content_type()!='application/json': raise ValueError('Invalid body')
             obj=json.loads(self.rfile.read(n))
             if not isinstance(obj,dict):raise ValueError('Invalid body')
+            if self.path=='/api/data-settings':return self.reply(200,data_settings(obj))
             if self.path=='/api/text-index':return self.reply(200,index_one(obj))
             if self.path in ('/api/metadata','/api/collections','/api/notebook','/api/text-status','/api/text-search'):
                 with connect() as c:

@@ -126,3 +126,32 @@ class Lifecycle(unittest.TestCase):
         with sqlite3.connect(self.db) as c:c.execute('DELETE FROM pdf_ink')
         self.cli('--restore',archive,'--yes')
         with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT count(*) FROM pdf_ink').fetchone()[0],1)
+
+
+    def test_graphical_operations_headless(self):
+        self.install();self.seed()
+        code=r"""import lifecycle,maintenance_gui as gui,sys
+from pathlib import Path
+from unittest.mock import patch
+app,state,cfg,_=lifecycle.locations()
+version=lifecycle.version(state)
+archive=Path(sys.argv[1])
+root=lifecycle.read_config(cfg)['base']
+assert gui.execute('backup',archive,root,version)==str(archive)
+with patch.object(lifecycle,'stop') as stop:
+    for action,source,confirmed in [('restore',archive,False),('restore',archive.with_name('missing.zip'),True),('relocate','',False)]:
+        try:gui.execute(action,source,root,version,confirmed)
+        except (ValueError,OSError):pass
+        else:raise AssertionError('Unsafe action accepted')
+    stop.assert_not_called()
+try:gui.execute('stop','',root,version,True)
+except ValueError:pass
+else:raise AssertionError('invalid action accepted')
+gui.execute('restore',archive,root,version,True)
+"""
+        env={**self.env,'PYTHONPATH':str(self.app)}
+        archive=self.home/'gui-backup.zip'
+        result=subprocess.run([sys.executable,'-c',code,str(archive)],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertTrue(archive.is_file())
+        with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT count(*) FROM pdf_ink').fetchone()[0],1)

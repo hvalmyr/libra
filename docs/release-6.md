@@ -21,3 +21,7 @@ No public repository visibility, release tag, licensing or publication is change
 ## RC2 automated coverage
 
 The bundle tests use synthetic PDF.js files and a synthetic license fixture. They check archive contents, checksums, executable installer, clean installation without Git, rejection of overwrite/missing license, and RC1 backup compatibility. They do not prove actual PDF rendering or Tk behavior on a desktop.
+
+## RC3 data-management UI
+
+Settings can launch fixed-action local desktop dialogs for backup/export, restore/import and relocation. Native file selection keeps filesystem paths out of HTTP mutation endpoints. Tests exercise authorized launch routing, invalid actions, confirmation gating, and actual lifecycle operations without a desktop. Real Tk interaction and window-manager behavior still need manual verification.

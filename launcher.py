@@ -39,6 +39,9 @@ def update(state):
         subprocess.run([sys.executable, str(repo / "deploy.py")], cwd=repo, check=True)
 
 def main():
+    if len(sys.argv)>1 and sys.argv[1]=='--data-dialog':
+        app=xdg('XDG_DATA_HOME','.local/share')/'library'
+        os.execv(sys.executable,[sys.executable,str(app/'maintenance_gui.py'),*sys.argv[2:]])
     if len(sys.argv)>1 and sys.argv[1] in ('--backup','--export','--restore','--import','--relocate','--stop','--desktop'):
         app=xdg('XDG_DATA_HOME','.local/share')/'library'
         os.execv(sys.executable,[sys.executable,str(app/'lifecycle.py'),*sys.argv[1:]])

@@ -2,7 +2,7 @@
 
 Local-first personal library for Linux. Python standard-library server, SQLite, browser interface, local PDF.js reader and learning planner.
 
-## Clean installation — 6.0.0-rc.2
+## Clean installation — 6.0.0-rc.3
 
 Linux, Python 3, Chromium-compatible browser, xdg-utils, and a locally unpacked official generic PDF.js distribution. Libra does not download dependencies automatically.
 
@@ -18,6 +18,8 @@ Add ~/.local/bin to PATH if needed. The desktop entry launches the existing loca
 
 ## Backup, export and relocation
 
+Settings → Data and backups displays the library root and opens local system dialogs for backup, restore, export, import and relocation. These use the same validated lifecycle operations as the CLI. They require Python Tk and a desktop session. Backup/export writes to a user-selected new archive; existing files are not overwritten. For restore/import or relocation, close all Libra browser tabs and explicitly confirm in the independent desktop dialog; it preflights the archive before stopping the server, performs offline maintenance and offers to reopen Libra. A failed operation is reported in the dialog. The browser does not submit arbitrary filesystem paths or shutdown requests. The older progress JSON controls remain separate. The desktop tool can also be started using library --data-dialog backup (or restore, export, import, relocate).
+
     library --backup ~/libra-backup.libra.zip
     library --export ~/libra-transfer.libra.zip
 
@@ -31,7 +33,7 @@ Close all reader/browser tabs before destructive maintenance:
     library --relocate /path/to/library
     library
 
-Restore/import replaces all user data rather than merging; version must be supported and schema must match (RC2 accepts RC1 archives). It validates the archive and reindexes a staged database against the selected root, creates an automatic pre-restore backup, and rolls back on reported errors. Only trusted, self-created archives should be imported; the checksum is not an authenticity signature. Existing books are never moved by Libra. Relocation assumes Books and Courses have already been copied or moved to the new root; signature-bound records are rebound only for identical indexed file hashes and exact previous indexed signatures. Folder-only file identities, stale file signatures and course directory identities may not transfer automatically. The pre-restore archive has a separate local config sidecar for recovery. A process or power interruption between database replacement and config write may require manually restoring this backup and its library root. Browser-local appearance settings and open tabs are not backed up. See docs/release-6.md for release gates.
+Restore/import replaces all user data rather than merging; version must be supported and schema must match (RC3 accepts RC1 and RC2 archives). It validates the archive and reindexes a staged database against the selected root, creates an automatic pre-restore backup, and rolls back on reported errors. Only trusted, self-created archives should be imported; the checksum is not an authenticity signature. Existing books are never moved by Libra. Relocation assumes Books and Courses have already been copied or moved to the new root; signature-bound records are rebound only for identical indexed file hashes and exact previous indexed signatures. Folder-only file identities, stale file signatures and course directory identities may not transfer automatically. The pre-restore archive has a separate local config sidecar for recovery. A process or power interruption between database replacement and config write may require manually restoring this backup and its library root. Browser-local appearance settings and open tabs are not backed up. See docs/release-6.md for release gates.
 
 ## Offline release bundle
 

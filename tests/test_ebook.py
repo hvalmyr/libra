@@ -107,6 +107,15 @@ try:
         assert b'id="text"' in r.read() and r.headers['X-Frame-Options']=='SAMEORIGIN'
     with request(q) as r:b=json.load(r)
     assert b['title']=='Тестовая книга' and len(b['chapters'])==2 and b['tracked']
+    with request('/api/data-settings',{'action':'info'},b['token']) as r:
+        info=json.load(r);assert info['base']==str(root) and isinstance(info['desktop'],bool)
+    for payload in ({'action':'restore','path':'/tmp/untrusted.zip'},{'action':'stop'},{'action':[]},{}):
+        try:request('/api/data-settings',payload,b['token'])
+        except urllib.error.HTTPError as e:assert e.code==400
+        else:raise AssertionError('invalid data action accepted')
+    try:request('/api/data-settings',{'action':'info'},'wrong')
+    except urllib.error.HTTPError as e:assert e.code==403
+    else:raise AssertionError('unauthorized data settings')
     import time
     end=int(time.time()*1000)
     reading={'path':path,'signature':b['sourceSignature'],'action':'record','start_ms':end-2000,'end_ms':end}
