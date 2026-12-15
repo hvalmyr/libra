@@ -151,7 +151,7 @@ async function init(){
  $('title').textContent=info.title;$('author').textContent=info.author;document.title=info.title+' · Либра.';
  let t=info.theme;try{t=localStorage.getItem('libra-reader-theme')||t}catch{}theme(t);applyStyle();
  let sum=0;weights=info.chapters.map(c=>{const before=sum;sum+=c.weight;return before});total=Math.max(1,sum);
- openChapter(info.position?.chapter||0,info.position?.offset||0);annotationUI.load();
+ const target=new URL(location.href).searchParams,at=target.get('at'),offset=target.get('offset');const jump=at!==null&&/^\d+$/.test(at);openChapter(jump?Number(at):info.position?.chapter||0,jump?(offset!==null&&Number.isFinite(Number(offset))?clamp(Number(offset),0,1):0):info.position?.offset||0);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));
  }catch(e){$('message').textContent='Не удалось открыть книгу: '+e.message;showControls(true)}
 }
 const annotationUI=annotations({
