@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **4.7.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **4.7.1**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -30,6 +30,10 @@ The book details editor changes title, author, publication year, publisher, lang
 ## Annotations
 
 Select text within a PDF page or EPUB/FB2 chapter, then choose Quote (Q), Note (N), a palette color or Copy (C). Quotes use a translucent fill, notes a colored underline. Close the note editor to save; Cancel discards the draft. The notebook combines quotes, notes and existing bookmarks with search and color filters. Annotations are stored in SQLite using text offsets and exact quotes, never screen coordinates or changes to the source files. A unique text match is used as a fallback; ambiguous or missing matches are not silently attached. Requires Chromium CSS Custom Highlights; scanned PDFs without a text layer cannot be annotated. Existing ebook bookmarks remain one per chapter. No cloud, publishing or translation integration is added.
+
+## Reader controls
+
+Click the reading surface to toggle the toolbar and centered navigation slider. The latter shows chapter, remaining pages in PDF (or remaining sections in reflowable formats), and position. Drag the slider or use arrow keys while focused to seek. Hidden controls retain the original thin progress line. In reading appearance settings, choose the side of reader panels (left or right); the shared browser-local preference applies to PDF and EPUB/FB2, including notebook and note editor. Selection menus remain anchored near selected text, aligned toward the preferred side. Native browser dialogs are unaffected. Text search in the reader has a submit action inside the input container.
 
 ## Reading formats
 
