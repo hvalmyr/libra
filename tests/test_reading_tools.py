@@ -425,3 +425,32 @@ clock.sample(true,1000,0,m(.1));clock.sample(true,2000,1000,m(.12));clock.sample
 assert.equal(sent[0].pace_moves,1);assert(Math.abs(sent[0].pace_fraction-.02)<1e-8);
 """
         subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)
+
+
+    def test_pdf_regions_signature_and_pace_dedup(self):
+        self.execute(r"""import server,os
+from pathlib import Path
+from unittest.mock import patch
+p=Path(os.environ['TEST_ROOT'])/'book.pdf';p.write_bytes(b'PDF')
+sig=server.features.file_signature(p.stat())
+obj={'path':'Books/book.pdf','pages':10,'signature':sig}
+region={'id':'12345678-1234-1234-1234-123456789abc','page':4,'x':.2,'y':.3,'w':.4,'h':.5,'label':'Formula'}
+now=1764590400000
+with patch.object(server,'reader_file',return_value=(p,None)),patch.object(server.time,'time',return_value=now/1000):
+    def req(action,**extra):return server.reader_regions({**obj,'action':action,**extra})['regions']
+    assert req('get')==[]
+    assert req('put',**region)==[region]
+    assert req('get')==[region]
+    for change in ({'w':.9},{'x':True},{'page':11},{'signature':'old'}):
+        try:req('put',**{**region,**change})
+        except ValueError:pass
+        else:raise AssertionError(change)
+    assert req('get')==[region]
+    assert req('remove',id=region['id'])==[]
+    sample={**obj,'action':'record','start_ms':now-10000,'end_ms':now,'pace_fraction':.05,'pace_moves':1}
+    assert server.reader_statistics(sample)['added_ms']==10000
+    assert server.reader_statistics(sample)['added_ms']==0
+    pace=server.reader_statistics({**obj,'action':'summary'})['pace']
+    assert pace=={'ms':10000,'fraction':.05,'moves':1},pace
+    assert p.read_bytes()==b'PDF'
+""")

@@ -40,6 +40,7 @@ export function attachReadingStats({post,identity,reading,measure=()=>null}){
  for(const node of document.querySelectorAll('#popup,#outline,#panel,.annotation-menu'))observer.observe(node,{attributes:true,attributeFilter:['hidden']});
  const dialogs=new MutationObserver(()=>tick());dialogs.observe(document.body,{attributes:true,subtree:true,attributeFilter:['open']});
  window.addEventListener('libra-reading-jump',()=>{tick(true);clock.last=null});
+ window.addEventListener('libra-workspace-visibility',()=>tick());
  window.addEventListener('focus',()=>tick());
  window.addEventListener('blur',()=>tick(true));
  document.addEventListener('visibilitychange',tick);

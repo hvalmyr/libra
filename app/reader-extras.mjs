@@ -57,7 +57,7 @@ export function attachRegions({stage,identity,post,openPanel,closePanel,go,statu
     if(!items.length)content.append(el('p','Нет закладок областей','empty'));
     for(const item of items){
      const row=el('div','','region-row'),caption=el('span',item.label||'Область на странице '+item.page);
-     const open=button('PDF '+item.page,async()=>{closePanel();const root=await go(item.page);if(!root)return;const box=paint(root,item);const rr=box.getBoundingClientRect(),sr=stage.getBoundingClientRect();stage.scrollTop+=rr.top-sr.top-stage.clientHeight*.25;stage.scrollLeft+=rr.left-sr.left-stage.clientWidth*.25;setTimeout(()=>box.remove(),4500)});
+     const open=button('PDF '+item.page,async()=>{closePanel();await go(item.page,root=>{const box=paint(root,item);const rr=box.getBoundingClientRect(),sr=stage.getBoundingClientRect();stage.scrollTop+=rr.top-sr.top-stage.clientHeight*.25;stage.scrollLeft+=rr.left-sr.left-stage.clientWidth*.25;setTimeout(()=>box.remove(),4500)})});
      const del=button('×',async()=>{if(busy||!confirm('Удалить закладку области?'))return;busy=true;try{await request('remove',{id:item.id});await draw()}catch(e){status(e.message)}finally{busy=false}});del.setAttribute('aria-label','Удалить '+caption.textContent);
      row.append(caption,open,del);content.append(row)
     }
@@ -90,4 +90,17 @@ export function attachRegions({stage,identity,post,openPanel,closePanel,go,statu
  stage.addEventListener('pointercancel',clear);window.addEventListener('blur',()=>{if(armed)clear()});
  document.addEventListener('keydown',ev=>{if(armed&&ev.key==='Escape'){ev.preventDefault();ev.stopImmediatePropagation();clear()}},true);
  return {list,arm,clear}
+}
+
+
+// The parent is a trusted same-origin Libra workspace; standalone readers stay unchanged.
+export function inWorkspace(){return window.parent!==window&&new URL(location.href).searchParams.get('workspace')==='1'}
+export function workspaceVisible(){if(!inWorkspace())return true;try{return window.parent.libraWorkspaceVisible(window)===true}catch{return false}}
+export function workspaceNavigate(rel){if(!inWorkspace())return false;try{return window.parent.libraWorkspaceNavigate(window,rel)===true}catch{return false}}
+export function connectWorkspace(prepare){
+ if(!inWorkspace())return;
+ document.body.classList.add('in-workspace');
+ window.libraReaderPrepareExit=prepare;
+ const focus=()=>{try{window.parent.libraWorkspaceFocus(window)}catch{}};
+ window.addEventListener('focus',focus);document.addEventListener('pointerdown',focus,true)
 }

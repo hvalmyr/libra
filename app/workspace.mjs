@@ -1,0 +1,104 @@
+// Separate opt-in workspace: retain live reader instances, no duplicated book tabs.
+const $=id=>document.getElementById(id);
+const tabs=$('workspaceTabs'),panes=$('workspacePanes'),picker=$('workspacePicker'),results=$('workspaceResults'),query=$('workspaceQuery');
+const maxTabs=4,books=new Map(),opened=new Map();
+let primary=null,secondary=null,active=null,busy=false,pickMode='open';
+const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
+const button=(text,fn,cls='')=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n};
+function status(message=''){$('workspaceStatus').hidden=!message;$('workspaceStatus').textContent=message}
+function syncTheme(){try{const theme=localStorage.getItem('libra-reader-theme');if(['white','light','dark','black'].includes(theme))document.documentElement.dataset.theme=theme}catch{}}
+syncTheme();window.addEventListener('storage',syncTheme);
+function readerURL(path){return (/\.(epub|fb2|fb2\.zip)$/i.test(path)?'/ebook':'/reader')+'?path='+encodeURIComponent(path)+'&workspace=1'}
+function visible(path){return path===primary||path===secondary}
+function notify(record){
+ record.frame.hidden=!visible(record.path);
+ record.frame.style.order=record.path===secondary?'2':'1';
+ try{record.frame.contentWindow.dispatchEvent(new Event('libra-workspace-visibility'))}catch{}
+}
+function draw(){
+ tabs.replaceChildren();
+ for(const record of opened.values()){
+  const tab=el('div','','workspace-tab'),select=button(record.title,()=>selectTab(record.path),'workspace-tab-title');
+  select.setAttribute('role','tab');select.setAttribute('aria-selected',String(active===record.path));select.title=record.title;
+  const close=button('×',()=>closeTab(record.path),'workspace-tab-close');close.setAttribute('aria-label','Закрыть '+record.title);
+  select.disabled=close.disabled=busy;tab.append(select,close);tabs.append(tab);notify(record)
+ }
+ panes.classList.toggle('is-split',!!secondary);
+ $('workspaceSplit').setAttribute('aria-pressed',String(!!secondary));$('workspaceSplit').textContent=secondary?'Одна книга':'Две книги';
+ $('workspaceSplit').disabled=busy||!primary;$('workspaceAdd').disabled=busy;$('workspaceLibrary').disabled=busy
+}
+function selectTab(path){
+ if(busy||!opened.has(path))return;
+ if(!visible(path)){if(active===secondary&&secondary)secondary=path;else primary=path}
+ active=path;draw()
+}
+function open(path,mode='open'){
+ if(busy||!books.has(path)){status('Книга отсутствует в каталоге.');return false}
+ if(mode==='split'&&path===primary){status('Выбери другую книгу для второй панели.');return false}
+ if(!opened.has(path)){
+  if(opened.size>=maxTabs){status('Открыто 4 книги. Закрой одну из вкладок.');return false}
+  const book=books.get(path),frame=el('iframe');frame.title=book.title;frame.src=readerURL(path);frame.allowFullscreen=true;
+  const record={path,title:book.title,frame};opened.set(path,record);
+  frame.addEventListener('load',()=>{if(opened.get(path)===record)notify(record)});panes.append(frame)
+ }
+ if(mode==='split'){secondary=path;active=path}
+ else if(!primary){primary=active=path}
+ else selectTab(path);
+ status();draw();return true
+}
+function sourceRecord(source){return [...opened.values()].find(record=>record.frame.contentWindow===source)}
+window.libraWorkspaceVisible=source=>{const r=sourceRecord(source);return !!r&&visible(r.path)&&!busy};
+window.libraWorkspaceFocus=source=>{const r=sourceRecord(source);if(r&&visible(r.path)&&active!==r.path){active=r.path;draw()}};
+window.libraWorkspaceNavigate=(source,path)=>{
+ const r=sourceRecord(source);if(!r||!visible(r.path)||busy)return false;
+ if(path===null){leave();return true}
+ return typeof path==='string'&&open(path)
+};
+async function prepare(record){
+ try{
+  const w=record.frame.contentWindow;
+  if(typeof w.libraReaderPrepareExit==='function')return await w.libraReaderPrepareExit();
+  // Loading readers have not yet accepted user actions. Failed or missing documents do not block closing.
+  return true
+ }catch(e){status('Не удалось сохранить '+record.title+': '+e.message);return false}
+}
+async function closeTab(path){
+ if(busy)return;const record=opened.get(path);if(!record)return;busy=true;draw();
+ try{
+  if(!await prepare(record)){status('Сначала сохрани изменения в книге: '+record.title);return}
+  record.frame.remove();opened.delete(path);
+  if(secondary===path)secondary=null;
+  if(primary===path){primary=secondary||opened.keys().next().value||null;secondary=null}
+  if(!visible(active))active=primary;
+  status()
+ }finally{busy=false;draw()}
+}
+async function leave(){
+ if(busy)return;busy=true;draw();
+ try{
+  for(const record of opened.values())if(!await prepare(record)){status('Сначала сохрани изменения в книге: '+record.title);return}
+  location.href='/'
+ }finally{busy=false;draw()}
+}
+function drawPicker(){
+ results.replaceChildren();const words=query.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+ const found=[...books.values()].filter(b=>pickMode!=='split'||b.path!==primary).filter(b=>words.every(w=>(b.title+' '+b.author+' '+b.path).toLocaleLowerCase().includes(w))).slice(0,80);
+ for(const b of found){const n=button('',()=>{if(open(b.path,pickMode))picker.close()},'workspace-book');n.dataset.path=b.path;n.append(el('strong',b.title),el('small',b.author||b.path));results.append(n)}
+ if(!found.length)results.append(el('p','Ничего не найдено.','empty'))
+}
+function choose(mode){if(busy)return;pickMode=mode;$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
+$('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};
+$('workspaceLibrary').onclick=leave;$('workspacePickerClose').onclick=()=>picker.close();query.oninput=drawPicker;
+async function init(){
+ try{
+  const r=await fetch('/reader/catalog');if(!r.ok)throw Error('Каталог недоступен');
+  for(const b of await r.json())books.set(b.path,b);
+  const initial=new URL(location.href).searchParams.get('path');if(initial&&!books.has(initial)){
+   // A valid untracked PDF or ebook may be opened from the reader but absent from the recent catalog.
+   const route=/\.(epub|fb2|fb2\.zip)$/i.test(initial)?'/ebook/state':'/reader/state';
+   const state=await fetch(route+'?path='+encodeURIComponent(initial));if(state.ok){const data=await state.json();books.set(initial,{path:initial,title:data.title,author:data.author||''})}
+  }
+  if(initial&&open(initial))return;draw();choose('open')
+ }catch(e){status(e.message)}
+}
+draw();init();

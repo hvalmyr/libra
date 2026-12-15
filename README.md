@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.2.5**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.3.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -120,5 +120,8 @@ The PDF outline editor offers explicit local destination checks, in batches of u
 ## Reader jump history (5.2.5)
 PDF and EPUB/FB2 readers share a bounded per-tab navigation history (up to 50 entries in each direction). Explicit jumps through contents, internal links, search, bookmarks, notebook entries and position controls can be undone and redone without using browser history. PDF snapshots retain relative page coordinates; reflowable books retain chapter and scroll fraction. Normal scrolling and page turns do not create history entries; a new explicit jump clears forward history. History is session-local and resets on reloading or switching books; exact position after layout changes is approximate. No new database table or network dependency.
 
-## Reader tools (development)
+## Reader tools (5.3.0)
 Marked EPUB/FB2 note references open a local text preview; Shift-click previews other internal ebook links and PDF destinations. PDF preview displays a bounded raster of the target page without changing position until the user chooses to jump. The optional pointer loupe magnifies already rendered PDF pixels or ebook illustrations (not additional vector detail). Named PDF region bookmarks store normalized rectangles, separately from page bookmarks, tied to the source signature. Reading estimates use new, bounded forward-progress samples and at least five minutes plus three movements; old elapsed time is not used as reading-speed evidence. All data stays local; the SQLite backup includes regions and pace samples. No AI or Varnothing integration.
+
+## Reading workspace (5.3.0)
+Open the reader's title/Quick access menu and choose Tabs and two books. The optional same-origin workspace retains up to four live reader instances, with at most two visible (side by side on desktop, stacked on narrow screens). Each distinct book has its own existing navigation and SQLite position; the same path cannot be opened twice inside one workspace. Opening a book from a child reader's Quick access selects or adds a tab. Closing a book or exiting the workspace checks pending saves. Hidden panes pause reading-time sampling; focused visible panes accrue time. Tabs are session-local and not restored after browser reload. Standalone reader URLs keep the previous behavior. Only reader HTML explicitly requested as a same-origin workspace frame allows same-origin framing; default reader and library responses still deny framing. No remote dependencies.

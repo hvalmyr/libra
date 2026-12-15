@@ -651,7 +651,8 @@ def ebook_get(self):
         if route=='/annotations/state':self.reply(200,annotation_state(rel));return True
         if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
         reader_file(rel,ebook=True)
-        self.reply(200,(APP/'ebook.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP)
+        framed=parse_qs(u.query).get('workspace')==['1'] and self.headers.get('Sec-Fetch-Site')=='same-origin'
+        self.reply(200,(APP/'ebook.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace("frame-ancestors 'none'","frame-ancestors 'self'") if framed else READER_CSP,framed=framed)
     except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
     return True
 
@@ -865,7 +866,8 @@ def reader_get(self,head=False):
     if path=='/reader':
         try:reader_file(rel)
         except (ValueError,OSError):self.reply(404,{'error':'PDF не найден'});return True
-        self.reply(200,(APP/'reader.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP);return True
+        framed=parse_qs(u.query).get('workspace')==['1'] and self.headers.get('Sec-Fetch-Site')=='same-origin'
+        self.reply(200,(APP/'reader.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace("frame-ancestors 'none'","frame-ancestors 'self'") if framed else READER_CSP,framed=framed);return True
     if path in ('/reader.css','/reader.mjs'):
         self.reply(200,(APP/path[1:]).read_bytes(),'text/css' if path.endswith('.css') else 'text/javascript');return True
     root=APP/'pdfjs'; p=root/unquote(path[len('/pdfjs/'):]); allowed={'build','web','cmaps','standard_fonts','wasm','iccs','image_decoders'}
@@ -877,13 +879,17 @@ def reader_get(self,head=False):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
-    def reply(self,status,body,typ='application/json; charset=utf-8',csp=None):
+    def reply(self,status,body,typ='application/json; charset=utf-8',csp=None,framed=False):
         if not isinstance(body,bytes): body=encode(body).encode()
-        self.send_response(status);self.send_header('Content-Type',typ);self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',csp or "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");self.end_headers();self.wfile.write(body)
+        self.send_response(status);self.send_header('Content-Type',typ);self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','SAMEORIGIN' if framed else 'DENY');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',csp or "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");self.end_headers();self.wfile.write(body)
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.2.5','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.3.0','instance':config()['instance']})
+        if urlparse(self.path).path in ('/workspace','/workspace.mjs'):
+            if self.headers.get('Sec-Fetch-Site')=='cross-site':return self.reply(403,{'error':'Forbidden'})
+            if urlparse(self.path).path=='/workspace.mjs':return self.reply(200,(APP/'workspace.mjs').read_bytes(),'text/javascript')
+            return self.reply(200,(APP/'workspace.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace('frame-src chrome-extension: moz-extension:','frame-src \'self\''))
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
