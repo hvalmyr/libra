@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from indexer import scan, scan_folders
 from ebook import ebook_path, read_book, MAX_CHAPTERS
 import library_features as features
+import outline_ai, signal
 
 def xdg(k, fallback):
     p=Path(os.environ.get(k,'') or Path.home()/fallback)
@@ -650,10 +651,23 @@ def generated_outline(obj):
         confirm_ebook(c,rel,row,key)
         if features.file_signature(p.stat())!=signature:raise ValueError('Документ изменился. Открой его заново.')
         if action=='put':
+            if 'expected' in obj:
+                old=c.execute('SELECT pages,payload FROM generated_outlines WHERE book=? AND signature=?',(key,signature)).fetchone()
+                if (old and old['pages']!=pages) or (json.loads(old['payload']) if old else None)!=obj['expected']:
+                    raise ValueError('Оглавление изменилось в другом окне. Открой его заново; черновик не сохранён.')
             c.execute('INSERT INTO generated_outlines VALUES(?,?,?,?) ON CONFLICT(book,signature) DO UPDATE SET pages=excluded.pages,payload=excluded.payload',(key,signature,pages,encode(clean)))
         elif action=='remove':c.execute('DELETE FROM generated_outlines WHERE book=? AND signature=?',(key,signature))
         result=c.execute('SELECT payload FROM generated_outlines WHERE book=? AND signature=? AND pages=?',(key,signature,pages)).fetchone()
         return {'entries':json.loads(result[0]) if result else None}
+
+def resolve_ai_book(owner):
+    rel,signature,pages=owner
+    p,_=reader_file(rel)
+    if features.file_signature(p.stat())!=signature or p.stat().st_size>512*1024*1024:
+        raise ValueError('PDF изменился или превышает 512 МиБ')
+    return p
+
+AI_OUTLINES=outline_ai.Manager(resolve_ai_book)
 
 OCR_SLOT=threading.Lock()
 
@@ -751,7 +765,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.6','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.7','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
@@ -794,6 +808,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:result=features.search(c,obj.get('query'),search_root())
                 return self.reply(200,result)
             if self.path=='/api/generated-outline':return self.reply(200,generated_outline(obj))
+            if self.path=='/api/outline-ai':return self.reply(200,AI_OUTLINES.request(obj))
             if self.path=='/api/ocr-search':return self.reply(200,ocr_search(obj))
             if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))
@@ -824,5 +839,9 @@ def main():
     if a.action=='refresh': refresh()
     else:
         with connect(): pass
-        ThreadingHTTPServer(('127.0.0.1',port()),Handler).serve_forever()
+        def terminate(*_):raise SystemExit(0)
+        signal.signal(signal.SIGTERM,terminate)
+        try:
+            with ThreadingHTTPServer(('127.0.0.1',port()),Handler) as http:http.serve_forever()
+        finally:AI_OUTLINES.close()
 if __name__=='__main__': main()

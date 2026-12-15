@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.1.6**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.1.7**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -89,3 +89,6 @@ Rest weeks use green borders rather than replacing month shading. Calendar mode 
 
 ## Printed contents (5.1.6)
 For a PDF without a native outline, select physical PDF pages containing the printed table of contents (ranges or comma-separated numbers), or mark the current page in the reader appearance menu. The local parser reconstructs aligned page-number columns, Roman/Arabic numbers, wrapped headings and indentation; optional OCR is used when no rows are detected or explicitly selected instead of the text layer. Review the separate printed-to-PDF page anchors (or PDF page labels), then correct titles, destinations and levels before saving. Existing generated outlines are retained until confirmation. Limits: 40 selected pages and 20 new OCR pages per run. Complex layouts and inaccurate OCR may require manual edits. No source file is modified.
+
+## Explicit AI outline (5.1.7)
+The PDF outline panel defaults to local recognition (no AI). Select **Распознавание с ИИ**, select 1–8 physical contents pages, check the per-run consent and click **Запустить Codex**. An already installed Codex CLI logged in via ChatGPT is required (no API-key fallback); Poppler renders only the selected pages as JPEGs. A single ephemeral read-only Codex invocation uses low reasoning effort, disables user config, shell, agents, apps, hooks and web search via CLI settings, and returns structured printed titles/numbers/levels. These settings are not an OS-level confidentiality sandbox; managed CLI requirements may differ. The exact quota/credit cost cannot be predicted. The chosen page images are sent to the model. No application-level retry or automatic invocation, no MCP catalog access is needed for this path. One active job, 5-minute total deadline, cancellation on closing the outline or leaving the page, 35-second polling lease; cancellation cannot undo tokens already used. If the CLI reports token counts they are shown, otherwise usage is explicitly unknown. Verify physical page anchors and edit the draft before saving. Concurrent changes to the existing outline are rejected at save. No full-book AI verification or automatic page mapping in this release. No changes to the PDF. Legacy standalone MCP remains available.

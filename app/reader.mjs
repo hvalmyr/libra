@@ -263,7 +263,8 @@ function mapPrintedPage(label,labels,arabic,roman,max){
 }
 
 let generatedEntries=null,outlineBusy=false,outlineRun=0,markedContents=new Set(),hasNativeOutline=false;
-const outlineRequest=(action,entries)=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries})},false);
+const outlineRequest=(action,entries,expected)=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries}),...(expected===undefined?{}:{expected})},false);
+const aiRequest=(action,extra={})=>post('/api/outline-ai',{path,signature:info.sourceSignature,pages:doc.numPages,action,...extra},action==='cancel');
 function outlineButton(label,fn,cls='outline-tool'){const b=el('button',label,cls);b.type='button';b.onclick=fn;return b}
 function displayGeneratedOutline(message=''){
  const list=$('toc');list.replaceChildren();tocEntries.length=0;chapters=[];
@@ -308,7 +309,7 @@ async function generateOutline(useOCR){
   editGeneratedOutline(entries,'Найдено разделов: '+entries.length+' · '+report+' · Проверь результат перед сохранением.')
  }catch(e){displayGeneratedOutline('Не удалось создать оглавление: '+e.message)}finally{outlineBusy=false}
 }
-function editGeneratedOutline(preview=null,message=''){
+function editGeneratedOutline(preview=null,message='',expected=undefined){
  if(outlineBusy&&preview===null)return;const list=$('toc'),draft=(preview||generatedEntries||[]).map(e=>({...e}));list.replaceChildren();
  const rows=el('div','','generated-outline-edit'),status=el('p','','empty'),actions=el('div','','generated-outline-tools');
  function add(e){
@@ -317,23 +318,69 @@ function editGeneratedOutline(preview=null,message=''){
   row.dataset.printed=e.printed||'';row.append(title,page,level,outlineButton('×',()=>row.remove()));if(e.printed)row.append(el('span','Печатная: '+e.printed,'outline-printed'));rows.append(row)
  }
  draft.forEach(add);
- const save=outlineButton('Сохранить',async()=>{if(outlineBusy)return;outlineBusy=true;save.disabled=true;try{const entries=[...rows.children].map(r=>({title:r.children[0].value.trim(),page:Number(r.children[1].value),level:Number(r.children[2].value),...(r.dataset.printed?{printed:r.dataset.printed}:{})}));generatedEntries=(await outlineRequest('put',entries)).entries;displayGeneratedOutline()}catch(e){status.textContent=e.message}finally{outlineBusy=false;save.disabled=false}});
+ const save=outlineButton('Сохранить',async()=>{if(outlineBusy)return;outlineBusy=true;save.disabled=true;try{const entries=[...rows.children].map(r=>({title:r.children[0].value.trim(),page:Number(r.children[1].value),level:Number(r.children[2].value),...(r.dataset.printed?{printed:r.dataset.printed}:{})}));generatedEntries=(await outlineRequest('put',entries,expected)).entries;displayGeneratedOutline()}catch(e){status.textContent=e.message}finally{outlineBusy=false;save.disabled=false}});
  actions.append(outlineButton('+ Раздел',()=>{if(rows.children.length<1000)add({title:'',page:current})}),save,outlineButton('Отмена',()=>{if(!outlineBusy)displayGeneratedOutline()}));if(message)list.append(el('p',message,'empty'));list.append(actions,el('p','Название · страница PDF · уровень','empty'),rows,status)
 }
 
 function showContentsSetup(){
  if(outlineBusy)return;const list=$('toc');list.replaceChildren();
  const box=el('div','','generated-outline-tools'),range=el('input'),ocr=el('input'),force=el('input'),feedback=el('p','','empty'),method=el('select');
+ const modes=el('fieldset','','outline-mode'),legend=el('legend','Способ создания');modes.append(legend);
+ const local=el('input'),ai=el('input');local.type=ai.type='radio';local.name=ai.name='outline-mode';local.checked=true;
+ for(const [input,title,description] of [[local,'Локальное распознавание','Текст и OCR. Без расхода токенов.'],[ai,'Распознавание с ИИ','Codex (ChatGPT). Расходует квоту или кредиты.']]){
+  const label=el('label','','outline-mode-option'),copy=el('span');copy.append(el('strong',title),el('small',description));label.append(input,copy);modes.append(label)
+ }
  for(const [value,text] of [['pages','Распознать страницы оглавления'],['auto','Найти заголовки во всём документе'],['manual','Создать вручную']]){const o=el('option',text);o.value=value;method.append(o)}method.setAttribute('aria-label','Способ генерации');
  range.value=[...markedContents].sort((a,b)=>a-b).join(', ')||String(current);range.placeholder='18-19, 21';range.setAttribute('aria-label','Страницы оглавления PDF');
  const fields=el('div','','generated-outline-tools');fields.append(el('label','Номера страниц PDF (не печатные номера)'),range);
- const mark=outlineButton('Добавить текущую страницу ('+current+')',()=>{try{const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set([...pages,current]);range.value=[...markedContents].sort((a,b)=>a-b).join(', ');feedback.textContent=''}catch(e){feedback.textContent=e.message}});
+ const mark=outlineButton('Добавить текущую страницу ('+current+')',()=>{try{const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set([...pages,current]);range.value=[...markedContents].sort((a,b)=>a-b).join(', ');consent.checked=false;update();feedback.textContent=''}catch(e){feedback.textContent=e.message}});
  fields.append(mark);ocr.type='checkbox';ocr.checked=true;const label=el('label','');label.append(ocr,document.createTextNode(' Использовать OCR, если текст не распознан'));
  force.type='checkbox';const forceLabel=el('label','');forceLabel.append(force,document.createTextNode(' Использовать OCR вместо текстового слоя'));fields.append(forceLabel);
- box.append(method,fields,label,outlineButton('Распознать и проверить',()=>{
-  try{if(method.value==='manual'){editGeneratedOutline([]);return}if(method.value==='auto'){generateOutline(ocr.checked);return}const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set(pages);recognizeContentsPages(pages,ocr.checked||force.checked,force.checked)}catch(e){feedback.textContent=e.message}
- }),outlineButton('Отмена',()=>displayGeneratedOutline()),feedback);
- method.onchange=()=>{fields.hidden=method.value!=='pages';label.hidden=method.value==='manual'};list.append(box);
+ const consent=el('input');consent.type='checkbox';const consentLabel=el('label','');consentLabel.append(consent,document.createTextNode(' Разрешаю отправку выбранных страниц в Codex и расход квоты для этого задания'));
+ const aiDetails=el('div','','generated-outline-tools');aiDetails.append(el('p','Провайдер: Codex · вход через ChatGPT · низкое усилие рассуждения. До 8 изображений, не более 5 минут. Точный расход заранее неизвестен. Платные кредиты могут расходоваться. Без автоматического повторного запуска.','empty'),consentLabel);
+ const start=outlineButton('Распознать и проверить',()=>{
+  try{
+   if(outlineBusy)return;
+   if(ai.checked){if(!consent.checked)return;const pages=parseContentsPages(range.value,doc.numPages);if(pages.length>8)throw Error('Для ИИ выбери не более 8 страниц.');markedContents=new Set(pages);consent.checked=false;update();recognizeAIContents(pages);return}
+   if(method.value==='manual'){editGeneratedOutline([]);return}if(method.value==='auto'){generateOutline(ocr.checked);return}
+   const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set(pages);recognizeContentsPages(pages,ocr.checked||force.checked,force.checked)
+  }catch(e){feedback.textContent=e.message}
+ });
+ function update(){const usingAI=ai.checked;method.hidden=usingAI;fields.hidden=!usingAI&&method.value!=='pages';label.hidden=usingAI||method.value==='manual';forceLabel.hidden=usingAI;aiDetails.hidden=!usingAI;start.disabled=usingAI&&!consent.checked;start.textContent=usingAI?'Запустить Codex':'Распознать и проверить'}
+ local.onchange=ai.onchange=()=>{consent.checked=false;update()};method.onchange=update;consent.onchange=update;range.oninput=()=>{consent.checked=false;update()};
+ box.append(modes,method,fields,label,aiDetails,start,outlineButton('Отмена',()=>displayGeneratedOutline()),feedback);list.append(box);update();
+}
+let aiJob=null;
+function cancelAI(){
+ const job=aiJob;if(!job)return;job.cancelled=true;
+ if(job.id)aiRequest('cancel',{job_id:job.id}).catch(()=>{});
+}
+window.addEventListener('pagehide',cancelAI);
+async function recognizeAIContents(pages){
+ if(outlineBusy)return;
+ outlineBusy=true;const job={id:null,cancelled:false};aiJob=job;
+ const expected=generatedEntries===null?null:generatedEntries.map(e=>({...e})),list=$('toc'),status=el('p','Подготовка локальных изображений…','empty'),cancel=outlineButton('Остановить ИИ',()=>{cancelAI();status.textContent='Остановка…';cancel.disabled=true});
+ status.setAttribute('role','status');list.replaceChildren(status,cancel,el('p','Codex может расходовать квоту до подтверждения остановки. Прежнее оглавление не изменяется.','empty'));
+ try{
+  let result=await aiRequest('start',{selected:pages,confirmed:true});job.id=result.job_id;
+  if(job.cancelled)await aiRequest('cancel',{job_id:job.id});
+  for(;;){
+   if(['ready','error','cancelled'].includes(result.status))break;
+   status.textContent=(job.cancelled?'Остановка…':result.phase)+' · '+result.seconds+' с';
+   await new Promise(r=>setTimeout(r,700));
+   result=await aiRequest('status',{job_id:job.id});
+  }
+  const usage=result.usage;
+  const cost=usage?' · токены: вход '+(usage.input_tokens??'—')+', выход '+(usage.output_tokens??'—')+' (кэш '+(usage.cached_input_tokens??'—')+')':' · расход токенов не получен';
+  if(job.cancelled||result.status==='cancelled'){displayGeneratedOutline('ИИ остановлен. Прежнее оглавление сохранено.'+cost);return}
+  if(result.status!=='ready')throw Error((result.error||'Codex не завершил задачу')+cost);
+  let labels=null;try{labels=await doc.getPageLabels()}catch{}
+  if(job.cancelled){displayGeneratedOutline('ИИ остановлен. Прежнее оглавление сохранено.'+cost);return}
+  showContentsMapping(result.entries,labels,'Черновик ИИ: '+result.entries.length+' разделов'+cost+'. Проверь печатные номера и переходы.',expected);
+ }catch(e){
+  if(job.id)aiRequest('cancel',{job_id:job.id}).catch(()=>{});
+  displayGeneratedOutline('ИИ: '+e.message+'. Прежнее оглавление сохранено. Повторный запуск только вручную.');
+ }finally{if(aiJob===job)aiJob=null;outlineBusy=false}
 }
 async function recognizeContentsPages(pages,useOCR,forceOCR=false){
  if(outlineBusy)return;outlineBusy=true;const run=++outlineRun,list=$('toc'),status=el('p','Подготовка…','empty');list.replaceChildren(status,outlineButton('Остановить',()=>{outlineRun++}));const all=[];let failed=0,recognized=0;
@@ -357,7 +404,7 @@ async function recognizeContentsPages(pages,useOCR,forceOCR=false){
   showContentsMapping(all.slice(0,1000),labels,'Распознано разделов: '+all.length+(failed?' · страниц без результата: '+failed:''));
  }catch(e){displayGeneratedOutline('Не удалось распознать оглавление: '+e.message)}finally{outlineBusy=false}
 }
-function showContentsMapping(entries,labels,message){
+function showContentsMapping(entries,labels,message,expected=undefined){
  const list=$('toc'),box=el('div','','generated-outline-tools'),arabic=el('input'),roman=el('input'),summary=el('p','','empty');
  list.replaceChildren();box.append(el('p',message,'empty'),el('p','Укажи физический номер страницы PDF, на которой в книге напечатаны 1 и I. Если PDF содержит корректные метки страниц, поля можно оставить пустыми.','empty'));
  for(const [input,text] of [[arabic,'Страница PDF для печатной 1'],[roman,'Страница PDF для печатной I']]){
@@ -369,7 +416,7 @@ function showContentsMapping(entries,labels,message){
  }
  function update(){try{const out=mapped();summary.textContent='Сопоставлено '+out.filter(e=>e.page!==null).length+' из '+out.length+'. Остальные страницы укажи при проверке.'}catch(e){summary.textContent=e.message}}
  arabic.oninput=roman.oninput=update;update();
- box.append(summary,outlineButton('Проверить разделы',()=>{try{editGeneratedOutline(mapped(),'Проверь названия, физические страницы и уровни. Пустые страницы нужно заполнить перед сохранением.')}catch(e){summary.textContent=e.message}}),outlineButton('Отмена',()=>displayGeneratedOutline()));list.append(box)
+ box.append(summary,outlineButton('Проверить разделы',()=>{try{editGeneratedOutline(mapped(),'Проверь названия, физические страницы и уровни. Пустые страницы нужно заполнить перед сохранением.',expected)}catch(e){summary.textContent=e.message}}),outlineButton('Отмена',()=>displayGeneratedOutline()));list.append(box)
 }
 
 async function loadGeneratedOutline(){
@@ -378,7 +425,7 @@ async function loadGeneratedOutline(){
 function tocNodes(items,parent,depth=0){if(depth>20)return;for(const item of items||[]){const node=el('div','','toc-node');const line=el('div','','toc-line');const nested=!!item.items?.length;const children=el('div','','toc-children');children.hidden=true;if(nested){const toggle=el('button','','toc-toggle');toggle.innerHTML=icon('right');toggle.setAttribute('aria-label','Раскрыть подразделы: '+(item.title||'Раздел'));toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{children.hidden=!children.hidden;toggle.setAttribute('aria-expanded',String(!children.hidden));toggle.innerHTML=icon(children.hidden?'right':'down')};line.append(toggle)}else line.append(el('span','','toc-spacer'));const b=el('button','','toc-link');b.append(el('span',item.title||'Раздел','toc-label'));const num=el('span','','toc-number');b.append(num);b.disabled=!item.dest;if(item.dest){b.onclick=async()=>{await gotoDest(item.dest);closeOutline()};tocEntries.push({item,node,b,num})}line.append(b);node.append(line);if(nested){tocNodes(item.items,children,depth+1);node.append(children)}parent.append(node)}}
 function highlightToc(n){let active=null;for(const x of tocEntries){if(x.page!=null&&x.page<=n&&(!active||x.page>=active.page))active=x}for(const x of tocEntries){if(x===active)x.b.setAttribute('aria-current','location');else x.b.removeAttribute('aria-current')}return active}
 function revealToc(){const active=highlightToc(current);if(!active)return;let p=active.node.parentElement;while(p&&p.id!=='toc'){if(p.classList.contains('toc-children')&&p.hidden)p.parentElement.querySelector('.toc-toggle')?.click();p=p.parentElement}const sc=$('toc'),a=active.b.getBoundingClientRect(),b=sc.getBoundingClientRect();if(a.top<b.top)sc.scrollTop+=a.top-b.top;else if(a.bottom>b.bottom)sc.scrollTop+=a.bottom-b.bottom}
-function openTab(next,show=true){tab=next;closePopup();for(const n of ['toc','marks','search'])$(n).hidden=n!==tab;$('panelTitle').textContent={toc:'Оглавление',marks:'Закладки',search:'Поиск по тексту'}[tab];if(show){showControls(true);$('outline').hidden=false}$('outlineToggle').setAttribute('aria-expanded',String(!$('outline').hidden));if(next==='search'&&show)$('query').focus();if(next==='toc'&&show)revealToc()}
+function openTab(next,show=true){if(next!=='toc')cancelAI();tab=next;closePopup();for(const n of ['toc','marks','search'])$(n).hidden=n!==tab;$('panelTitle').textContent={toc:'Оглавление',marks:'Закладки',search:'Поиск по тексту'}[tab];if(show){showControls(true);$('outline').hidden=false}$('outlineToggle').setAttribute('aria-expanded',String(!$('outline').hidden));if(next==='search'&&show)$('query').focus();if(next==='toc'&&show)revealToc()}
 function showBookmark(){const mark=info?.bookmarks?.find(b=>b.page===current),button=$('marksToggle');button.innerHTML=icon(mark?'bookmarkfill':'bookmark');button.setAttribute('aria-pressed',String(!!mark));button.title=mark?'Удалить закладку':'Добавить закладку';button.setAttribute('aria-label',button.title);button.disabled=!ready||bookmarkBusy;$('bookmark').disabled=button.disabled;const add=$('marks').querySelector('.add-mark');if(add){add.disabled=button.disabled;add.textContent=mark?'Удалить закладку текущей страницы':'+ Добавить текущую страницу'}}
 function drawBookmarks(){const list=$('marks');list.replaceChildren();if(!info.bookmarks?.length){const p=document.createElement('p');p.className='empty';p.textContent='Закладок пока нет.';list.append(p);return}for(const mark of info.bookmarks){const row=document.createElement('div');row.className='markrow';const go=document.createElement('button');go.textContent='Страница '+mark.page;go.onclick=()=>render(mark.page,readingAction());const del=document.createElement('button');del.className='minor';del.innerHTML=icon('trash');del.title='Удалить';del.setAttribute('aria-label','Удалить закладку '+mark.page);del.onclick=()=>saveMark(mark.page,'remove','');row.append(go,del);list.append(row)}}
 async function saveMark(n,action,label){if(bookmarkBusy)return;bookmarkBusy=true;showBookmark();try{const result=await post('/api/reader-bookmark',{path,page:n,pages:doc.numPages,action,label});info.bookmarks=result.bookmarks;drawBookmarks();statusText(action==='put'?'Закладка сохранена':'Закладка удалена')}catch(e){statusText(e.message)}finally{bookmarkBusy=false;showBookmark()}}
@@ -459,7 +506,7 @@ $('menuProgress').addEventListener('input',e=>{const x=e.target;const min=Number
 
 function el(tag,txt='',cls=''){const e=document.createElement(tag);e.textContent=txt;if(cls)e.className=cls;return e}
 function closePopup(){panel='';$('popup').hidden=true;$('popup').replaceChildren();$('statusToggle').setAttribute('aria-expanded','false');$('identity').setAttribute('aria-expanded','false')}
-function closeOutline(){$('outline').hidden=true;$('outlineToggle').setAttribute('aria-expanded','false')}
+function closeOutline(){cancelAI();$('outline').hidden=true;$('outlineToggle').setAttribute('aria-expanded','false')}
 function showControls(v){controls=v;$('readerNav').hidden=!v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePopup();closeOutline();stage.focus({preventScroll:true})}$('hint').classList.add('fade')}
 function toggleTab(t){if(!$('outline').hidden&&tab===t)closeOutline();else openTab(t)}
 function pop(name,title,left=false){if(panel===name){closePopup();return null}closePopup();closeOutline();showControls(true);panel=name;const p=$('popup');p.replaceChildren();p.className='popup'+(left?' left':'');p.dataset.panel=name;p.hidden=false;const h=el('div','','pophead');h.append(el('h2',title));const b=el('button','','icon');b.innerHTML=icon('close');b.setAttribute('aria-label','Закрыть');b.onclick=closePopup;h.append(b);p.append(h);return p}
