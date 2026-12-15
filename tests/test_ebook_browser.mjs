@@ -716,6 +716,20 @@ http.serve_forever()`],{env,cwd:app});
   await evaluate("(()=>{const w=document.querySelector('#workspacePanes iframe').contentWindow;w.document.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}))})()");
   await click('workspaceLibrary');
   await expect("location.pathname==='/' && document.querySelector('.course-overview') && document.getElementById('heading').textContent==='Example course'","return to course after reading");
+ // Synthetic catalog stress test: real Chromium DOM; no extra files or index requests.
+  await evaluate("(()=>{setMode('all');const fixture=data.find(r=>r.path==='Books/long.fb2');for(let i=1;i<=2000;i++){const id='stress-'+i,r={...fixture,id,title:'Stress book '+String(i).padStart(4,'0'),author:'Fixture',path:'Books/Stress/'+id+'.fb2',customCover:false,tags:[],collections:[]};data.push(r);catalogById.set(id,r)}$('q').value='Stress book';$('q').dispatchEvent(new Event('input',{bubbles:true}));$('tableBtn').click()})()");
+  await expect("document.querySelectorAll('#items article').length===100 && document.getElementById('items').getAttribute('aria-rowcount')==='2001' && document.getElementById('catalogPageStatus').textContent==='1–100 из 2000'","large catalog bounded table and total");
+  await evaluate("document.getElementById('bulkToggle').click();document.getElementById('bulkPage').click();document.getElementById('catalogNext').click();document.getElementById('bulkPage').click()");
+  await expect("document.getElementById('bulkCount').textContent==='Выбрано: 200' && document.querySelectorAll('#items .bulk-check:checked').length===100 && document.getElementById('bulkAll').disabled && document.querySelector('#items article').getAttribute('aria-rowindex')==='102'","bulk selection across pages and correct table indexes");
+  await evaluate("document.getElementById('bulkToggle').click();document.getElementById('catalogPageNumber').value='20';document.getElementById('catalogPageForm').requestSubmit()");
+  await expect("document.getElementById('catalogPageStatus').textContent==='1901–2000 из 2000' && document.getElementById('catalogNext').disabled && document.querySelector('#items article:last-child .name').textContent==='Stress book 2000'","jump to final page");
+  await evaluate("document.getElementById('gridBtn').click()");
+  await expect("document.querySelectorAll('#items article').length===100 && document.getElementById('catalogPageNumber').value==='20'","shelf keeps page and bounded cards");
+  await evaluate("document.getElementById('listBtn').click()");
+  await expect("document.querySelectorAll('#items article').length===100 && document.getElementById('catalogPageNumber').value==='20'","tree keeps page and bounded cards");
+  await evaluate("(()=>{const q=document.getElementById('q');q.value='Stress book 2000';q.dispatchEvent(new Event('input',{bubbles:true}))})()");
+  await expect("document.querySelectorAll('#items article').length===1 && document.querySelector('#items .name').textContent==='Stress book 2000' && document.getElementById('catalogPager').hidden","search covers entire catalog and resets page");
+  await evaluate("(()=>{for(let i=data.length-1;i>=0;i--)if(data[i].id.startsWith('stress-')){catalogById.delete(data[i].id);data.splice(i,1)}$('q').value='';setMode('dashboard')})()");
  assert.deepEqual(errors,[],'no uncaught browser errors');
  console.log('Chromium: animated sidebar, centered dashboard, mobile overlay, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture, centered controls, reader navigation, popup sides, metadata, collections, full-text search and global notebook passed.');
 }catch(e){for(const p of children)console.error(p.log());throw e}

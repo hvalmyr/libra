@@ -362,3 +362,11 @@ svg{width:15px;height:15px}
 .bulk-form fieldset label{justify-content:flex-start;padding:4px}
 .bulk-preview ul{max-height:160px;overflow:auto;overflow-wrap:anywhere;font-size:12px;padding-left:22px}
 @media(max-width:500px){.bulk-field{grid-template-columns:1fr}}
+
+/* Large catalogs: bounded card creation, stable paging controls outside the table. */
+.catalog-pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;font-size:12px}
+.catalog-pager [role=status]{flex:1;min-width:100px;color:var(--text);font-variant-numeric:tabular-nums}
+.catalog-pager form{display:flex;align-items:center;gap:6px;margin:0}
+.catalog-pager input{width:64px;min-width:0;font-variant-numeric:tabular-nums}
+.catalog-pager button{min-height:32px}
+@media(max-width:500px){.catalog-pager{gap:4px}.catalog-pager [role=status]{flex-basis:100%}}

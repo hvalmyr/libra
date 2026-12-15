@@ -741,14 +741,15 @@ function updateBulkBar(){
  const available=libraryModes.includes(mode);
  $('bulkToggle').hidden=!available;$('bulkToggle').setAttribute('aria-pressed',String(bulkMode));$('bulkToggle').textContent=bulkMode?'Завершить выбор':'Выбрать';
  $('bulkBar').hidden=!available||!bulkMode;if(!available||!bulkMode)return;
- const rows=filtered(),visible=rows.filter(r=>bulkSelected.has(r.id)).length;
+ const rows=catalogRows,visible=rows.filter(r=>bulkSelected.has(r.id)).length;
  $('bulkCount').textContent='Выбрано: '+bulkSelected.size+(visible!==bulkSelected.size?' · в текущем фильтре: '+visible:'');
  $('bulkAll').disabled=rows.length===0||new Set([...bulkSelected,...rows.map(r=>r.id)]).size>200;
- $('bulkClear').disabled=!bulkSelected.size;$('bulkEdit').disabled=!bulkSelected.size||bulkBusy;
+ const pageRows=rows.slice((catalogPage-1)*catalogPageSize,catalogPage*catalogPageSize);$('bulkPage').hidden=rows.length<=catalogPageSize;$('bulkPage').disabled=!pageRows.length||new Set([...bulkSelected,...pageRows.map(r=>r.id)]).size>200;$('bulkClear').disabled=!bulkSelected.size;$('bulkEdit').disabled=!bulkSelected.size||bulkBusy;
  for(const check of $('items').querySelectorAll('[data-bulk-id]'))check.checked=bulkSelected.has(check.dataset.bulkId);
 }
 $('bulkToggle').onclick=()=>{bulkMode=!bulkMode;bulkSelected.clear();render()};
-$('bulkAll').onclick=()=>{const ids=new Set([...bulkSelected,...filtered().map(r=>r.id)]);if(ids.size>200)return;for(const id of ids)bulkSelected.add(id);updateBulkBar()};
+$('bulkAll').onclick=()=>{const ids=new Set([...bulkSelected,...catalogRows.map(r=>r.id)]);if(ids.size>200)return;for(const id of ids)bulkSelected.add(id);updateBulkBar()};
+$('bulkPage').onclick=()=>{const ids=new Set([...bulkSelected,...catalogRows.slice((catalogPage-1)*catalogPageSize,catalogPage*catalogPageSize).map(r=>r.id)]);if(ids.size>200)return;for(const id of ids)bulkSelected.add(id);updateBulkBar()};
 $('bulkClear').onclick=()=>{bulkSelected.clear();updateBulkBar()};
 $('bulkEdit').onclick=async()=>{
  if(bulkBusy||!bulkSelected.size)return;
