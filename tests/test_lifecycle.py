@@ -85,6 +85,35 @@ class Lifecycle(unittest.TestCase):
         self.cli('--stop')
         self.cli('--status',ok=False)
 
+    def test_doctor_and_reversible_uninstall(self):
+        self.install();self.seed();self.cli('--desktop')
+        # Browser availability is environment-dependent; inspect the JSON report.
+        result=subprocess.run([sys.executable,str(self.launcher),'--doctor'],env=self.env,capture_output=True,text=True)
+        checks=json.loads(result.stdout)
+        for key in ('installed_code','library_root','database','pdfjs'):self.assertTrue(checks[key]['ok'])
+        shortcut=self.home/'data/applications/libra-local.desktop'
+        original=shortcut.read_bytes()
+        self.cli('--uninstall',ok=False)
+        self.assertTrue(self.launcher.exists())
+        collision=self.app.with_name('library.libra-retired');collision.mkdir()
+        self.cli('--uninstall','--yes',ok=False)
+        self.assertTrue(self.launcher.exists());collision.rmdir()
+        self.cli('--uninstall','--yes')
+        self.assertFalse(self.app.exists());self.assertFalse(self.launcher.exists());self.assertFalse(shortcut.exists())
+        self.assertTrue(self.db.is_file());self.assertTrue(self.cfg.is_file())
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+        self.run_cmd(collision/'lifecycle.py','--reactivate','--yes')
+        self.assertTrue(self.launcher.is_file());self.assertEqual(shortcut.read_bytes(),original)
+        with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT count(*) FROM pdf_ink').fetchone()[0],1)
+        shortcut.write_text('custom')
+        self.cli('--uninstall','--yes')
+        self.assertEqual(shortcut.read_text(),'custom')
+        self.run_cmd(collision/'lifecycle.py','--reactivate','--yes')
+        self.assertEqual(shortcut.read_text(),'custom')
+        (self.app/'core.js').write_text('modified')
+        self.cli('--uninstall','--yes',ok=False)
+        self.assertTrue(self.launcher.exists())
+
     def test_invalid_pdfjs_leaves_installation_absent(self):
         (self.pdfjs/'build/pdf.mjs').unlink()
         self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
@@ -161,7 +190,7 @@ class Lifecycle(unittest.TestCase):
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

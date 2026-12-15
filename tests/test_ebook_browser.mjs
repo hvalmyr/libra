@@ -355,11 +355,14 @@ http.serve_forever()`],{env,cwd:app});
  await click('library');
  await expect("location.pathname==='/' && document.getElementById('nav').childElementCount>0",'return before discovery');
  async function section(label){await evaluate("document.querySelector('#nav button[aria-label='+JSON.stringify("+JSON.stringify(label)+")+']').click()")}
+ await section('Дашборд');
  await expect("document.querySelector('details.dashsection[open]')!==null",'dashboard categories');
  await evaluate("document.querySelector('details.dashsection summary').click()");
  await expect("!document.querySelector('details.dashsection').open && localStorage.getItem('libra-dashboard:Продолжить')==='closed'",'dashboard collapsed and persisted');
  await section('Коллекции');
  await expect("document.querySelector('input[aria-label=\"Название коллекции\"]')!==null",'collection view');
+ await evaluate("location.reload()");
+ await expect("document.querySelector('input[aria-label=\"Название коллекции\"]')!==null",'last section restored after reload');
  await evaluate("(()=>{document.querySelector('input[aria-label=\"Название коллекции\"]').value='Учёба';[...document.querySelectorAll('#items button')].find(x=>x.textContent==='Создать').click()})()");
  await expect("[...document.querySelectorAll('.feature-filters button')].some(x=>x.textContent==='Учёба · 0')",'collection created');
  await evaluate("[...document.querySelectorAll('.feature-filters button')].find(x=>x.textContent==='Все материалы').click()");

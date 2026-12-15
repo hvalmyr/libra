@@ -33,3 +33,7 @@ Plain `library` (including existing desktop entries) opens a Chromium-family app
 ## RC5 desktop integration
 
 Dedicated same-origin desktop entry path, vector icon, managed shortcut migration with custom-entry protection, Chromium grouping hint, browser fallback action, last top-level section persistence, server-only launch and read-only health status. Earlier RC archives remain compatible. Window geometry is delegated to Chromium; no cross-desktop single-window activation or automatic server shutdown is claimed. Verify shortcut migration, actual compositor grouping, window bounds, repeated launches and Yomitan manually. Automated CI tests use mocked launcher commands and headless lifecycle fixtures.
+
+## RC6 diagnostics and reversible removal
+
+Read-only installation diagnostics, dependency checks, offline reversible retirement of app/launcher/managed shortcut, confirmation and collision guards, data-preserving reactivation, prior RC backup compatibility. Corrected browser regression test for intentional last-section persistence. Automated checks still do not certify a real desktop or actual PDF.js package.

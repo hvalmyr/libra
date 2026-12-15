@@ -81,7 +81,7 @@ def main():
     if len(sys.argv)>1 and sys.argv[1]=='--data-dialog':
         app=xdg('XDG_DATA_HOME','.local/share')/'library'
         os.execv(sys.executable,[sys.executable,str(app/'maintenance_gui.py'),*sys.argv[2:]])
-    if len(sys.argv)>1 and sys.argv[1] in ('--backup','--export','--restore','--import','--relocate','--stop','--desktop'):
+    if len(sys.argv)>1 and sys.argv[1] in ('--backup','--export','--restore','--import','--relocate','--stop','--desktop','--doctor','--uninstall'):
         app=xdg('XDG_DATA_HOME','.local/share')/'library'
         os.execv(sys.executable,[sys.executable,str(app/'lifecycle.py'),*sys.argv[1:]])
     p=argparse.ArgumentParser();g=p.add_mutually_exclusive_group();g.add_argument('--refresh',action='store_true');g.add_argument('--legacy',action='store_true');g.add_argument('--update',action='store_true');g.add_argument('--status',action='store_true',help='Check the local server without starting it');g.add_argument('--serve-only',action='store_true',help='Start or reuse the local server without opening a window');p.add_argument('--browser',action='store_true',help='Open in the default browser instead of a separate app window');a=p.parse_args()

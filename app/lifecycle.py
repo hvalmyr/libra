@@ -172,6 +172,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.3': {'6.0.0-rc.1','6.0.0-rc.2'},
             '6.0.0-rc.4': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3'},
             '6.0.0-rc.5': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4'},
+            '6.0.0-rc.6': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
         if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')
@@ -283,15 +284,19 @@ def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
                 raise
     print('User data restored.' if source else 'Library location changed.','\nLibrary:',root,'\nOriginal book files unchanged. Open: library')
 
-def desktop(launcher):
-    directory=xdg('XDG_DATA_HOME','.local/share')/'applications';directory.mkdir(parents=True,exist_ok=True)
-    target=directory/'libra-local.desktop'
+def desktop_contents(launcher,app):
     executable=str(launcher)
     if any(ch in executable for ch in ('\n','\r','\\','"','$',chr(96),'%')):raise ValueError('Unsupported desktop launcher path; use terminal launcher')
     legacy=('[Desktop Entry]\nType=Application\nName=Либра.\nName[en]=Libra\nComment=Local personal library\nExec="'+executable+'"\nTerminal=false\nCategories=Education;Office;\nIcon=accessories-dictionary\n').encode()
-    icon=locations()[0]/'libra.svg'
+    icon=app/'libra.svg'
     if not icon.is_file() or icon.is_symlink() or any(ch in str(icon) for ch in ('\n','\r','\\')):raise ValueError('Invalid installed Libra icon')
     contents=legacy.replace(b'Icon=accessories-dictionary\n',('Icon='+str(icon)+'\nStartupWMClass=127.0.0.1_libra-desktop\nActions=Browser;\n\n[Desktop Action Browser]\nName=Open in browser\nName[ru]=Открыть в браузере\nExec="'+executable+'" --browser\n').encode())
+    return legacy,contents
+
+def desktop(launcher):
+    directory=xdg('XDG_DATA_HOME','.local/share')/'applications';directory.mkdir(parents=True,exist_ok=True)
+    target=directory/'libra-local.desktop'
+    legacy,contents=desktop_contents(launcher,locations()[0])
     if target.is_symlink() or (target.exists() and not target.is_file()):raise ValueError('Unsafe desktop entry; not overwriting')
     if target.exists():
         previous=target.read_bytes()
@@ -302,6 +307,95 @@ def desktop(launcher):
         with os.fdopen(fd,'wb') as f:f.write(contents)
     print('Desktop menu entry:',target)
 
+def installed_receipt(app,state,launcher):
+    receipt=state/'git-deployment.json'
+    if any(p.is_symlink() for p in (app,state,launcher,receipt)) or not receipt.is_file():
+        raise ValueError('Unsafe or missing installation receipt')
+    r=json.loads(receipt.read_text())
+    hashes=r.get('hashes')
+    if not isinstance(hashes,dict) or not hashes:
+        raise ValueError('Invalid receipt hashes')
+    for name,digest in hashes.items():
+        if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+',name) or name in ('.','..'):
+            raise ValueError('Unsafe receipt filename')
+        path=app/name
+        if not path.is_file() or path.is_symlink() or sha(path)!=digest:
+            raise ValueError('Installed code modified or missing: '+name)
+    if not launcher.is_file() or sha(launcher)!=r.get('launcher_hash'):
+        raise ValueError('Installed launcher modified or missing')
+    return r
+
+def doctor(app,state,cfg,launcher):
+    import importlib.util
+    checks={}
+    def check(name,fn,required=True):
+        try:fn();checks[name]={'ok':True,'required':required}
+        except (OSError,ValueError,TypeError,AttributeError,sqlite3.Error,RuntimeError) as e:
+            checks[name]={'ok':False,'required':required,'detail':str(e)}
+    def require(ok,message):
+        if not ok:raise ValueError(message)
+    check('installed_code',lambda:installed_receipt(app,state,launcher))
+    check('library_root',lambda:root_path(read_config(cfg)['base']))
+    def db_check():
+        db=state/'library.sqlite3'
+        require(db.is_file() and not db.is_symlink(),'Missing or unsafe database')
+        with contextlib.closing(readonly(db)) as c:
+            require(c.execute('PRAGMA quick_check').fetchall()==[('ok',)],'SQLite quick_check failed')
+    check('database',db_check)
+    check('pdfjs',lambda:pdfjs_source(app/'pdfjs'))
+    check('browser',lambda:require(any(shutil.which(x) for x in ('chromium','chromium-browser','google-chrome','google-chrome-stable','brave','brave-browser','brave-browser-stable','microsoft-edge','microsoft-edge-stable','vivaldi','vivaldi-stable')),'No supported Chromium executable'))
+    check('xdg_open',lambda:require(shutil.which('xdg-open'),'xdg-open not installed'))
+    check('tk',lambda:require(importlib.util.find_spec('tkinter'),'Python Tk not installed'),False)
+    check('display',lambda:require(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'),'No graphical display detected'),False)
+    check('pdf_text',lambda:require(shutil.which('pdftotext'),'Poppler pdftotext not installed'),False)
+    check('ocr',lambda:require(shutil.which('tesseract'),'Tesseract not installed'),False)
+    print(json.dumps(checks,ensure_ascii=False,indent=2))
+    return all(v['ok'] for v in checks.values() if v['required'])
+
+def retired_path(p):
+    return p.with_name(p.name+'.libra-retired')
+
+def retire(app,state,cfg,launcher,restore=False):
+    # Same-filesystem renames, never recursive deletion. Preserve config, SQLite,
+    # backups and all source books. Require an offline installation.
+    conf=read_config(cfg)
+    root_path(conf['base'])
+    shortcut=xdg('XDG_DATA_HOME','.local/share')/'applications/libra-local.desktop'
+    pairs=[(app,retired_path(app)),(launcher,retired_path(launcher))]
+    if any(p.is_symlink() for p in (app,state,cfg,cfg.parent,launcher,*[b for _,b in pairs])):
+        raise ValueError('Unsafe installation path')
+    with maintenance(app,state,conf):
+        if restore:
+            stored_app,stored_launcher=[b for _,b in pairs]
+            installed_receipt(stored_app,state,stored_launcher)
+            if retired_path(shortcut).exists() or retired_path(shortcut).is_symlink():
+                archived=retired_path(shortcut)
+                if archived.is_symlink() or not archived.is_file():raise ValueError('Unsafe retired shortcut')
+                # The icon in the shortcut refers to the original app path.
+                pairs.append((shortcut,archived))
+        else:
+            installed_receipt(app,state,launcher)
+            if shortcut.is_file() and not shortcut.is_symlink():
+                if shortcut.read_bytes() in desktop_contents(launcher,app):
+                    pairs.append((shortcut,retired_path(shortcut)))
+        moves=[(b,a) if restore else (a,b) for a,b in pairs]
+        for a,b in moves:
+            if not a.exists() or a.is_symlink() or b.exists() or b.is_symlink():
+                raise ValueError('Missing source or occupied destination: '+str(a)+' -> '+str(b))
+        done=[]
+        try:
+            for a,b in moves:
+                if b.exists() or b.is_symlink():raise ValueError('Destination occupied: '+str(b))
+                a.rename(b);done.append((a,b))
+        except BaseException:
+            for a,b in reversed(done):
+                if a.exists() or a.is_symlink():raise RuntimeError('Rollback destination occupied; recover manually: '+str(a))
+                b.rename(a)
+            raise
+    print('Libra reactivated' if restore else 'Libra removed from active installation; all data and code preserved.')
+    if not restore:
+        print('To reactivate: '+str(retired_path(app)/'lifecycle.py')+' --reactivate --yes (run with python3)')
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     g=parser.add_mutually_exclusive_group(required=True)
@@ -310,6 +404,9 @@ def main():
     g.add_argument('--relocate')
     g.add_argument('--stop',action='store_true')
     g.add_argument('--desktop',action='store_true')
+    g.add_argument('--doctor',action='store_true')
+    g.add_argument('--uninstall',action='store_true')
+    g.add_argument('--reactivate',action='store_true')
     parser.add_argument('--library-root')
     parser.add_argument('--yes',action='store_true',help='Confirm replacement of the current user database')
     a=parser.parse_args()
@@ -317,6 +414,12 @@ def main():
     try:
         if a.library_root is not None and not a.restore:raise ValueError('--library-root is only valid with --restore')
         if a.desktop:desktop(launcher);return
+        if a.doctor:
+            if not doctor(app,state,cfg,launcher):raise SystemExit(1)
+            return
+        if a.uninstall or a.reactivate:
+            if not a.yes:raise ValueError('Close all Libra windows, run library --stop, then confirm with --yes')
+            retire(app,state,cfg,launcher,restore=a.reactivate);return
         conf=read_config(cfg)
         if a.stop:stop(app,state,conf)
         elif a.backup:
