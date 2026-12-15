@@ -216,42 +216,80 @@ def mount_identity(p):
 AUTO_LIBRARY_MOUNT = object()
 
 def library_mount(root, configured=AUTO_LIBRARY_MOUNT):
-    """Return and validate the required visible mountpoint for a library root.
+    """Validate the actual visible mount of the root, not just its parent.
 
-    New installs/relocations record it; legacy configs infer it without
-    silently accepting an unmounted volume under the conventional /mnt or
-    /media trees. This is a static mount check, not a filesystem UUID check.
+    Missing legacy metadata is inferred conservatively for conventional
+    removable-volume paths. Null means the visible root filesystem.
+    Mount IDs are compared within one static namespace snapshot; this is
+    not persistent filesystem UUID authentication.
     """
     root=Path(root).resolve()
     raw=mountinfo_bytes()
     mounts=parse_mountinfo(raw)
+
     def visible(path):
         info,mid=mount_identity(path)
         if mid not in mounts:raise ValueError('Library mount missing from mountinfo')
-        device,_,point=mounts[mid]
+        device,fsroot,point=mounts[mid]
         if (os.major(info.st_dev),os.minor(info.st_dev))!=device or not path.is_relative_to(point):
             raise ValueError('Inconsistent library mount topology')
-        return point
-    if configured is AUTO_LIBRARY_MOUNT:
-        ancestor=root
-        while not ancestor.exists() and ancestor!=ancestor.parent:
+        candidates=[q for _,_,q in mounts.values() if path.is_relative_to(q)]
+        if not candidates or len(point.parts)!=max(len(q.parts) for q in candidates) or str(fsroot).endswith(' (deleted)'):
+            raise ValueError('Ambiguous library mount topology')
+        return mid,point
+
+    # Installation may validate a not-yet-created root. Only ENOENT may
+    # select an ancestor; fdinfo errors or inconsistent evidence must fail.
+    ancestor=root
+    while True:
+        try:root_id,root_point=visible(ancestor);break
+        except FileNotFoundError:
+            if ancestor==ancestor.parent:raise
             ancestor=ancestor.parent
-        point=visible(ancestor)
-        if point==Path('/'):
-            # Old configurations had no mount metadata. Do not silently
-            # create/use a fallback directory under a removable-volume path.
-            for prefix in (Path('/mnt'),Path('/media')):
-                if root.is_relative_to(prefix) and root!=prefix:
-                    point=prefix/root.relative_to(prefix).parts[0]
-                    break
-        configured=None if point==Path('/') else str(point)
-    if configured is not None:
+    if any(root.is_relative_to(q) and len(q.parts)>len(root_point.parts) for _,_,q in mounts.values()):
+        raise ValueError('Cannot verify library mount ancestry')
+
+    boundary=None
+    for prefix in (Path('/mnt'),Path('/media')):
+        if root.is_relative_to(prefix) and root!=prefix:
+            parts=root.relative_to(prefix).parts
+            boundary=prefix/parts[0]
+            # Standard Linux desktop layout /media/<login>/<volume>.
+            if prefix==Path('/media'):
+                import pwd
+                if parts[0]==pwd.getpwuid(os.getuid()).pw_name and len(parts)>1:
+                    boundary=boundary/parts[1]
+            break
+
+    if configured is AUTO_LIBRARY_MOUNT:
+        # Never infer a mounted /mnt or /media parent as the absent volume.
+        # If both the conventional volume and a deeper mount are visible,
+        # legacy metadata cannot authorize switching to that deeper mount.
+        if boundary is not None:
+            if root_point!=boundary:
+                raise ValueError('Required library volume is not mounted or legacy mount is ambiguous')
+            configured=str(boundary)
+        else:
+            configured=None if root_point==Path('/') else str(root_point)
+
+    if configured is None:
+        if boundary is not None:
+            raise ValueError('Required library volume is not mounted or configuration is ambiguous')
+        point=Path('/')
+    else:
         if not isinstance(configured,str):raise ValueError('Invalid library mount setting')
         point=Path(configured)
         if not point.is_absolute() or point==Path('/') or str(point)!=configured or point.resolve()!=point or not root.is_relative_to(point):
             raise ValueError('Invalid library mount setting')
-        if not point.is_dir() or visible(point)!=point:
-            raise ValueError('Required library volume is not mounted')
+        if boundary is not None and not point.is_relative_to(boundary):
+            raise ValueError('Required library volume is not mounted or configuration is ambiguous')
+    if not point.is_dir():
+        raise ValueError('Required library volume is not mounted')
+    expected_id,expected_point=visible(point)
+    if expected_point!=point:
+        raise ValueError('Required library volume is not mounted')
+    if (root_id,root_point)!=(expected_id,point):
+        raise ValueError('Library root is on an unexpected visible mount')
     if mountinfo_bytes()!=raw:raise ValueError('Library mount topology changed')
     return configured
 

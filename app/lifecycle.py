@@ -259,6 +259,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.31': {f'6.0.0-rc.{i}' for i in range(1,31)},
             '6.0.0-rc.32': {f'6.0.0-rc.{i}' for i in range(1,32)},
             '6.0.0-rc.33': {f'6.0.0-rc.{i}' for i in range(1,33)},
+            '6.0.0-rc.34': {f'6.0.0-rc.{i}' for i in range(1,34)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
@@ -351,6 +352,7 @@ def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
     with maintenance(app,state,conf):
         if read_config(cfg)!=conf:raise ValueError('Configuration changed; retry')
         if expected_version is not None and version(state)!=expected_version:raise ValueError('Libra version changed; retry')
+        recovery.library_mount(root,mountpoint)
         with tempfile.TemporaryDirectory(dir=state,prefix='.restore-') as tmp:
             tmp=Path(tmp);staged=tmp/'staged.sqlite3';prior=tmp/'prior.sqlite3'
             snapshot(db,prior)
@@ -371,6 +373,7 @@ def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
             old_config=cfg.read_bytes()
             atomic(backup_dir/(name+'.config.json'),old_config)
             launcher=locations()[3]
+            recovery.library_mount(root,mountpoint)
             recovery.begin(app,state,cfg,launcher,'restore')
             try:
                 recovery.copy_db(staged,db)
