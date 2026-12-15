@@ -181,9 +181,10 @@ html[data-panel-side=right] .annotation-editor{margin:auto 18px auto auto}
 .bookmark-note-form textarea:focus{outline:none;border-color:var(--accent)}
 
 .ebook-text a{color:inherit;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:.18em;cursor:pointer}
-.book-return-link{position:fixed;z-index:15;bottom:40px;left:18px;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:12px}
-.show-controls .book-return-link{bottom:100px}
-.book-return-link:focus-visible{outline:none;border-color:var(--accent)}
+.book-history{position:fixed;z-index:15;bottom:40px;left:18px;display:flex;gap:4px;max-width:calc(100vw - 36px)}
+.show-controls .book-history{bottom:100px}
+.book-history button{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:12px}
+.book-history button:focus-visible{outline:none;border-color:var(--accent)}
 
 .pdf-page .textLayer.ocr-layer span{position:absolute;color:transparent;white-space:pre;line-height:1;font-family:sans-serif;transform-origin:0 0;cursor:text}
 .pdf-page .textLayer.ocr-layer{overflow:hidden}

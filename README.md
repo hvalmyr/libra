@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.2.4**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.2.5**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -116,3 +116,6 @@ In the PDF outline generator, Find contents scans the text layer of the first 40
 
 ## Verify outline destinations (5.2.4)
 The PDF outline editor offers explicit local destination checks, in batches of up to 60 entries. For each valid target, it reads the PDF.js text layer on the target and up to two pages in either direction, caching each page once per batch (at most 300 distinct pages). The check looks for a full normalized heading or a short consecutive multiline heading near the top of a page or in heading-like text, and excludes detected contents/index pages. Repeated matches are ambiguous, missing text is reported, and a nearby unique text match can be inspected and applied only by a user action. A text match does not prove a chapter begins there; different wording, equations, scans, or unusual layouts may not match. Checks are advisory, transient, invalidated on edits, and cancellable between page reads. The accepted outline is unchanged until normal draft acceptance; no AI, OCR, file edits or added dependencies.
+
+## Reader jump history (5.2.5)
+PDF and EPUB/FB2 readers share a bounded per-tab navigation history (up to 50 entries in each direction). Explicit jumps through contents, internal links, search, bookmarks, notebook entries and position controls can be undone and redone without using browser history. PDF snapshots retain relative page coordinates; reflowable books retain chapter and scroll fraction. Normal scrolling and page turns do not create history entries; a new explicit jump clears forward history. History is session-local and resets on reloading or switching books; exact position after layout changes is approximate. No new database table or network dependency.

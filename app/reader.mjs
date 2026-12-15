@@ -1,4 +1,5 @@
 import {annotations} from '/annotations.mjs';
+import {attachJumpHistory} from '/reader-history.mjs';
 import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 let pdfjs,info,doc,current=1,zoom='page',mode='single',generation=0,ready=false,queue=Promise.resolve(),pending=0,saveError=false,tab='toc',searchRun=0,bookmarkBusy=false;
 const $=id=>document.getElementById(id), path=new URL(location.href).searchParams.get('path'), qs='?path='+encodeURIComponent(path||''), stage=$('stage'),sheet=$('sheet');
@@ -63,28 +64,52 @@ async function recognizeCurrent(){
  annotationUI.refresh();statusText(r.result?.words?.length?'Текст распознан':'Текст не найден');if(current===n&&r.result?.words?.length)$('message').textContent='';
  }catch(e){statusText(e.message)}finally{ocrBusy=false}
 }
-const pdfLinkHistory=[];
-const pdfReturn=document.createElement('button');pdfReturn.className='book-return-link';pdfReturn.textContent='← Назад к тексту';pdfReturn.hidden=true;document.body.append(pdfReturn);
+function pdfLocation(){
+ if(!ready||rendering||!doc)return null;
+ const root=sheet.querySelector('.textLayer[data-annotation-unit="'+current+'"]')?.parentElement;
+ if(!root)return null;
+ const r=root.getBoundingClientRect(),s=stage.getBoundingClientRect();
+ return {page:current,y:(s.top-r.top)/Math.max(1,r.height),x:(s.left-r.left)/Math.max(1,r.width)}
+}
+const jumpHistory=attachJumpHistory({
+ capture:pdfLocation,equal:(a,b)=>a.page===b.page&&Math.abs(a.y-b.y)<.002&&Math.abs(a.x-b.x)<.002,
+ restore:async p=>{
+  await render(p.page,'position');
+  const seq=generation,root=await pdfPageElement(p.page);
+  if(!root||seq!==generation||current!==p.page)return false;
+  const r=root.getBoundingClientRect(),s=stage.getBoundingClientRect();
+  stage.scrollTop+=r.top-s.top+p.y*r.height;stage.scrollLeft+=r.left-s.left+p.x*r.width;
+  return true
+ },error:e=>statusText(e.message)
+});
+async function jumpPage(n,action=readingAction()){
+ if(!doc||!ready||rendering)return false;
+ n=clamp(n);
+ return jumpHistory.jump(async()=>{
+  await render(n,action);
+  const seq=generation,root=await pdfPageElement(n);
+  return !!root&&seq===generation&&current===n
+ })
+}
 async function pdfPageElement(n){
  const end=Date.now()+5000;
  while(Date.now()<end){const layer=sheet.querySelector('.textLayer[data-annotation-unit="'+n+'"]');if(layer)return layer.parentElement;await new Promise(r=>setTimeout(r,60))}
  return null
 }
-pdfReturn.onclick=async()=>{const p=pdfLinkHistory.pop();if(!p)return;await render(p.page,'position');const root=await pdfPageElement(p.page);if(root){const r=root.getBoundingClientRect(),s=stage.getBoundingClientRect();stage.scrollTop+=r.top-s.top+p.y*r.height;stage.scrollLeft+=r.left-s.left+p.x*r.width}pdfReturn.hidden=!pdfLinkHistory.length};
 async function followPdfLink(dest){
- try{const d=typeof dest==='string'?await doc.getDestination(dest):dest;if(!Array.isArray(d)||!d.length)return;
- const page=typeof d[0]==='number'?d[0]+1:1+await doc.getPageIndex(d[0]);if(page<1||page>doc.numPages)return;
- const root=sheet.querySelector('.textLayer[data-annotation-unit="'+current+'"]')?.parentElement,stageRect=stage.getBoundingClientRect(),rect=root?.getBoundingClientRect();
- pdfLinkHistory.push({page:current,y:rect?(stageRect.top-rect.top)/Math.max(1,rect.height):0,x:rect?(stageRect.left-rect.left)/Math.max(1,rect.width):0});if(pdfLinkHistory.length>50)pdfLinkHistory.shift();pdfReturn.hidden=false;
+ if(!ready||rendering||jumpHistory.busy)return false;
+ return jumpHistory.jump(async()=>{try{const d=typeof dest==='string'?await doc.getDestination(dest):dest;if(!Array.isArray(d)||!d.length)return false;
+ const page=typeof d[0]==='number'?d[0]+1:1+await doc.getPageIndex(d[0]);if(!Number.isInteger(page)||page<1||page>doc.numPages)return false;
  await render(page,readingAction());
- const destRoot=await pdfPageElement(page);if(!destRoot)return;
- const targetPage=await doc.getPage(page),viewport=viewportFor(targetPage).viewport,kind=d[1]?.name;
+ const seq=generation,destRoot=await pdfPageElement(page);if(!destRoot||seq!==generation||current!==page)return false;
+ const targetPage=await doc.getPage(page);if(seq!==generation||current!==page)return false;const viewport=viewportFor(targetPage).viewport,kind=d[1]?.name;
  if(typeof viewport.convertToViewportPoint==='function'){
    const x=kind==='XYZ'?d[2]:kind==='FitR'?d[2]:null,y=kind==='XYZ'?d[3]:kind==='FitH'||kind==='FitBH'?d[2]:kind==='FitR'?d[5]:null;
    const box=targetPage.view;
    if((Number.isFinite(x)||Number.isFinite(y))&&Array.isArray(box)){const point=viewport.convertToViewportPoint(Number.isFinite(x)?x:box[0],Number.isFinite(y)?y:box[3]),r=destRoot.getBoundingClientRect(),s=stage.getBoundingClientRect();if(Number.isFinite(y))stage.scrollTop+=r.top+point[1]-s.top-16;if(Number.isFinite(x))stage.scrollLeft+=r.left+point[0]-s.left-16}
  }
- }catch(e){statusText('Ссылка недоступна: '+e.message)}
+ return true
+ }catch(e){statusText('Ссылка недоступна: '+e.message);return false}})
 }
 async function pdfLinks(page,viewport,wrap){
  if(typeof page.getAnnotations!=='function'||typeof viewport.convertToViewportRectangle!=='function')return;
@@ -136,7 +161,7 @@ async function render(n,action='position',reset=true,rebuild=false){
 }
 stage.addEventListener('scroll',()=>{if(mode!=='continuous'||!ready||rendering)return;if(!scrollFrame)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;maintainWindow();if(ignoreScroll)return;const n=visiblePage();if(n===current)return;updatePage(n);scrollDirty=true;clearTimeout(scrollTimer);scrollTimer=setTimeout(()=>persist(readingAction()),450)})},{passive:true});
 function setMode(m){if(m==='continuous'&&doc.numPages>5000){statusText('Для PDF более 5000 страниц доступен постраничный режим.');$('mode').value=mode;return}mode=m;$('mode').value=m;try{localStorage.setItem('libra-reader-mode',m)}catch{}render(current,'position',true,true)}
-async function gotoDest(dest){try{const d=typeof dest==='string'?await doc.getDestination(dest):dest;if(!d)return;const ref=d[0];const ix=Number.isInteger(ref)?ref:await doc.getPageIndex(ref);await render(ix+1,readingAction())}catch(e){statusText(e.message)}}
+async function gotoDest(dest){return followPdfLink(dest)}
 const tocEntries=[];
 // Pure, bounded heading extraction. PDF coordinates are in document units, not screen pixels.
 function outlineLines(items){
@@ -423,7 +448,7 @@ function displayGeneratedOutline(message=''){
   const item=entries[i],level=item.level||0;while(stack.length&&stack.at(-1).level>=level)stack.pop();
   const parent=stack.at(-1)?.children||list,node=el('div','','toc-node'),line=el('div','','toc-line'),b=el('button','','toc-link'),num=el('span',String(item.page),'toc-number'),children=el('div','','toc-children');
   if(i+1<entries.length&&(entries[i+1].level||0)>level){const toggle=el('button','','toc-toggle');toggle.innerHTML=icon('down');toggle.setAttribute('aria-expanded','true');toggle.setAttribute('aria-label','Подразделы: '+item.title);toggle.onclick=()=>{children.hidden=!children.hidden;toggle.setAttribute('aria-expanded',String(!children.hidden));toggle.innerHTML=icon(children.hidden?'right':'down')};line.append(toggle);stack.push({level,children})}else line.append(el('span','','toc-spacer'));
-  if(item.printed){num.textContent=item.printed;b.title='Страница PDF '+item.page}b.append(el('span',item.title,'toc-label'),num);b.onclick=()=>{render(item.page,readingAction());closeOutline()};line.append(b);node.append(line,children);parent.append(node);tocEntries.push({item,node,b,num,page:item.page});chapters.push(item)
+  if(item.printed){num.textContent=item.printed;b.title='Страница PDF '+item.page}b.append(el('span',item.title,'toc-label'),num);b.onclick=()=>{jumpPage(item.page);closeOutline()};line.append(b);node.append(line,children);parent.append(node);tocEntries.push({item,node,b,num,page:item.page});chapters.push(item)
  }updateChapter(current);highlightToc(current)
 }
 async function generateOutline(useOCR){
@@ -476,9 +501,9 @@ function destinationVerification(rows,actions,capture){
   const box=el('div','','destination-result'),label=el('span',labels[result.kind],'destination-label');
   label.dataset.kind=result.kind;box.append(label);
   if(result.missing&&result.kind!=='invalid')box.append(el('small','Без доступного текста: '+result.missing+' стр. из диапазона.','destination-note'));
-  if(Number.isInteger(original.page)&&original.page>=1&&original.page<=doc.numPages)box.append(outlineButton('Посмотреть PDF '+original.page,()=>render(original.page,'position'),'destination-action'));
+  if(Number.isInteger(original.page)&&original.page>=1&&original.page<=doc.numPages)box.append(outlineButton('Посмотреть PDF '+original.page,()=>jumpPage(original.page,'position'),'destination-action'));
   for(const n of result.matches.filter(n=>n!==original.page)){
-   box.append(outlineButton('Посмотреть PDF '+n,()=>render(n,'position'),'destination-action'));
+   box.append(outlineButton('Посмотреть PDF '+n,()=>jumpPage(n,'position'),'destination-action'));
    if(result.kind==='near')box.append(outlineButton('Использовать PDF '+n,()=>{
     if(outlineBusy||!rows.contains(row)||rowValue(row).title!==original.title||rowValue(row).page!==original.page)return;
     row.children[1].value=String(n);clearRow(row);capture(true);refreshSummary('Номер обновлён вручную')
@@ -575,7 +600,7 @@ function contentsFinder(fields,range,consent,update,feedback){
    section.append(el('strong','PDF '+first+(last!==first?'–'+last:'')));
    for(const p of g.pages){
     const row=el('div','','contents-candidate'),label=el('label'),check=el('input');check.type='checkbox';check.checked=selected.has(p.page);check.setAttribute('aria-label','Выбрать страницу '+p.page);check.onchange=()=>{if(check.checked)selected.add(p.page);else selected.delete(p.page);consent.checked=false;update()};
-    label.append(check,document.createTextNode(' Стр. '+p.page));const go=outlineButton('Посмотреть',()=>{render(p.page,'position');},'outline-tool');
+    label.append(check,document.createTextNode(' Стр. '+p.page));const go=outlineButton('Посмотреть',()=>{jumpPage(p.page,'position');},'outline-tool');
     const details=el('p',p.reasons.join(' · ')+(p.source==='ocr'?' · OCR':''),'empty');
     row.append(label,go,details);for(const line of p.preview)row.append(el('small',line,'contents-preview-line'));section.append(row)
    }
@@ -756,15 +781,15 @@ function highlightToc(n){let active=null;for(const x of tocEntries){if(x.page!=n
 function revealToc(){const active=highlightToc(current);if(!active)return;let p=active.node.parentElement;while(p&&p.id!=='toc'){if(p.classList.contains('toc-children')&&p.hidden)p.parentElement.querySelector('.toc-toggle')?.click();p=p.parentElement}const sc=$('toc'),a=active.b.getBoundingClientRect(),b=sc.getBoundingClientRect();if(a.top<b.top)sc.scrollTop+=a.top-b.top;else if(a.bottom>b.bottom)sc.scrollTop+=a.bottom-b.bottom}
 function openTab(next,show=true){if(next!=='toc'){cancelDestinationCheck();cancelContentsFind();cancelAI();}tab=next;closePopup();for(const n of ['toc','marks','search'])$(n).hidden=n!==tab;$('panelTitle').textContent={toc:'Оглавление',marks:'Закладки',search:'Поиск по тексту'}[tab];if(show){showControls(true);$('outline').hidden=false}$('outlineToggle').setAttribute('aria-expanded',String(!$('outline').hidden));if(next==='search'&&show)$('query').focus();if(next==='toc'&&show)revealToc()}
 function showBookmark(){const mark=info?.bookmarks?.find(b=>b.page===current),button=$('marksToggle');button.innerHTML=icon(mark?'bookmarkfill':'bookmark');button.setAttribute('aria-pressed',String(!!mark));button.title=mark?'Удалить закладку':'Добавить закладку';button.setAttribute('aria-label',button.title);button.disabled=!ready||bookmarkBusy;$('bookmark').disabled=button.disabled;const add=$('marks').querySelector('.add-mark');if(add){add.disabled=button.disabled;add.textContent=mark?'Удалить закладку текущей страницы':'+ Добавить текущую страницу'}}
-function drawBookmarks(){const list=$('marks');list.replaceChildren();if(!info.bookmarks?.length){const p=document.createElement('p');p.className='empty';p.textContent='Закладок пока нет.';list.append(p);return}for(const mark of info.bookmarks){const row=document.createElement('div');row.className='markrow';const go=document.createElement('button');go.textContent='Страница '+mark.page;go.onclick=()=>render(mark.page,readingAction());const del=document.createElement('button');del.className='minor';del.innerHTML=icon('trash');del.title='Удалить';del.setAttribute('aria-label','Удалить закладку '+mark.page);del.onclick=()=>saveMark(mark.page,'remove','');row.append(go,del);list.append(row)}}
+function drawBookmarks(){const list=$('marks');list.replaceChildren();if(!info.bookmarks?.length){const p=document.createElement('p');p.className='empty';p.textContent='Закладок пока нет.';list.append(p);return}for(const mark of info.bookmarks){const row=document.createElement('div');row.className='markrow';const go=document.createElement('button');go.textContent='Страница '+mark.page;go.onclick=()=>jumpPage(mark.page);const del=document.createElement('button');del.className='minor';del.innerHTML=icon('trash');del.title='Удалить';del.setAttribute('aria-label','Удалить закладку '+mark.page);del.onclick=()=>saveMark(mark.page,'remove','');row.append(go,del);list.append(row)}}
 async function saveMark(n,action,label){if(bookmarkBusy)return;bookmarkBusy=true;showBookmark();try{const result=await post('/api/reader-bookmark',{path,page:n,pages:doc.numPages,action,label});info.bookmarks=result.bookmarks;drawBookmarks();statusText(action==='put'?'Закладка сохранена':'Закладка удалена')}catch(e){statusText(e.message)}finally{bookmarkBusy=false;showBookmark()}}
 const normalized=s=>s.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
-async function searchText(){if(!doc)return;const q=normalized($('query').value);if(!q)return;const run=++searchRun;const list=$('results');list.replaceChildren();$('stopSearch').hidden=false;let count=0,scanned=0,fail=0;try{let ocrHits={};try{ocrHits=(await post('/api/ocr-search',{path,query:q})).hits}catch{}for(let n=1;n<=doc.numPages;n++){if(run!==searchRun)return;let text='';try{const p=await doc.getPage(n);const c=await p.getTextContent();text=normalized(c.items.map(i=>i.str||'').join(' '))}catch{fail++}if(run!==searchRun)return;scanned=n;let ix=text.indexOf(q);if(ix<0&&ocrHits[n]){text=ocrHits[n];ix=text.indexOf(q)}if(ix>=0){count++;const b=document.createElement('button'),title=document.createElement('strong'),excerpt=document.createElement('small');title.textContent='Страница '+n;excerpt.textContent=(ix>50?'…':'')+text.slice(Math.max(0,ix-50),ix+q.length+80)+(ix+q.length+80<text.length?'…':'');b.append(title,excerpt);b.onclick=()=>render(n,readingAction());list.append(b)}$('searchStatus').textContent=`Проверено ${n} / ${doc.numPages} · найдено страниц: ${count}`;if(count>=200)break;if(n%4===0)await new Promise(r=>setTimeout(r,0))}if(run===searchRun)$('searchStatus').textContent=`Найдено страниц: ${count} · проверено ${scanned} / ${doc.numPages}`+(count>=200&&scanned<doc.numPages?' · лимит 200 результатов, уточни запрос':'')+(fail?` · ошибок: ${fail}`:'')+(!count?' · в сканах без текста поиск недоступен':'')}finally{if(run===searchRun)$('stopSearch').hidden=true}}
+async function searchText(){if(!doc)return;const q=normalized($('query').value);if(!q)return;const run=++searchRun;const list=$('results');list.replaceChildren();$('stopSearch').hidden=false;let count=0,scanned=0,fail=0;try{let ocrHits={};try{ocrHits=(await post('/api/ocr-search',{path,query:q})).hits}catch{}for(let n=1;n<=doc.numPages;n++){if(run!==searchRun)return;let text='';try{const p=await doc.getPage(n);const c=await p.getTextContent();text=normalized(c.items.map(i=>i.str||'').join(' '))}catch{fail++}if(run!==searchRun)return;scanned=n;let ix=text.indexOf(q);if(ix<0&&ocrHits[n]){text=ocrHits[n];ix=text.indexOf(q)}if(ix>=0){count++;const b=document.createElement('button'),title=document.createElement('strong'),excerpt=document.createElement('small');title.textContent='Страница '+n;excerpt.textContent=(ix>50?'…':'')+text.slice(Math.max(0,ix-50),ix+q.length+80)+(ix+q.length+80<text.length?'…':'');b.append(title,excerpt);b.onclick=()=>jumpPage(n);list.append(b)}$('searchStatus').textContent=`Проверено ${n} / ${doc.numPages} · найдено страниц: ${count}`;if(count>=200)break;if(n%4===0)await new Promise(r=>setTimeout(r,0))}if(run===searchRun)$('searchStatus').textContent=`Найдено страниц: ${count} · проверено ${scanned} / ${doc.numPages}`+(count>=200&&scanned<doc.numPages?' · лимит 200 результатов, уточни запрос':'')+(fail?` · ошибок: ${fail}`:'')+(!count?' · в сканах без текста поиск недоступен':'')}finally{if(run===searchRun)$('stopSearch').hidden=true}}
 $('searchForm').onsubmit=e=>{e.preventDefault();searchText()};$('stopSearch').onclick=()=>{searchRun++;$('stopSearch').hidden=true;$('searchStatus').textContent+=' · остановлено'};$('find').onclick=()=>openTab('search');document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>openTab(b.dataset.tab));
 $('bookmark').onclick=()=>{if(!ready||bookmarkBusy)return;const mark=info.bookmarks?.find(b=>b.page===current);saveMark(current,mark?'remove':'put','')};
 $('back').onclick=async e=>{e.preventDefault();clearTimeout(scrollTimer);if(doc)persist(readingAction());await queue;if(saveError&&!confirm('Позиция не сохранена. Вернуться в библиотеку?'))return;location.href='/'};
 $('outlineToggle').onclick=()=>toggleTab('toc');
-$('prev').onclick=()=>turn(-1);$('next').onclick=()=>turn(1);$('page').onchange=()=>render($('page').value,readingAction());$('page').onkeydown=e=>{if(e.key==='Enter')$('page').blur()};$('zoom').onchange=()=>{zoom=$('zoom').value;syncZoom();render(current,'position',false,true)};$('mode').onchange=()=>setMode($('mode').value);
+$('prev').onclick=()=>turn(-1);$('next').onclick=()=>turn(1);$('page').onchange=()=>jumpPage($('page').value);$('page').onkeydown=e=>{if(e.key==='Enter')$('page').blur()};$('zoom').onchange=()=>{zoom=$('zoom').value;syncZoom();render(current,'position',false,true)};$('mode').onchange=()=>setMode($('mode').value);
 $('start').onclick=()=>{if(info.status==='В процессе'){if(confirm('Отметить книгу завершённой?'))persist('complete')}else if(info.status!=='Завершено')persist('start')};
 $('theme').onclick=()=>changeTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
 $('focus').onclick=async()=>{document.body.classList.toggle('focus');if(document.body.classList.contains('focus')){try{await document.documentElement.requestFullscreen()}catch{}}else if(document.fullscreenElement){await document.exitFullscreen()}if(doc)render(current,'position',false,true)};
@@ -845,23 +870,23 @@ async function quick(){const p=pop('quick','Быстрый доступ',true);i
 function statusMenu(){if(!ready||!info.tracked)return;const p=pop('status','Статус');if(!p)return;$('statusToggle').setAttribute('aria-expanded','true');const list=el('div','','status-list');list.setAttribute('role','menu');for(const [key,label] of Object.entries(statusNames)){const b=el('button',label,'status-option');b.insertAdjacentHTML('afterbegin',icon(statusIcons[key]));b.dataset.status=key;b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',String(info.status===label));b.onclick=()=>{persist('status:'+key);closePopup();$('statusToggle').focus({preventScroll:true})};list.append(b)}p.append(list);list.querySelector('[aria-checked=true]')?.focus({preventScroll:true})}
 function choice(p,label,options,active,fn){p.append(el('p',label));const d=el('div','','choice');for(const [v,t] of options){const b=el('button',t);b.setAttribute('aria-pressed',String(v===active));b.onclick=()=>{fn(v);d.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))};d.append(b)}p.append(d)}
 function appearance(){const p=pop('appearance','Вид чтения');if(!p)return;choice(p,'Тема',[['white','Белая'],['light','Бумага'],['dark','Чернила'],['black','Чёрная']],document.documentElement.dataset.theme,v=>{changeTheme(v);if(v==='white'||v==='black'){const tone=v==='black'?'night':'original';document.documentElement.dataset.pageTone=tone;try{localStorage.setItem('libra-page-tone',tone)}catch{}const choices=p.querySelectorAll('.choice')[1];choices?.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===(tone==='night'?2:0))))}});choice(p,'Страницы PDF',[['original','Оригинал'],['sepia','Сепия'],['night','Ночь']],document.documentElement.dataset.pageTone||'original',v=>{document.documentElement.dataset.pageTone=v;try{localStorage.setItem('libra-page-tone',v)}catch{}});if(doc){choice(p,'Режим',[['continuous','Прокрутка'],['single','Страница'],['spread','Разворот']],mode,setMode);const d=el('div','','option');d.append(el('span','Масштаб'));const z=$('zoom').cloneNode(true);z.removeAttribute('id');z.value=zoom;z.onchange=()=>{zoom=z.value;syncZoom();render(current,'position',false,true)};d.append(z);p.append(d);decorateSelect(z,icon('down'))}if(!hasNativeOutline&&doc)p.append(row('Отметить как страницу оглавления',markedContents.has(current)?'Уже отмечена':'Добавить текущую страницу',()=>{markedContents.add(current);openTab('toc');showContentsSetup()},false,'search'));choice(p,'Язык OCR',[['rus+eng','Рус + Eng'],['eng','English'],['spa+eng','Esp + Eng'],['fra+eng','Fr + Eng']],ocrLanguage,v=>{ocrLanguage=v;try{localStorage.setItem('libra-ocr-language',v)}catch{}});p.append(row('Распознать страницу (OCR)','Локально, без изменения PDF',recognizeCurrent,false,'search'));choice(p,'Сторона панелей',[['left','Слева'],['right','Справа']],panelSide,setPanelSide);p.append(row('Полноэкранный режим','',()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>{});closePopup()},false,'fullscreen'),row('Внешний просмотрщик','',()=>$('external').click(),false,'external'))}
-function turn(d){if(!ready)return;const n=clamp((rendering?requested:current)+d*(mode==='spread'?2:1));if(n===(rendering?requested:current))return;render(n,readingAction())}
+function turn(d){if(!ready||jumpHistory.busy)return;const n=clamp((rendering?requested:current)+d*(mode==='spread'?2:1));if(n===(rendering?requested:current))return;render(n,readingAction())}
 function updateChapter(n){let c=null;for(const x of chapters){if(x.page>n)break;c=x}const label=c?.title||'PDF';$('chapter').textContent=label;$('chapter').title=c?.title||'Оглавление';$('menuChapterTitle').textContent=label;$('menuChapter').title=c?.title||'Оглавление';const next=chapters.find(x=>x.page>n);const remaining=Math.max(0,(next?next.page-1:doc.numPages)-Math.min(doc.numPages,n+(mode==='spread'?1:0)));$('menuRemaining').textContent='ещё '+remaining+' стр.';highlightToc(n)}
 async function indexChapters(items){const a=[];for(const x of tocEntries){try{const dest=x.item.dest,d=typeof dest==='string'?await doc.getDestination(dest):dest;if(!d)continue;const ref=d[0],ix=Number.isInteger(ref)?ref:await doc.getPageIndex(ref);if(ix>=0&&ix<doc.numPages){x.page=ix+1;x.num.textContent=String(x.page);a.push({page:x.page,title:x.item.title||'Раздел'})}}catch{}}chapters=a.sort((a,b)=>a.page-b.page);updateChapter(current);highlightToc(current)}
 $('library').onclick=()=>navigate(null);$('identity').onclick=quick;$('appearance').onclick=appearance;$('marksToggle').onclick=()=>$('bookmark').click();$('marksList').onclick=()=>annotationUI.notebook();$('chapter').onclick=()=>toggleTab('toc');$('closeOutline').onclick=closeOutline;$('statusToggle').onclick=statusMenu;
 function addMarkButton(){const b=el('button','+ Добавить текущую страницу','result add-mark');b.onclick=()=>$('bookmark').click();$('marks').prepend(b);showBookmark()}
 const originalDraw=drawBookmarks;drawBookmarks=function(){originalDraw();addMarkButton()};
-$('position').onclick=()=>{if(!doc)return;const p=pop('jump','Перейти к странице');if(!p)return;const d=el('div','','jump');const i=el('input');i.type='number';i.min=1;i.max=doc.numPages;i.value=current;i.setAttribute('aria-label','Номер страницы');const b=el('button','Перейти');b.onclick=()=>{render(i.value,readingAction());closePopup()};i.onkeydown=e=>{if(e.key==='Enter')b.click()};d.append(i,b);p.append(d);i.focus();i.select()};
+$('position').onclick=()=>{if(!doc)return;const p=pop('jump','Перейти к странице');if(!p)return;const d=el('div','','jump');const i=el('input');i.type='number';i.min=1;i.max=doc.numPages;i.value=current;i.setAttribute('aria-label','Номер страницы');const b=el('button','Перейти');b.onclick=()=>{jumpPage(i.value);closePopup()};i.onkeydown=e=>{if(e.key==='Enter')b.click()};d.append(i,b);p.append(d);i.focus();i.select()};
 
 $('menuChapter').onclick=()=>$('chapter').click();$('menuPosition').onclick=()=>$('position').click();
-$('menuProgress').onchange=e=>{if(ready)render(clamp(Number(e.target.value)),readingAction())};
-$('progress').onclick=e=>{if(ready)render(Math.ceil(e.clientX/innerWidth*doc.numPages),readingAction())};$('progress').onkeydown=e=>{if(ready&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();e.stopPropagation();render(current+(e.key==='ArrowRight'?1:-1),readingAction())}};
+$('menuProgress').onchange=e=>{if(ready)jumpPage(Number(e.target.value))};
+$('progress').onclick=e=>{if(ready)jumpPage(Math.ceil(e.clientX/innerWidth*doc.numPages))};$('progress').onkeydown=e=>{if(ready&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();e.stopPropagation();render(current+(e.key==='ArrowRight'?1:-1),readingAction())}};
 stage.addEventListener('pointerdown',e=>pointer={x:e.clientX,y:e.clientY});stage.addEventListener('click',e=>{if(e.button!==0||e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||String(getSelection()).trim()||!pointer||Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>6||e.target.closest('button,a,input,select'))return;showControls(!controls)});
 const annotationUI=annotations({
  path,stage,roots:()=>[...sheet.querySelectorAll('.textLayer[data-annotation-unit]')],
- post,message:statusText,go:n=>render(n,readingAction()),
+ post,message:statusText,go:n=>render(n,readingAction()),travel:fn=>jumpHistory.jump(fn),
  label:n=>'Страница '+n,marks:()=>info?.bookmarks||[],
- markLabel:b=>'Страница '+b.page,goMark:b=>render(b.page,readingAction()),
+ markLabel:b=>'Страница '+b.page,goMark:b=>jumpPage(b.page),
  removeMark:b=>saveMark(b.page,'remove',''),
  openPanel:()=>ready?pop('notebook','Блокнот',true):null,
  closePanel:()=>{closePopup();closeOutline()}

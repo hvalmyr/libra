@@ -131,14 +131,15 @@ export function annotations(api){
    document.body.append(dialog);dialog.showModal();input.focus();
  }
  async function jump(a){
-   api.closePanel();hide();await api.go(a.unit);
+   const travel=api.travel||((fn)=>fn());
+   return travel(async()=>{api.closePanel();hide();await api.go(a.unit);
    const end=Date.now()+7000;
    while(Date.now()<end){
      const root=api.roots().find(r=>Number(r.dataset.annotationUnit)===a.unit);
-     if(root){const r=locate(root,a.segments?.[0]||a);if(r){const box=r.getBoundingClientRect(),stage=api.stage.getBoundingClientRect();api.stage.scrollTop+=box.top-stage.top-stage.height*.35;api.stage.scrollLeft+=Math.min(0,box.left-stage.left);refresh();return}}
+     if(root){const r=locate(root,a.segments?.[0]||a);if(r){const box=r.getBoundingClientRect(),stage=api.stage.getBoundingClientRect();api.stage.scrollTop+=box.top-stage.top-stage.height*.35;api.stage.scrollLeft+=Math.min(0,box.left-stage.left);refresh();return true}}
      await new Promise(resolve=>setTimeout(resolve,80));
    }
-   error('Фрагмент не найден в текущей версии книги');
+   error('Фрагмент не найден в текущей версии книги');return false});
  }
  async function notebook(){
    const p=api.openPanel();if(!p)return;

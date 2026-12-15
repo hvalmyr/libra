@@ -1,4 +1,5 @@
 import {annotations} from '/annotations.mjs';
+import {attachJumpHistory} from '/reader-history.mjs';
 import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 // Reflowable reader. Publication data is rendered as DOM text and allowlisted nodes.
 const $=id=>document.getElementById(id),stage=$('stage'),article=$('text');
@@ -78,16 +79,27 @@ function jumpOffset(f){
 }
 function layoutChange(fn){const f=ready?offset():0;fn();applyStyle();try{localStorage.setItem('libra-ebook-appearance',JSON.stringify(prefs))}catch{}if(ready){jumpOffset(f);requestAnimationFrame(()=>persist())}}
 function changeSize(d){layoutChange(()=>{prefs.size=clamp(prefs.size+d,14,36)})}
-let linkBack=[];
-const returnLink=button('← Назад к тексту',()=>{const p=linkBack.pop();if(!p)return;openChapter(p.chapter,p.offset);returnLink.hidden=!linkBack.length},'book-return-link');returnLink.hidden=true;document.body.append(returnLink);
+const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+const jumpHistory=attachJumpHistory({
+ capture:()=>ready?{chapter:current,offset:offset()}:null,
+ equal:(a,b)=>a.chapter===b.chapter&&Math.abs(a.offset-b.offset)<.000002,
+ restore:async p=>{openChapter(p.chapter,p.offset,false);await nextFrame();if(current!==p.chapter)return false;update();await persist();return true},
+ error:e=>$('saved').textContent=e.message
+});
+function jumpChapter(n,f=0,after=null){
+ if(!ready||!Number.isInteger(n)||n<0||n>=info.chapters.length)return Promise.resolve(false);
+ return jumpHistory.jump(async()=>{
+  openChapter(n,f,false);await nextFrame();if(current!==n)return false;
+  if(after)after();
+  update();await persist();return current===n
+ })
+}
 function followLink(target){
  if(!ready)return;
  function contains(v){return Array.isArray(v)&&(v[2]?.anchor===target||v[0]!=='img'&&v[1].some(contains))}
  const candidates=[];for(let i=0;i<info.chapters.length;i++){const c=info.chapters[i];if(contains(c.tree)||c.source!==undefined&&target===c.source+'#')candidates.push(i)}
  if(candidates.length!==1){$('saved').textContent='Внутренняя ссылка не найдена или неоднозначна';return}
- linkBack.push({chapter:current,offset:offset()});if(linkBack.length>50)linkBack.shift();returnLink.hidden=false;
- openChapter(candidates[0],0,false);
- requestAnimationFrame(()=>{const dest=[...article.querySelectorAll('[data-book-anchor]')].find(x=>x.dataset.bookAnchor===target);if(dest){stage.scrollTop+=dest.getBoundingClientRect().top-stage.getBoundingClientRect().top-90}update();persist()});
+ jumpChapter(candidates[0],0,()=>{const dest=[...article.querySelectorAll('[data-book-anchor]')].find(x=>x.dataset.bookAnchor===target);if(dest)stage.scrollTop+=dest.getBoundingClientRect().top-stage.getBoundingClientRect().top-90});
 }
 function openChapter(n,f=0,save=true){
  if(!info)return;n=clamp(Math.round(n),0,info.chapters.length-1);current=n;restoring=true;
@@ -95,7 +107,7 @@ function openChapter(n,f=0,save=true){
  jumpOffset(f);update();if(save)requestAnimationFrame(()=>persist());
 }
 function step(d){
- if(!ready)return;
+ if(!ready||jumpHistory.busy)return;
  const max=stage.scrollHeight-stage.clientHeight;
  if(d>0&&stage.scrollTop<max-2||d<0&&stage.scrollTop>2){stage.scrollBy({top:d*stage.clientHeight*.86,behavior:'auto'});return}
  if(d>0&&current<info.chapters.length-1)openChapter(current+1,0);
@@ -125,9 +137,9 @@ function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',t
  // Structural headings are derived from the sanitized tree without splitting chapters or shifting annotation units.
  function headings(v,out){if(!Array.isArray(v)||v[0]==='img')return;if(/^h[1-6]$/.test(v[0]))out.push(textOf(v).replace(/\s+/g,' ').trim());for(const x of v[1])headings(x,out)}
  info.chapters.forEach((c,i)=>{
-  p.append(button(c.title,()=>{openChapter(i);closePanel()},'result'+(i===current?' active':'')));
+  p.append(button(c.title,()=>{jumpChapter(i);closePanel()},'result'+(i===current?' active':'')));
   const h=[];headings(c.tree,h);h.forEach((title,index)=>{if(!title||index===0&&title===c.title)return;
-   const b=button(title.slice(0,250),()=>{openChapter(i,0,false);closePanel();requestAnimationFrame(()=>{const target=article.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];if(target){stage.scrollTop+=target.getBoundingClientRect().top-stage.getBoundingClientRect().top-50}update();persist()})},'result ebook-subheading');p.append(b)
+   const b=button(title.slice(0,250),()=>{jumpChapter(i,0,()=>{const target=article.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];if(target)stage.scrollTop+=target.getBoundingClientRect().top-stage.getBoundingClientRect().top-50});closePanel()},'result ebook-subheading');p.append(b)
   })
  });
 }
@@ -138,7 +150,7 @@ async function mark(){
 }
 function marks(){if(!ready)return;const p=openPanel('marks','Закладки',true);if(!p)return;
  if(!info.bookmarks.length)p.append(element('p','Закладок пока нет.','empty'));
- for(const b of info.bookmarks)p.append(button((info.chapters[b.chapter]?.title||'Раздел '+(b.chapter+1))+' · '+Math.round(b.offset*100)+'%',()=>{openChapter(b.chapter,b.offset);closePanel()},'result'));
+ for(const b of info.bookmarks)p.append(button((info.chapters[b.chapter]?.title||'Раздел '+(b.chapter+1))+' · '+Math.round(b.offset*100)+'%',()=>{jumpChapter(b.chapter,b.offset);closePanel()},'result'));
 }
 function statusMenu(){if(!ready||!info.tracked)return;const p=openPanel('status','Статус');if(!p)return;
  statuses.forEach((s,i)=>{const b=button(s,()=>{persist(s);closePanel()},'status-option');b.insertAdjacentHTML('afterbegin',glyph(statusIcons[i]));b.setAttribute('aria-checked',String(info.status===s));p.append(b)});
@@ -159,14 +171,14 @@ async function quick(){
 function search(){if(!ready)return;const p=openPanel('search','Поиск по тексту',true);if(!p)return;
  const q=element('input','','searchbox');q.type='search';q.placeholder='Слово или фраза';q.setAttribute('aria-label','Поисковый запрос');const list=element('div'),form=element('form','','inline-find'),find=button('Найти',()=>{});find.type='submit';find.onclick=null;form.append(q,find);p.append(form,list);q.focus();
  form.onsubmit=e=>{e.preventDefault();{list.replaceChildren();const phrase=q.value.trim().toLocaleLowerCase();if(!phrase)return;let count=0;
- for(let i=0;i<info.chapters.length&&count<100;i++){const text=textOf(info.chapters[i].tree).replace(/\s+/g,' '),at=text.toLocaleLowerCase().indexOf(phrase);if(at<0)continue;count++;const b=button('',()=>{openChapter(i,0);closePanel()},'result');const m=element('span','','meta');m.append(element('strong',info.chapters[i].title),element('small',text.slice(Math.max(0,at-45),at+phrase.length+90)));b.append(m);list.append(b)}
+ for(let i=0;i<info.chapters.length&&count<100;i++){const text=textOf(info.chapters[i].tree).replace(/\s+/g,' '),at=text.toLocaleLowerCase().indexOf(phrase);if(at<0)continue;count++;const b=button('',()=>{jumpChapter(i,0);closePanel()},'result');const m=element('span','','meta');m.append(element('strong',info.chapters[i].title),element('small',text.slice(Math.max(0,at-45),at+phrase.length+90)));b.append(m);list.append(b)}
  if(!count)list.append(element('p','Ничего не найдено.'))}};
 }
 $('library').onclick=()=>navigate(null);$('identity').onclick=quick;$('appearanceBtn').onclick=appearance;$('tocBtn').onclick=$('chapter').onclick=toc;
 $('markBtn').onclick=mark;$('marksBtn').onclick=()=>annotationUI.notebook();$('statusBtn').onclick=statusMenu;$('searchBtn').onclick=search;$('close').onclick=closePanel;
 $('smaller').onclick=()=>changeSize(-2);$('larger').onclick=()=>changeSize(2);$('fontReset').onclick=()=>layoutChange(()=>prefs.size=20);
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
-function seekFraction(f){if(!ready)return;const value=clamp(f,0,1)*total;let i=weights.length-1;while(i>0&&weights[i]>value)i--;openChapter(i,(value-weights[i])/info.chapters[i].weight)}
+function seekFraction(f){if(!ready)return;const value=clamp(f,0,1)*total;let i=weights.length-1;while(i>0&&weights[i]>value)i--;jumpChapter(i,(value-weights[i])/info.chapters[i].weight)}
 $('menuChapter').onclick=()=>toc();$('menuPosition').onclick=()=>toc();$('menuProgress').step='0.1';$('menuProgress').onchange=e=>seekFraction(Number(e.target.value)/100);
 $('progress').onclick=e=>seekFraction(e.clientX/innerWidth);
 $('progress').onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();e.stopPropagation();step(e.key==='ArrowRight'?1:-1)}};
@@ -189,10 +201,10 @@ async function init(){
 const annotationUI=annotations({
  path,stage,roots:()=>ready?[article]:[],post,
  message:s=>$('saved').textContent=s,
- go:n=>openChapter(n,0),label:n=>info?.chapters[n]?.title||'Раздел '+(n+1),
+ go:n=>openChapter(n,0),travel:fn=>jumpHistory.jump(fn),label:n=>info?.chapters[n]?.title||'Раздел '+(n+1),
  marks:()=>info?.bookmarks||[],
  markLabel:b=>(info?.chapters[b.chapter]?.title||'Раздел '+(b.chapter+1))+' · '+Math.round(b.offset*100)+'%',
- goMark:b=>openChapter(b.chapter,b.offset),
+ goMark:b=>jumpChapter(b.chapter,b.offset),
  removeMark:async b=>{const r=await post('/api/ebook-bookmark',{path,chapter:b.chapter,chapters:info.chapters.length,offset:b.offset,action:'remove'});info.bookmarks=r.bookmarks;update()},
  openPanel:()=>ready?openPanel('notebook','Блокнот',true):null,closePanel
 });

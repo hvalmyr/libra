@@ -383,3 +383,29 @@ assert.deepEqual(Array.from(destinationWindow(100,100)),[100,99,98]);
 `,{assert});
 """
         subprocess.run(['node','-e',code],cwd=ROOT,check=True)
+
+
+    @unittest.skipUnless(shutil.which('node'),'node required for jump history')
+    def test_reader_jump_history(self):
+        code=r"""import assert from 'node:assert/strict';
+import {JumpHistory} from './app/reader-history.mjs';
+let here=1,fail=false;
+const h=new JumpHistory({capture:()=>here,restore:async n=>{if(fail)return false;here=n;return true},equal:(a,b)=>a===b,limit:2});
+assert(await h.jump(()=>{here=5}));
+assert(await h.jump(()=>{here=9}));
+assert.deepEqual(h.back,[1,5]);
+here=10; // reading between jumps is not a history entry
+assert(await h.move('back'));assert.equal(here,5);
+assert(await h.move('forward'));assert.equal(here,10);
+assert(await h.move('back'));assert.equal(here,5);
+assert(await h.jump(()=>{here=6}));assert.deepEqual(h.forward,[]);
+assert.equal(await h.jump(()=>{}),false);
+assert.equal(await h.jump(()=>false),false);
+fail=true;assert.equal(await h.move('back'),false);assert.equal(here,6);
+assert.deepEqual(h.back,[1,5]);fail=false;
+assert(await h.jump(()=>{here=7}));assert.deepEqual(h.back,[5,6]);
+let done;const pending=h.jump(()=>new Promise(r=>{done=r}));
+assert.equal(await h.move('back'),false);here=8;done(true);assert(await pending);
+assert.deepEqual(h.back,[6,7]);
+"""
+        subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)

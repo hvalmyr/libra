@@ -612,11 +612,11 @@ def index_one(obj):
 
 def ebook_get(self):
     u=urlparse(self.path);route=u.path
-    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/annotations/state'):return False
+    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/annotations/state'):return False
     if self.headers.get('Sec-Fetch-Site')=='cross-site':self.reply(403,{'error':'Forbidden'});return True
     rel=parse_qs(u.query).get('path',[''])[0]
     try:
-        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
+        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
         if route=='/annotations/state':self.reply(200,annotation_state(rel));return True
         if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
         reader_file(rel,ebook=True)
@@ -852,7 +852,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.2.4','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.2.5','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
