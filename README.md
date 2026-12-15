@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.2.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.2.1**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -104,3 +104,6 @@ Smart planning also has a PDF reading mode: choose an indexed PDF with a known p
 
 ## Learning statistics (5.2.0)
 Plans → Statistics (and a seven-day dashboard summary). Rolling 7/28/90/365-day reports and the current cycle/rest week or 52-week year when enabled. Shows completed dated occurrences, known planned minutes, planned minutes of checked occurrences, completed assigned PDF page ranges and a separate all-time count of undated finished tasks. Recurring series closure does not fabricate completion history; closed series include only explicitly checked dates. Reports follow the current schedule, not an immutable event history. Actual study minutes are entered manually as one daily total (1–1440), separate from planned durations; missing entries are unknown, not measured zero. Daily time is editable/removable and included in revision-checked preferences and JSON export/import (import merges dates, incoming value wins). No timer, automatic page-read measurement, AI, telemetry or external calls. Up to 3660 recorded days.
+
+## Reader statistics (5.2.1)
+PDF, EPUB and FB2 readers share a local foreground reading-time estimate. A chart icon in the reader controls shows current position, time today, all recorded time for the book, and 7/28-day activity. Timing starts only after the text/page is ready and the reader is focused and visible with the reading controls hidden. Opening the controls (including any reader panel) or selection menu pauses it; closing controls resumes it. It does not require scrolling or mouse movement. Blur, hidden tabs, pagehide and long scheduling gaps stop time accrual; a crash or network failure can lose the last short unsaved interval. Validated intervals are stored in SQLite, merged when adjacent, with overlapping time counted only once across all tabs and books. Dates use the machine's local civil midnight; no Varnothing integration, network provider, actual attention detection, backfill, or modification of book files. This is separate from the study-plan statistics. The existing JSON progress export does not include these reader intervals; SQLite backup preserves them.

@@ -1,4 +1,5 @@
 import {annotations} from '/annotations.mjs';
+import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 // Reflowable reader. Publication data is rendered as DOM text and allowlisted nodes.
 const $=id=>document.getElementById(id),stage=$('stage'),article=$('text');
 const path=new URL(location.href).searchParams.get('path')||'';
@@ -195,4 +196,9 @@ const annotationUI=annotations({
  removeMark:async b=>{const r=await post('/api/ebook-bookmark',{path,chapter:b.chapter,chapters:info.chapters.length,offset:b.offset,action:'remove'});info.bookmarks=r.bookmarks;update()},
  openPanel:()=>ready?openPanel('notebook','Блокнот',true):null,closePanel
 });
+const readingStats=attachReadingStats({
+ post,identity:()=>info?{path,signature:info.sourceSignature}:null,
+ reading:()=>ready&&!restoring&&!controls&&!$('message').textContent&&!document.querySelector('.annotation-menu:not([hidden])')
+});
+$('readingStats').onclick=()=>{if(!ready)return;const p=openPanel('reading-stats','Статистика чтения');if(p)showReadingStats(p,readingStats,Math.round(progress())+'% · раздел '+(current+1)+' из '+info.chapters.length)};
 applyStyle();setTimeout(()=>$('hint').classList.add('fade'),4500);init();

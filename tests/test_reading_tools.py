@@ -219,3 +219,64 @@ with patch.object(server,'reader_file',return_value=(p,None)):
     assert server.generated_outline({**obj,'action':'get'})['entries']==first
     assert server.generated_outline({**obj,'action':'put','entries':second,'expected':first})['entries']==second
 """)
+
+
+    def test_reader_statistics_intervals(self):
+        self.execute(r"""import server,reading_stats,time,datetime
+from pathlib import Path
+from unittest.mock import patch
+p=Path(server.STATE.parent)/'fixture.pdf';p.write_bytes(b'PDF')
+now=1764590400000
+sig=server.features.file_signature(p.stat())
+obj={'path':'Books/a.pdf','signature':sig,'action':'record'}
+with patch.object(server,'reader_file',return_value=(p,None)),patch.object(server.time,'time',return_value=now/1000):
+    def record(a,b,path='Books/a.pdf'):
+        return server.reader_statistics({**obj,'path':path,'start_ms':now+a,'end_ms':now+b})['added_ms']
+    assert record(-10000,-5000)==5000
+    assert record(-10000,-5000)==0
+    assert record(-7500,-2500)==2500
+    assert record(-5000,0,'Books/b.pdf')==2500
+    assert record(-15000,-10000)==5000
+    a=server.reader_statistics({**obj,'action':'summary'})
+    b=server.reader_statistics({**obj,'path':'Books/b.pdf','action':'summary'})
+    assert a['total_ms']==12500 and a['today_ms']==12500 and len(a['days'])==28,a
+    assert b['total_ms']==2500,b
+    with server.connect() as c:
+        rows=c.execute('SELECT start_ms,end_ms FROM reading_intervals ORDER BY start_ms').fetchall()
+        assert len(rows)==2 and rows[0][1]==rows[1][0],rows
+    for change in ({'start_ms':True},{'start_ms':now-200000},{'end_ms':now+10000},{'signature':'old'}):
+        try:server.reader_statistics({**obj,'start_ms':now-1000,'end_ms':now,**change})
+        except ValueError:pass
+        else:raise AssertionError(change)
+""",TZ='UTC')
+
+    def test_reading_time_midnight(self):
+        self.execute(r"""import server,reading_stats,datetime
+mid=int(datetime.datetime(2026,12,15).timestamp()*1000)
+with server.connect() as c:
+    c.execute('BEGIN IMMEDIATE')
+    reading_stats.record(c,'book',mid-5000,mid+5000)
+    x=reading_stats.summary(c,'book',mid+10000)
+    assert x['total_ms']==10000 and x['today_ms']==5000
+    assert x['days'][-2]['ms']==5000 and x['days'][-1]['ms']==5000
+""",TZ='UTC')
+
+    @unittest.skipUnless(shutil.which('node'),'node required for reader clock')
+    def test_reading_clock_pauses(self):
+        code=r"""import assert from 'node:assert/strict';
+import {ReadingClock} from './app/reading-stats.mjs';
+const sent=[],c=new ReadingClock(p=>sent.push(p));
+const tick=(active,t)=>c.sample(active,100000+t,t);
+tick(true,0);tick(true,1000);tick(false,1500);tick(false,10000);
+assert.deepEqual(sent,[{start_ms:100000,end_ms:101500}]);
+tick(true,11000);tick(true,12000);tick(true,50000); // suspended: no bridging
+assert.deepEqual(sent[1],{start_ms:111000,end_ms:112000});
+tick(true,51000);tick(false,51500);
+assert.deepEqual(sent[2],{start_ms:150000,end_ms:151500});
+tick(true,60000);
+for(let t=61000;t<=70000;t+=1000)tick(true,t);
+assert.deepEqual(sent[3],{start_ms:160000,end_ms:170000});
+tick(false,70500);
+assert.deepEqual(sent[4],{start_ms:170000,end_ms:170500});
+"""
+        subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)

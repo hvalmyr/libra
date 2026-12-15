@@ -11,6 +11,7 @@ from indexer import scan, scan_folders
 from ebook import ebook_path, read_book, MAX_CHAPTERS
 import library_features as features
 import outline_ai, signal
+import reading_stats
 
 def xdg(k, fallback):
     p=Path(os.environ.get(k,'') or Path.home()/fallback)
@@ -48,6 +49,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
         c.executescript(features.SCHEMA)
+        c.executescript(reading_stats.SCHEMA)
         c.executescript("""BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS ebook_marks_v2(id TEXT NOT NULL,chapter INTEGER NOT NULL,position INTEGER NOT NULL,created INTEGER NOT NULL,note TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL,PRIMARY KEY(id,chapter,position));
         INSERT OR IGNORE INTO ebook_marks_v2
@@ -340,6 +342,25 @@ def reader_state(rel):
         with connect() as c:rec.update(features.overrides(c,key))
     return dict(path=rel,title=rec.get('title',p.stem),author=rec.get('author',''),page=r['page'] if r else max(1,detail.get('page',1)),zoom=r['zoom'] if r else 'page',theme=prefs.get('theme','light'),status=d['status'] if d and d['status'] in STATUSES else STATUSES[0],tracked=bool(row),bookmarks=bookmarks,token=TOKEN,sourceSignature=features.file_signature(p.stat()))
 
+def reader_statistics(obj):
+    rel=obj.get('path')
+    if not isinstance(rel,str) or len(rel)>4096:raise ValueError('Некорректная книга')
+    ebook=ebook_path(Path(rel))
+    p,row=reader_file(rel,ebook=ebook)
+    signature=features.file_signature(p.stat())
+    if obj.get('signature')!=signature:raise ValueError('Книга изменилась. Открой её заново.')
+    key=row['id'] if row else ('ebook-path:' if ebook else 'path:')+rel+':'+signature
+    action=obj.get('action')
+    if action not in ('record','summary'):raise ValueError('Неизвестное действие статистики')
+    now=int(time.time()*1000)
+    if action=='record':start,end=reading_stats.bounds(obj,now)
+    with connect() as c:
+        if action=='record':c.execute('BEGIN IMMEDIATE')
+        confirm_ebook(c,rel,row,key)
+        if features.file_signature(p.stat())!=signature:raise ValueError('Книга изменилась')
+        if action=='record':return {'added_ms':reading_stats.record(c,key,start,end)}
+        return reading_stats.summary(c,key,now)
+
 def valid_zoom(v):
     return isinstance(v,str) and (v in ('width','page') or bool(re.fullmatch(r'[1-9][0-9]{1,2}',v)) and 10<=int(v)<=500)
 
@@ -405,7 +426,7 @@ def ebook_state(rel):
     rec=json.loads(row['payload']) if row else {}
     position=dict(pos) if pos and pos['chapter']<len(book['chapters']) else {'chapter':0,'offset':0,'progress':0}
     with connect() as c:override=features.overrides(c,key) if row else {}
-    return dict(path=rel,title=override.get('title',book['title'] or rec.get('title') or p.stem),author=override.get('author',book['author'] or rec.get('author','')),chapters=book['chapters'],position=position,bookmarks=marks,theme=prefs.get('theme','light'),status=progress['status'] if progress and progress['status'] in STATUSES else STATUSES[0],tracked=bool(row),token=TOKEN)
+    return dict(path=rel,title=override.get('title',book['title'] or rec.get('title') or p.stem),author=override.get('author',book['author'] or rec.get('author','')),chapters=book['chapters'],position=position,bookmarks=marks,theme=prefs.get('theme','light'),status=progress['status'] if progress and progress['status'] in STATUSES else STATUSES[0],tracked=bool(row),token=TOKEN,sourceSignature=features.file_signature(p.stat()))
 
 def ebook_location(obj):
     if not isinstance(obj,dict):raise ValueError('Invalid ebook position')
@@ -590,11 +611,11 @@ def index_one(obj):
 
 def ebook_get(self):
     u=urlparse(self.path);route=u.path
-    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/annotations/state'):return False
+    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/annotations/state'):return False
     if self.headers.get('Sec-Fetch-Site')=='cross-site':self.reply(403,{'error':'Forbidden'});return True
     rel=parse_qs(u.query).get('path',[''])[0]
     try:
-        if route in ('/ebook.mjs','/annotations.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
+        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
         if route=='/annotations/state':self.reply(200,annotation_state(rel));return True
         if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
         reader_file(rel,ebook=True)
@@ -777,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.2.0','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.2.1','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
@@ -821,6 +842,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,result)
             if self.path=='/api/generated-outline':return self.reply(200,generated_outline(obj))
             if self.path=='/api/outline-ai':return self.reply(200,AI_OUTLINES.request(obj))
+            if self.path=='/api/reading-stats':return self.reply(200,reader_statistics(obj))
             if self.path=='/api/ocr-search':return self.reply(200,ocr_search(obj))
             if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))
