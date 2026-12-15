@@ -26,9 +26,20 @@ with patch.object(server,'reader_file',side_effect=fake):
         try:server.annotation_change({**base,**changes})
         except ValueError:pass
         else:raise AssertionError(changes)
+    expected={k:new[k] for k in ('kind','color','note','updated')}
+    edited=server.annotation_change(dict(path=base['path'],id=base['id'],action='edit',expected=expected,kind='note',color='blue',note='revised'))['annotations'][0]
+    assert edited['note']=='revised' and edited['color']=='blue' and edited['created']==new['created'] and edited['updated']>new['updated']
+    assert all(edited[k]==new[k] for k in ('unit','start','end','quote'))
+    try:server.annotation_change(dict(path=base['path'],id=base['id'],action='edit',expected=expected,kind='note',color='mint',note='stale'))
+    except ValueError:pass
+    else:raise AssertionError('stale edit accepted')
     other={**base,'path':'Books/a.fb2','unit':0}
     assert len(server.annotation_change(other)['annotations'])==1
     assert server.annotation_change({**base,'action':'remove'})['annotations']==[]
     assert len(server.annotation_state('Books/a.fb2')['annotations'])==1
+    try:server.annotation_change(dict(path=base['path'],id=base['id'],action='edit',expected={k:edited[k] for k in ('kind','color','note','updated')},kind='note',color='blue',note='resurrect'))
+    except ValueError:pass
+    else:raise AssertionError('deleted annotation recreated')
+    assert server.annotation_state(base['path'])['annotations']==[]
 """
             subprocess.run([sys.executable,'-c',code],env=env,check=True)

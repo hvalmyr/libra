@@ -621,13 +621,25 @@ def annotation_change(obj):
     if not isinstance(obj,dict):raise ValueError('Invalid annotation')
     rel=obj.get('path');key,row,is_ebook=annotation_book(rel)
     action=obj.get('action');ident=obj.get('id')
-    if action not in ('put','remove') or not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9-]{36}',ident):raise ValueError('Invalid annotation operation')
+    if action not in ('put','remove','edit') or not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9-]{36}',ident):raise ValueError('Invalid annotation operation')
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
         if action=='remove':
             study_tools.remove_links(c,key,ident)
             c.execute('DELETE FROM annotations WHERE book=? AND id=?',(key,ident))
             c.execute('DELETE FROM annotation_segments WHERE book=? AND id=?',(key,ident))
+            return {'annotations':annotation_list(c,key)}
+        if action=='edit':
+            # Editing a notebook entry must never recreate a deleted annotation or change its anchor.
+            old=c.execute('SELECT kind,color,note,updated FROM annotations WHERE book=? AND id=?',(key,ident)).fetchone()
+            expected=obj.get('expected')
+            if not old or not isinstance(expected,dict) or expected!=dict(old):
+                raise ValueError('Запись изменилась или удалена. Обновите блокнот.')
+            kind,color,note=(obj.get(k) for k in ('kind','color','note'))
+            if kind not in ('quote','note') or color not in ANNOTATION_COLORS or not isinstance(note,str) or len(note)>10000 or (kind=='quote' and note):raise ValueError('Invalid note')
+            note.encode('utf-8')
+            now=max(int(time.time()*1000),old['updated']+1)
+            c.execute('UPDATE annotations SET kind=?,color=?,note=?,updated=? WHERE book=? AND id=?',(kind,color,note,now,key,ident))
             return {'annotations':annotation_list(c,key)}
         unit,start,end,quote,kind,color,note=(obj.get(k) for k in ('unit','start','end','quote','kind','color','note'))
         if type(unit) is not int or not (0<=unit<MAX_CHAPTERS if is_ebook else 1<=unit<=100000):raise ValueError('Invalid location')
@@ -955,7 +967,7 @@ def data_settings(obj):
     global DATA_DIALOG_PROCESS
     action=obj.get('action')
     if action=='info' and set(obj)=={'action'}:
-        return {'base':str(base()),'version':'6.0.0-rc.15','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
+        return {'base':str(base()),'version':'6.0.0-rc.16','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
     if not isinstance(action,str) or action not in DATA_ACTIONS or set(obj)!={'action'}:
         raise ValueError('Недопустимая операция с данными')
     if not importlib.util.find_spec('tkinter') or not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
@@ -974,7 +986,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.15','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.16','instance':config()['instance']})
         if urlparse(self.path).path in ('/workspace','/workspace.mjs'):
             if self.headers.get('Sec-Fetch-Site')=='cross-site':return self.reply(403,{'error':'Forbidden'})
             if urlparse(self.path).path=='/workspace.mjs':return self.reply(200,(APP/'workspace.mjs').read_bytes(),'text/javascript')
@@ -998,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
         tpl=(APP/'template-v3.html').read_text(encoding='utf-8')
         assets={'__STYLES__':'styles.css','__CORE__':'core.js','__VIEWS__':'views.js'}
         tpl=re.sub('|'.join(assets),lambda m:(APP/assets[m.group()]).read_text(encoding='utf-8')+('\n'+(APP/'ui.css').read_text(encoding='utf-8') if m.group()=='__STYLES__' else ''),tpl)
-        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.15'}
+        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.16'}
         html=re.sub('|'.join(mapping),lambda m:mapping[m.group()],tpl)
         self.reply(200,html.encode(),'text/html; charset=utf-8')
     def do_HEAD(self):

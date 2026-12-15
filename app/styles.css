@@ -315,3 +315,19 @@ svg{width:15px;height:15px}
 .dashboard-more{justify-self:start;margin-top:4px}
 @media(max-width:650px){.global-search-trigger kbd{display:none}.global-search-form{grid-template-columns:minmax(0,1fr) auto}.global-search-form input{grid-column:1/-1}.favorite-filter span:not(:first-child){display:none}}
 @media(prefers-reduced-motion:reduce){.sidebar,.shell,.global-search-hit{transition:none!important}}
+
+/* RC15: lower card action density, composable filters and notebook selection. */
+.catalog-extra-filters{margin:0 0 12px;color:var(--text)}
+.catalog-extra-filters summary{cursor:pointer;width:max-content;font-size:12px;padding:4px 6px;border:1px solid transparent;border-radius:var(--ui-control-radius)}
+.catalog-filter-fields{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.catalog-filter-fields select{min-width:0;max-width:100%}
+.tablehead,.tablerow{grid-template-columns:minmax(0,2.4fr) minmax(0,1.1fr) minmax(0,1.25fr) minmax(65px,.6fr) 92px}
+@media(max-width:850px){.tablehead,.tablerow{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 92px}}
+@media(max-width:650px){.tablehead,.tablerow{grid-template-columns:minmax(0,1fr) 92px}}
+.global-note-header{display:flex;align-items:center;gap:8px;min-width:0}
+.global-note-header input{flex:none;width:16px;height:16px;accent-color:var(--accent)}
+.global-note-header .name{flex:1;min-width:0;overflow-wrap:anywhere}
+.global-note-editor{max-width:min(560px,calc(100vw - 24px))}
+.global-note-editor label{display:grid;gap:5px;margin:10px 0}
+.global-note-editor textarea{width:100%;resize:vertical}
+.global-note-editor blockquote{margin:10px 0;padding-left:12px;border-left:2px solid var(--line);max-height:24vh;overflow:auto}

@@ -104,13 +104,14 @@ export function annotations(api){
  function action(label,key,fn){const b=btn('',fn,'annotation-menu-row annotation-action');b.append(el('span',label),el('kbd',key));return b}
  // Preserve the text selection when a mouse clicks a palette or a menu action.
  menu.addEventListener('pointerdown',e=>e.preventDefault());
- async function save(a,operation='put'){
+ async function save(a,operation='put',expected=null){
    if(busy)throw Error('Предыдущая запись ещё сохраняется');
    busy=true;
    try{
      const payload={path:api.path,action:operation,id:a.id};
      if(operation==='put')for(const k of ['unit','start','end','quote','kind','color','note'])payload[k]=a[k];
      if(operation==='put'&&a.segments)payload.segments=a.segments;
+     if(expected){payload.action='edit';payload.expected=expected;for(const k of ['unit','start','end','quote','segments'])delete payload[k]}
      const result=await api.post('/api/annotation',payload);items=result.annotations;refresh();drawPanel?.();
    }finally{busy=false}
  }
@@ -120,7 +121,7 @@ export function annotations(api){
    if(kind==='note')edit(a);else save(a).catch(error);
  }
  function edit(a){
-   if(editor||busy)return;hide();const draft={...a};
+   if(editor||busy)return;hide();const draft={...a},expected=items.some(x=>x.id===a.id)?{kind:a.kind,color:a.color,note:a.note,updated:a.updated}:null;
    const dialog=el('dialog','','annotation-editor');dialog.setAttribute('aria-label',a.kind==='quote'?'Редактировать цитату':'Редактировать заметку');editor=dialog;
    const head=el('div','','annotation-editor-head');
    const close=btn('×',()=>finish(),'annotation-close');close.setAttribute('aria-label','Закрыть и сохранить');
@@ -136,7 +137,7 @@ export function annotations(api){
    async function finish(){
      if(finishing)return;finishing=true;close.disabled=cancel.disabled=true;input.disabled=true;p.querySelectorAll('button').forEach(b=>b.disabled=true);
      draft.kind=a.kind==='quote'&&!input.value.trim()?'quote':'note';draft.note=draft.kind==='quote'?'':input.value;
-     try{await save(draft);lastColor=draft.color;dismiss()}
+     try{await save(draft,'put',expected);lastColor=draft.color;dismiss()}
      catch(e){feedback.textContent=e.message;finishing=false;close.disabled=cancel.disabled=input.disabled=false;p.querySelectorAll('button').forEach(b=>b.disabled=false)}
    }
    dialog.addEventListener('cancel',e=>{e.preventDefault();finish()});

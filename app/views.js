@@ -4,7 +4,7 @@ function rememberBranch(key,value){treeState[key]=value;try{localStorage.setItem
 function branch(label,key,count,build,defaultOpen=false,iconName='folder'){
  const d=el('details','branch'),head=el('summary'),body=el('div','branch-body');d.dataset.branchKey=key;head.append(icon(iconName),el('span','branch-label',label));if(count!==null)head.append(el('span','branch-count',String(count)));d.append(head,body);let built=false;
  const populate=()=>{if(!built){built=true;build(body)}};
- d.open=((mode!=='dashboard'&&mode!=='planner'&&$('q').value.trim())?true:(Object.hasOwn(treeState,key)?treeState[key]:defaultOpen));if(d.open)populate();
+ d.open=((libraryModes.includes(mode)&&($('q').value.trim()||$('statusFilter').value||favoritesOnly||hasExtraFilters())||mode==='folders'&&$('q').value.trim())?true:(Object.hasOwn(treeState,key)?treeState[key]:defaultOpen));if(d.open)populate();
  d.addEventListener('toggle',()=>{if(d.open)populate()});
  // Only user clicks change saved state; automatic expansion during search is temporary.
  head.addEventListener('click',e=>{if(e.target.closest('.folder-actions'))return;rememberBranch(key,!d.open)});
@@ -13,7 +13,7 @@ function branch(label,key,count,build,defaultOpen=false,iconName='folder'){
 function treeNode(){return {dirs:new Map(),rows:[],count:0}}
 function makeCatalogTree(rows){const root=treeNode();for(const r of rows){let n=root;n.count++;const parts=r.path.split('/');const groups=parts.slice(['books','courses'].includes(mode)?1:0,-1);for(const g of groups){if(!n.dirs.has(g))n.dirs.set(g,treeNode());n=n.dirs.get(g);n.count++}n.rows.push(r)}return root}
 function showCatalogNode(out,n,key,search){for(const [name,child] of [...n.dirs].sort((a,b)=>a[0].localeCompare(b[0],undefined,{numeric:true}))){const path=key+'/'+name;out.append(branch(name,path,child.count,b=>showCatalogNode(b,child,path,search),search))}if(n.rows.length){const leaf=el('div','items'+(view==='grid'?' gridview':''));for(const r of n.rows)leaf.append(catalogRow(r));out.append(leaf)}}
-function renderCatalogTree(out,rows){const search=!!$('q').value.trim()||!!$('statusFilter').value||favoritesOnly;showCatalogNode(out,makeCatalogTree(rows),'catalog:'+mode+':'+category+':'+subject,search)}
+function renderCatalogTree(out,rows){const search=!!$('q').value.trim()||!!$('statusFilter').value||favoritesOnly||hasExtraFilters();showCatalogNode(out,makeCatalogTree(rows),'catalog:'+mode+':'+category+':'+subject,search)}
 function renderFileTree(out,path){out.className='tree';out.replaceChildren();const tokens=normalize($('q').value).trim().split(/\s+/).filter(Boolean),search=tokens.length>0,match=r=>tokens.every(t=>normalize(r.name).includes(t));const visible=new Map();function check(p){if(visible.has(p))return visible.get(p);const r=fileByPath.get(p);const v=(!search||!!r&&match(r))||(children.get(p)||[]).some(x=>check(x.path));visible.set(p,v);return v}
  const sorted=p=>[...(children.get(p)||[])].filter(r=>check(r.path)).sort((a,b)=>Number(b.folder)-Number(a.folder)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
  function addLevel(dest,p){const rows=sorted(p);if(!rows.length){dest.append(el('div','empty',search?'Ничего не найдено':'Папка пуста'));return}const leaf=el('div','items'+(view==='grid'?' gridview':''));for(const r of rows){if(r.folder){const rec=catalogByPath.get(r.path);const d=branch(r.name,'folder:'+r.path,r.count,b=>{if(rec)b.append(progressBar(rec));addLevel(b,r.path)},search);const tools=el('span','folder-actions');const action=(label,i,fn)=>{const x=btn(label,e=>{e.preventDefault();e.stopPropagation();fn()},'iconbtn',i);x.title=label;return x};tools.append(action('Перейти в папку','folderopen',()=>enterFolder(r.path)),action('Открыть в файловом менеджере','external',()=>openPath(r.path)));if(rec)tools.append(action('Подробности курса','more',()=>openDetail(rec)));d.firstElementChild.append(tools);dest.append(d)}else leaf.append(fileRow(r))}if(leaf.childElementCount)dest.append(leaf)}
@@ -480,7 +480,7 @@ function renderCollections(out){
 }
 async function renderGlobalNotebook(out,current){
  $('heading').textContent='Блокнот';$('summary').textContent='Цитаты, заметки и закладки всех книг';
- const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';const exportBtn=control('Экспорт Markdown'),jsonBtn=control('JSON');toolbar.append(q,filter,exportBtn,jsonBtn);
+ const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';const exportBtn=control('Экспорт Markdown'),jsonBtn=control('JSON'),bookFilter=selectField('Книга',[['','Все книги']],'');exportBtn.disabled=jsonBtn.disabled=true;const scope=selectField('Объём экспорта',[['filtered','По фильтрам'],['selected','Выбранные записи'],['all','Весь блокнот']],'filtered');toolbar.append(q,filter,bookFilter,scope,exportBtn,jsonBtn);
  function downloadNotebook(data,format){
  const safe=v=>String(v??'').replace(/[\\`*_{}\[\]<>#!|]/g,c=>'\\'+c);
  let body;if(format==='json')body=JSON.stringify({version:1,exportedAt:new Date().toISOString(),entries:data},null,2);
@@ -495,14 +495,62 @@ async function renderGlobalNotebook(out,current){
  const tabs=el('div','feature-filters'),list=el('div','global-notebook'),feedback=errorLine();out.append(toolbar,tabs,feedback,list);feedback.textContent='Загрузка…';
  const colors={yellow:'#FFD675',coral:'#FF8676',blue:'#86E1FF',mint:'#75F1DA',gray:'#D3D3D3'};
  const labels={yellow:'Жёлтый',coral:'Коралловый',blue:'Голубой',mint:'Мятный',gray:'Серый'};for(const [k,v] of [['','Все'],...Object.entries(labels)]){const b=control(k?'':v,k?'global-color-dot':'global-color-all');b.dataset.color=k;b.title=v;b.setAttribute('aria-label',v);if(k)b.style.setProperty('--swatch',colors[k]);filter.append(b)}
- try{const {entries}=await api('/api/notebook',{});if(!current())return;feedback.textContent='';exportBtn.onclick=()=>downloadNotebook(entries,'md');jsonBtn.onclick=()=>downloadNotebook(entries,'json');let tab='all';const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];
- function draw(){filter.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor));b.disabled=tab==='mark'});tabs.replaceChildren();list.replaceChildren();for(const [k,label] of keys){const b=control(label+' · '+entries.filter(a=>k==='all'||a.kind===k).length);b.setAttribute('aria-pressed',String(tab===k));b.onclick=()=>{tab=k;if(k==='mark')selectedColor='';draw()};tabs.append(b)}
- const needle=normalize(q.value.trim());for(const a of entries.filter(a=>(tab==='all'||tab===a.kind)&&(!selectedColor||a.color===selectedColor)&&normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(needle)).slice(0,200)){
- const card=el('article','global-note');if(a.color)card.style.borderLeftColor=colors[a.color];const link=control(a.title,'textbutton name');link.onclick=()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset);
- card.append(link,el('div','meta',[a.author,(isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit),new Date(a.updated).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})].filter(Boolean).join(' · ')));
- if(a.quote){const quote=control(a.quote,'global-quote');quote.onclick=link.onclick;card.append(quote)}if(a.note)card.append(el('p','global-note-body',a.note));if(a.kind==='mark'){const b=control('Перейти к закладке','textbutton');b.onclick=link.onclick;const edit=control(a.note?'Изменить запись':'Добавить запись','textbutton');edit.onclick=()=>{if(card.querySelector('textarea'))return;const input=el('textarea');input.value=a.note||'';input.maxLength=10000;input.rows=3;input.setAttribute('aria-label','Запись к закладке');const save=control('Сохранить','primary'),cancel=control('Отмена','textbutton'),form=el('div','bookmark-note-form');form.append(input,save,cancel);card.append(form);input.focus();cancel.onclick=()=>form.remove();save.onclick=async()=>{save.disabled=cancel.disabled=true;try{const result=await api('/api/bookmark-note',{path:a.path,unit:a.unit,offset:a.offset,note:input.value});a.note=result.bookmarkNotes.find(n=>n.unit===a.unit&&(!isEbook(a.path)||n.offset===a.offset))?.note||'';draw()}catch(e){feedback.textContent=e.message;save.disabled=cancel.disabled=false}}};card.append(b,edit)}list.append(card)}
- if(!list.childElementCount)list.append(el('p','empty','Нет записей.'));else if(list.childElementCount===200)list.append(el('p','meta','Первые 200 записей. Уточни поиск.'));}
- q.oninput=draw;filter.querySelectorAll('button').forEach(b=>b.onclick=()=>{selectedColor=b.dataset.color;draw()});draw();
+ try{
+ const {entries}=await api('/api/notebook',{});if(!current())return;feedback.textContent='';
+ const books=new Map();for(const a of entries)books.set(a.path,a.title);for(const [path,title] of [...books].sort((a,b)=>a[1].localeCompare(b[1],'ru'))){const o=el('option','',title);o.value=path;bookFilter.append(o)}
+ const selected=new Set(),key=a=>JSON.stringify([a.path,a.kind==='mark'?'mark':a.id,a.kind==='mark'?a.unit:null,a.kind==='mark'?a.offset:null]);
+ let tab='all',limit=50,editing=false;const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];
+ const selectionBar=el('div','feature-toolbar'),selectPage=control('Выбрать показанные'),clearSelection=control('Снять выбор'),count=el('span','meta');count.setAttribute('role','status');selectionBar.append(selectPage,clearSelection,count);list.before(selectionBar);
+ const more=control('Показать ещё','textbutton accent');list.after(more);
+ function matching(){const tokens=normalize(q.value.trim()).split(/\s+/).filter(Boolean);return entries.filter(a=>(tab==='all'||tab===a.kind)&&(!selectedColor||a.color===selectedColor)&&(!bookFilter.value||bookFilter.value===a.path)&&tokens.every(t=>normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(t)))}
+ function exported(){return scope.value==='all'?entries:scope.value==='selected'?entries.filter(a=>selected.has(key(a))):matching()}
+ function updateCount(){const n=exported().length;count.textContent='Выбрано: '+selected.size+' · к экспорту: '+n;exportBtn.disabled=jsonBtn.disabled=!n||editing;clearSelection.disabled=!selected.size;selectPage.disabled=editing||!matching().length}
+ exportBtn.onclick=()=>downloadNotebook(exported(),'md');jsonBtn.onclick=()=>downloadNotebook(exported(),'json');scope.onchange=updateCount;
+ selectPage.onclick=()=>{for(const a of matching().slice(0,limit))selected.add(key(a));draw()};
+ clearSelection.onclick=()=>{selected.clear();draw()};
+ function editAnnotation(a,card,trigger){
+  if(editing)return;editing=true;const expected={kind:a.kind,color:a.color,note:a.note,updated:a.updated},oldKey=key(a);
+  const dialog=el('dialog','global-note-editor');dialog.setAttribute('aria-label','Редактирование записи');const h=el('h2','','Редактирование записи'),quote=el('blockquote','global-note-body',a.quote),input=el('textarea');input.value=a.note;input.maxLength=10000;input.rows=5;input.setAttribute('aria-label','Комментарий к цитате');
+  const color=selectField('Цвет',Object.entries(labels),a.color),kind=selectField('Тип',[['quote','Цитата'],['note','Заметка']],a.kind);const status=errorLine(),save=control('Сохранить','primary'),cancel=control('Отмена'),actions=el('div','feature-toolbar');actions.append(save,cancel);dialog.append(h,quote,field('Комментарий',input),field('Цвет',color),field('Тип',kind),status,actions);document.body.append(dialog);
+  let busy=false;
+  function dismiss(){dialog.close();dialog.remove();editing=false;updateCount();if(trigger.isConnected)trigger.focus({preventScroll:true})}
+  cancel.onclick=dismiss;dialog.addEventListener('cancel',e=>{e.preventDefault();if(!busy)dismiss()});
+  input.oninput=()=>{if(input.value)kind.value='note'};
+  save.onclick=async()=>{if(busy)return;if(kind.value==='quote'&&input.value){status.textContent='Чтобы сохранить цитату без комментария, очистите комментарий.';return}busy=true;save.disabled=cancel.disabled=input.disabled=color.disabled=kind.disabled=true;
+   try{const result=await api('/api/annotation',{path:a.path,id:a.id,action:'edit',expected,kind:kind.value,color:color.value,note:input.value});const updated=result.annotations.find(x=>x.id===a.id);if(!updated)throw Error('Запись не найдена');Object.assign(a,updated);if(selected.delete(oldKey))selected.add(key(a));dismiss();if(current()){draw();[...list.querySelectorAll('.global-note')].find(x=>x.dataset.entryKey===key(a))?.querySelector('.global-note-edit')?.focus({preventScroll:true})}}
+   catch(e){status.textContent=e.message;busy=false;save.disabled=cancel.disabled=input.disabled=color.disabled=kind.disabled=false}
+  };dialog.showModal();input.focus();updateCount()
+ }
+ function draw(){
+  if(!current())return;const focused=document.activeElement,focusTab=focused?.dataset.noteTab;
+  filter.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor));b.disabled=tab==='mark'});
+  tabs.replaceChildren();list.replaceChildren();for(const [k,label] of keys){const b=control(label+' · '+entries.filter(a=>k==='all'||a.kind===k).length);b.dataset.noteTab=k;b.setAttribute('aria-pressed',String(tab===k));b.onclick=()=>{tab=k;limit=50;if(k==='mark')selectedColor='';draw()};tabs.append(b)}
+  const rows=matching();for(const a of rows.slice(0,limit)){
+   const card=el('article','global-note');card.dataset.entryKey=key(a);if(a.color)card.style.borderLeftColor=colors[a.color];
+   const header=el('div','global-note-header'),check=el('input');check.type='checkbox';check.checked=selected.has(key(a));check.setAttribute('aria-label','Выбрать запись из '+a.title);check.onchange=()=>{if(check.checked)selected.add(key(a));else selected.delete(key(a));updateCount()};
+   const link=control(a.title,'textbutton name');link.onclick=()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset);
+   header.append(check,link);card.append(header,el('div','meta',[a.author,(isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit),new Date(a.updated).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})].filter(Boolean).join(' · ')));
+   if(a.quote){const quote=control(a.quote,'global-quote');quote.onclick=link.onclick;card.append(quote)}if(a.note)card.append(el('p','global-note-body',a.note));
+   if(a.kind==='mark'){
+    const edit=control(a.note?'Изменить запись':'Добавить запись','textbutton');edit.onclick=()=>{
+     if(editing)return;editing=true;const dialog=el('dialog','global-note-editor'),form=el('div','bookmark-note-form'),input=el('textarea');
+     dialog.setAttribute('aria-label','Запись к закладке');input.value=a.note||'';input.maxLength=10000;input.rows=5;input.setAttribute('aria-label','Запись к закладке');
+     const save=control('Сохранить','primary'),cancel=control('Отмена','textbutton'),message=errorLine();form.append(input,save,cancel,message);dialog.append(el('h2','','Запись к закладке'),form);document.body.append(dialog);
+     let busy=false;const close=()=>{dialog.close();dialog.remove();editing=false;updateCount();if(edit.isConnected)edit.focus({preventScroll:true})};
+     cancel.onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();if(!busy)close()});
+     save.onclick=async()=>{if(busy)return;busy=true;save.disabled=cancel.disabled=input.disabled=true;try{const result=await api('/api/bookmark-note',{path:a.path,unit:a.unit,offset:a.offset,note:input.value});a.note=result.bookmarkNotes.find(n=>n.unit===a.unit&&(!isEbook(a.path)||n.offset===a.offset))?.note||'';close();draw()}catch(e){message.textContent=e.message;busy=false;save.disabled=cancel.disabled=input.disabled=false}};
+     dialog.showModal();input.focus();updateCount()
+    };card.append(edit)
+   }else{const edit=control('Изменить запись','textbutton global-note-edit');edit.onclick=()=>editAnnotation(a,card,edit);card.append(edit)}
+   list.append(card)
+  }
+  if(!rows.length)list.append(el('p','empty','Нет записей.'));more.hidden=rows.length<=limit;more.textContent='Показать ещё ('+Math.max(0,rows.length-limit)+')';updateCount();
+  if(focusTab)tabs.querySelector('[data-note-tab="'+focusTab+'"]')?.focus({preventScroll:true})
+ }
+ function reset(){limit=50;draw()}
+ q.oninput=reset;bookFilter.onchange=reset;filter.querySelectorAll('button').forEach(b=>b.onclick=()=>{selectedColor=b.dataset.color;reset()});
+ more.onclick=()=>{const first=limit;limit+=50;draw();list.children[first]?.querySelector('input,button')?.focus({preventScroll:true})};draw();
+
  }catch(e){if(current())feedback.textContent=e.message}
 }
 function renderTextSearch(out,current){
