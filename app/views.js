@@ -40,7 +40,8 @@ async function featureOpen(rel,unit,annotation,offset){
  const q=new URLSearchParams({path:rel});if(Number.isInteger(unit))q.set('at',String(unit));if(annotation)q.set('annotation',annotation);if(Number.isFinite(offset))q.set('offset',String(offset));
  location.href=(isEbook(rel)?'/ebook':'/reader')+'?'+q;
 }
-function editMetadata(r){
+function editMetadata(r,draft){
+ function reopen(){openDetail(r);if(draft){$('note').value=draft.note;$('percent').value=draft.percent}}
  const dialog=el('dialog','metadata-dialog'),head=el('div','dialoghead');
  const close=control('','iconbtn');close.append(icon('close'));close.setAttribute('aria-label','Закрыть');
  head.append(el('h2','','Метаданные'),close);
@@ -58,7 +59,7 @@ function editMetadata(r){
  if(!groups.length)memberships.append(el('p','meta','Создай коллекцию в отдельном разделе.'));
  fields.append(memberships);
  const feedback=errorLine(),saveButton=control('Сохранить','primary'),form=el('form');form.append(fields,feedback,saveButton);saveButton.type='submit';dialog.append(head,form);
- function dismiss(){if(!busy&&!coverLoading){dialog.close();dialog.remove();openDetail(r)}}
+ function dismiss(){if(!busy&&!coverLoading){dialog.close();dialog.remove();reopen()}}
  close.onclick=dismiss;dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
  file.onchange=async()=>{const f=file.files[0];if(!f)return;if(f.size>4*1024*1024){feedback.textContent='Обложка должна быть до 4 МиБ.';file.value='';return}coverLoading=true;saveButton.disabled=reset.disabled=true;
  try{const url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});const img=el('img');img.alt='Предпросмотр обложки';img.src=url;await img.decode();coverValue=url.split(',')[1];preview.replaceChildren(img);feedback.textContent='';}
@@ -67,7 +68,7 @@ function editMetadata(r){
  try{const metadata=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value.trim()]));metadata.tags=tags.value.split(',').map(t=>t.trim()).filter(Boolean);
  const result=await api('/api/metadata',{id:r.id,metadata,collections:boxes.filter(([c])=>c.checked).map(([,id])=>id),cover:coverValue});
  // Retain position fields from the current browser snapshot.
- Object.assign(r,result.record);groups=result.groups;dialog.close();dialog.remove();render();openDetail(r);
+ Object.assign(r,result.record);groups=result.groups;dialog.close();dialog.remove();render();reopen();
  }catch(e){feedback.textContent=e.message;busy=false;saveButton.disabled=close.disabled=false}};
  document.body.append(dialog);dialog.showModal();inputs.title.focus();
 }
@@ -118,8 +119,8 @@ function renderTextSearch(out,current){
  const tools=el('div','feature-toolbar'),q=textInput('Поиск по содержимому','',300);q.type='search';q.placeholder='Слово или фраза во всех книгах';const search=control('Найти','primary');tools.append(q,search);
  const actions=el('div','feature-toolbar'),build=control('Обновить индекс'),stop=control('Остановить'),retry=control('Повторить ошибки');stop.hidden=true;
  const statusLine=el('p','meta'),feedback=errorLine(),results=el('div','items'),issues=el('details','index-issues');issues.append(el('summary','','Пропущенные и ограниченные книги'));const issueList=el('div');issues.append(issueList);actions.append(build,retry,stop,statusLine);out.append(tools,actions,feedback,issues,results);
- async function info(){const s=await api('/api/text-status',{});if(!current())return s;statusLine.textContent=s.done+' / '+s.total+' обработано · '+s.indexed+' с текстом';issueList.replaceChildren();for(const x of s.issues)issueList.append(el('p','meta',x.path+' — '+x.message));issues.hidden=!s.issues.length;retry.hidden=!s.retry.length;build.disabled=indexRunning||!s.pending.length;retry.disabled=indexRunning;stop.hidden=!indexRunning;return s}
- async function index(again=false){if(indexRunning)return;indexRunning=true;indexStop=false;build.disabled=retry.disabled=true;stop.hidden=false;feedback.textContent='';
+ async function info(){const s=await api('/api/text-status',{});if(!current())return s;statusLine.textContent=s.done+' / '+s.total+' обработано · '+s.indexed+' с текстом';issueList.replaceChildren();for(const x of s.issues)issueList.append(el('p','meta',x.path+' — '+x.message));issues.hidden=!s.issues.length;retry.hidden=!s.retry.length;build.disabled=indexRunning||!s.pending.length;retry.disabled=indexRunning;stop.hidden=!indexRunning;stop.disabled=indexStop;return s}
+ async function index(again=false){if(indexRunning)return;indexRunning=true;indexStop=false;stop.disabled=false;build.disabled=retry.disabled=true;stop.hidden=false;feedback.textContent='';
  try{const s=await info(),ids=again?s.retry:s.pending;for(let i=0;i<ids.length&&!indexStop;i++){if(current())statusLine.textContent='Индексация '+(i+1)+' / '+ids.length;await api('/api/text-index',{id:ids[i]})}if(current())feedback.textContent=indexStop?'Индексация остановлена.':'Индекс обновлён.'}
  catch(e){if(current())feedback.textContent=e.message}
  finally{indexRunning=false;if(current())info().catch(e=>feedback.textContent=e.message);else if(mode==='text-search')render()}}
