@@ -182,6 +182,7 @@ function displayGeneratedOutline(message=''){
  const ocr=el('input');ocr.type='checkbox';const label=el('label','');label.append(ocr,document.createTextNode(' Распознать страницы без текста (до 20 за запуск)'));
  const generate=outlineButton(generatedEntries===null?'Сгенерировать оглавление':'Сгенерировать заново',()=>generateOutline(ocr.checked));
  head.append(generate,label);
+ if(generatedEntries===null)head.append(outlineButton('Создать вручную',editGeneratedOutline));
  if(generatedEntries!==null){head.append(outlineButton('Редактировать',editGeneratedOutline),outlineButton('Удалить',async()=>{if(!confirm('Удалить созданное оглавление?'))return;try{await outlineRequest('remove');generatedEntries=null;displayGeneratedOutline()}catch(e){statusText(e.message)}}))}
  list.append(head);
  for(const item of generatedEntries||[]){
