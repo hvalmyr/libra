@@ -106,3 +106,32 @@ svg{width:15px;height:15px}
 @media(prefers-reduced-motion:reduce){
  .shell.sidebar-motion,.shell.sidebar-motion .sidebar,.shell.sidebar-motion .sidebar .navbutton>.label{transition:none!important}
 }
+
+/* Local discovery and metadata editor: reuse existing theme tokens. */
+.discovery{display:flex;flex-direction:column;gap:14px;min-width:0}
+.feature-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.feature-toolbar input{flex:1;min-width:120px}
+.feature-toolbar .meta{margin-left:auto}
+.feature-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.feature-filters button{background:transparent;border-color:transparent;font-size:12px}
+.feature-filters button[aria-pressed=true]{background:var(--active);color:var(--accent)}
+.feature-feedback{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.feature-feedback:empty{display:none}
+.search-hit,.global-note{padding:10px 12px;border-bottom:1px solid var(--line);min-width:0}
+.search-hit p,.global-note-body{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.global-note{border-left:3px solid transparent;margin-bottom:10px}
+.global-quote{background:transparent;text-align:left;width:100%;margin-top:8px;border-color:transparent;padding:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.global-note .name,.search-hit .name{max-width:100%;text-align:left}
+.index-issues{color:var(--muted);font-size:12px}
+.index-issues div{max-height:230px;overflow:auto;padding:6px 12px}
+.index-issues p{padding:3px 0}
+#editMetadata{display:block;margin:10px 0}
+.metadata-dialog{width:min(540px,calc(100% - 24px))}
+.metadata-cover{display:flex;gap:12px;align-items:center;min-width:0}
+.metadata-preview{width:72px;min-width:72px;height:100px;display:grid;place-items:center}
+.metadata-preview img,.metadata-preview .cover{width:72px;height:100px;object-fit:contain}
+.metadata-cover-actions{flex:1;min-width:0;display:grid;gap:6px}
+.metadata-cover-actions input{width:100%;min-width:0}
+.metadata-collections{display:grid;gap:6px}
+.metadata-collections label{display:flex;flex-direction:row-reverse;justify-content:flex-end;align-items:center;gap:8px}
+.metadata-collections input[type=checkbox]{width:15px;height:15px;accent-color:var(--green)}
