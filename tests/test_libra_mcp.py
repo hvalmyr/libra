@@ -75,6 +75,7 @@ class OutlineMCPTests(unittest.TestCase):
             for offset in offsets:content.extend(f"{offset:010d} 00000 n \n".encode())
             content.extend(f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
             pdf.write_bytes(content)
+            second=root/"Books/other.pdf";second.write_bytes(bytes(content).replace(b"Chapter One",b"Chapter Two"))
             env={**os.environ,"XDG_STATE_HOME":str(root/"state"),"XDG_CONFIG_HOME":str(root/"config"),
                  "PYTHONPATH":str(repo/"app")}
             config=root/"config/library/config.json";config.parent.mkdir(parents=True)
@@ -110,3 +111,75 @@ class OutlineMCPTests(unittest.TestCase):
             applied=subprocess.check_output([sys.executable,str(script),"apply",draft["draft_id"],"--sha256",draft["sha256"]],env=env,text=True)
             self.assertTrue(json.loads(applied)["applied"])
             self.assertEqual(pdf.read_bytes(),bytes(content))
+            async def catalog_interact():
+                params=StdioServerParameters(command=sys.executable,args=[str(script),"serve"],env=env)
+                async with stdio_client(params) as (read,write):
+                    async with ClientSession(read,write) as session:
+                        await session.initialize()
+                        self.assertEqual({tool.name for tool in (await session.list_tools()).tools},
+                                         {"search_books","select_book","book_info","read_page","view_page","search_titles","stage_outline"})
+                        async def obj(name,args):
+                            result=await session.call_tool(name,args)
+                            self.assertFalse(result.isError,str(result))
+                            return json.loads(result.content[0].text)
+                        found=await obj("search_books",{"query":"fixture"})
+                        self.assertEqual([x["path"] for x in found["matches"]],["Books/fixture.pdf"])
+                        self.assertEqual((await obj("search_books",{"query":"other"}))["total"],1)
+                        a=await obj("select_book",{"path":"Books/fixture.pdf"})
+                        b=await obj("select_book",{"path":"Books/other.pdf"})
+                        ha,hb=a["book_handle"],b["book_handle"]
+                        self.assertNotEqual(ha,hb)
+                        self.assertIn("Chapter One",(await obj("read_page",{"page":1,"book_handle":ha}))["text"])
+                        self.assertIn("Chapter Two",(await obj("read_page",{"page":1,"book_handle":hb}))["text"])
+                        for name,args in [("book_info",{}),("read_page",{"page":1,"book_handle":"invalid"}),
+                                          ("select_book",{"path":"../outside.pdf"}),("select_book",{"path":str(pdf)})]:
+                            self.assertTrue((await session.call_tool(name,args)).isError)
+                        self.assertIsNotNone((await obj("book_info",{"book_handle":ha}))["generated_outline"])
+                        self.assertIsNone((await obj("book_info",{"book_handle":hb}))["generated_outline"])
+                        draft=await obj("stage_outline",{"book_handle":hb,"entries":[{"title":"Chapter Two","page":1}]})
+                        self.assertEqual(draft["book"],"Books/other.pdf")
+                        self.assertIsNone((await obj("book_info",{"book_handle":hb}))["generated_outline"])
+                        return draft
+            other=asyncio.run(asyncio.wait_for(catalog_interact(),timeout=60))
+            applied=subprocess.check_output([sys.executable,str(script),"apply",other["draft_id"],"--sha256",other["sha256"]],env=env,text=True)
+            self.assertEqual(json.loads(applied)["book"],"Books/other.pdf")
+            self.assertEqual(second.read_bytes(),bytes(content).replace(b"Chapter One",b"Chapter Two"))
+
+
+    def test_catalog_search_metadata_and_bounds(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);config=root/"config.json";config.touch()
+            with patch.object(m.server,"STATE",root/"state"),patch.object(m.server,"DB",root/"state/db"),patch.object(m.server,"CONFIG",config):
+                with m.server.connect() as c:
+                    c.execute("INSERT INTO folders VALUES(?,?)",("Books/a.pdf",json.dumps({"folder":False})))
+                    c.execute("INSERT INTO folders VALUES(?,?)",("Courses/b.PDF",json.dumps({"folder":False})))
+                    c.execute("INSERT INTO folders VALUES(?,?)",("Books/folder.pdf",json.dumps({"folder":True})))
+                    c.execute("INSERT INTO folders VALUES(?,?)",("Books/a.epub",json.dumps({"folder":False})))
+                    c.execute("INSERT INTO items VALUES(?,?,?,?,?,?,?,?)",("book","Books/a.pdf","legacy","hash",0,1,json.dumps({"title":"Old","author":"Author"}),1))
+                    c.execute("INSERT INTO metadata_overrides VALUES(?,?)",("book",json.dumps({"title":"Гёдель, Эшер, Бах"})))
+                result=m.catalog_search("гедель бах")
+                self.assertEqual(result["matches"][0]["path"],"Books/a.pdf")
+                self.assertEqual(result["total"],1)
+                self.assertEqual(m.catalog_search("courses")["matches"][0]["path"],"Courses/b.PDF")
+                self.assertEqual(m.catalog_search("folder")["total"],0)
+                for q,l in [("",20),("a",51),("a",True)]:
+                    with self.assertRaises(ValueError):m.catalog_search(q,l)
+
+    def test_selection_binding_and_eviction(self):
+        from types import SimpleNamespace
+        def fake(path):
+            return SimpleNamespace(info=lambda:{"book":path},rel=path)
+        with patch.object(m,"Book",side_effect=fake):
+            session=m.BookSelections()
+            a=session.select("Books/a.pdf")["book_handle"]
+            b=session.select("Books/b.pdf")["book_handle"]
+            self.assertEqual(session.get(a).rel,"Books/a.pdf")
+            self.assertEqual(session.get(b).rel,"Books/b.pdf")
+            for bad in (None,"invalid"):
+                with self.assertRaises(ValueError):session.get(bad)
+            for i in range(16):session.select(f"Books/{i}.pdf")
+            with self.assertRaises(ValueError):session.get(a)
+            fixed=m.BookSelections("Books/a.pdf")
+            self.assertEqual(fixed.get().rel,"Books/a.pdf")
+            with self.assertRaises(ValueError):fixed.select("Books/b.pdf")
