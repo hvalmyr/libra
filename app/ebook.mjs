@@ -56,7 +56,7 @@ function update(){
  $('position').textContent=Math.floor(pct)+'%';$('chapter').textContent=info.chapters[current].title;
  $('chapter').title=info.chapters[current].title;$('prev').disabled=current===0&&stage.scrollTop<=1;
  $('next').disabled=current===info.chapters.length-1&&offset()>=.999;
- const marked=info.bookmarks.some(x=>x.chapter===current);
+ const marked=!!currentMark();
  $('markBtn').innerHTML=glyph(marked?'bookmarkfill':'bookmark');$('markBtn').setAttribute('aria-pressed',String(marked));
  $('markBtn').title=marked?'Удалить закладку':'Добавить закладку';$('markBtn').setAttribute('aria-label',$('markBtn').title);
  $('markBtn').disabled=markBusy;
@@ -112,8 +112,9 @@ function appearance(){
 function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',true);if(!p)return;
  info.chapters.forEach((c,i)=>p.append(button(c.title,()=>{openChapter(i);closePanel()},'result'+(i===current?' active':''))));
 }
+function currentMark(){return info?.bookmarks?.find(x=>x.chapter===current&&Math.abs(x.offset-offset())<=Math.max(.000002,1/Math.max(1,stage.scrollHeight-stage.clientHeight)))}
 async function mark(){
- if(!ready||markBusy)return;markBusy=true;update();const payload=position();payload.action=info.bookmarks.some(x=>x.chapter===current)?'remove':'put';
+ if(!ready||markBusy)return;markBusy=true;update();const payload=position();const existing=currentMark();payload.action=existing?'remove':'put';if(existing)payload.offset=existing.offset;
  try{const r=await post('/api/ebook-bookmark',payload);info.bookmarks=r.bookmarks;if(panel==='marks'){closePanel();marks()}}catch(e){$('saved').textContent=e.message}finally{markBusy=false;update()}
 }
 function marks(){if(!ready)return;const p=openPanel('marks','Закладки',true);if(!p)return;
