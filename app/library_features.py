@@ -223,7 +223,8 @@ def search(c,query,root=None):
     if len(needle)<2:raise ValueError("Введите хотя бы два символа")
     c.execute("CREATE TEMP TABLE IF NOT EXISTS active_search_sources(id TEXT PRIMARY KEY,hash TEXT,path TEXT,title TEXT,author TEXT)")
     c.execute("DELETE FROM active_search_sources")
-    c.executemany("INSERT INTO active_search_sources VALUES(?,?,?,?,?)",[(r["id"],r["hash"],r["path"],r["title"],r["author"]) for r in sources(c,root)])
+    catalog=sources(c,root)
+    c.executemany("INSERT INTO active_search_sources VALUES(?,?,?,?,?)",[(r["id"],r["hash"],r["path"],r["title"],r["author"]) for r in catalog])
     rows=c.execute("""SELECT i.path,i.title,i.author,x.unit,x.body,x.search FROM text_chunks x
         JOIN active_search_sources i ON i.id=x.id JOIN text_index t ON t.id=i.id AND t.hash=i.hash
         WHERE instr(x.search,?)>0 ORDER BY i.path,x.unit LIMIT 101""",(needle,))
@@ -233,4 +234,25 @@ def search(c,query,root=None):
         if len(row["search"])!=len(body):body=row["search"]
         hits.append({"path":row["path"],"title":row["title"],"author":row["author"],"unit":row["unit"],
             "snippet":("…" if at>70 else "")+body[max(0,at-70):at+len(needle)+130]+("…" if at+len(needle)+130<len(body) else "")})
+    if root is not None and len(hits)<=100:
+        # OCR text is page-local and valid only for the exact source signature.
+        seen={(h["path"],h["unit"]) for h in hits}
+        indexed={r["book"] for r in c.execute("SELECT DISTINCT book FROM ocr_pages")}
+        for rec in catalog:
+            if len(hits)>100:break
+            key=rec["id"] if rec["tracked"] else "path:"+rec["path"]
+            if key not in indexed or not rec["path"].lower().endswith(".pdf"):continue
+            p=root/rec["path"]
+            try:
+                if p.resolve()!=p or not p.is_file():continue
+                signature=file_signature(p.stat())
+            except OSError:continue
+            for row in c.execute("SELECT page,payload FROM ocr_pages WHERE book=? AND signature=? ORDER BY page",(key,signature)):
+                if (rec["path"],row["page"]) in seen:continue
+                body=" ".join(w["text"] for w in json.loads(row["payload"])["words"])
+                search_body=norm(body);at=search_body.find(needle)
+                if at<0:continue
+                if len(search_body)!=len(body):body=search_body
+                hits.append({"path":rec["path"],"title":rec["title"],"author":rec["author"],"unit":row["page"],"snippet":("…" if at>70 else "")+body[max(0,at-70):at+len(needle)+130],"ocr":True})
+                if len(hits)>100:break
     return {"hits":hits[:100],"more":len(hits)>100}
