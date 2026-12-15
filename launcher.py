@@ -99,12 +99,14 @@ def main():
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url+'health',timeout=.5) as r: v=json.load(r)
             return v.get('app')=='library-3' and v.get('instance')==cfg['instance']
         except (OSError,ValueError):return False
+    if type(cfg.get('port')) is not int or not 1<=cfg['port']<=65535 or not isinstance(cfg.get('instance'),str):raise SystemExit('Invalid Libra configuration')
     if a.status:
         if healthy():print('Libra server ready: '+url);return
         raise SystemExit('Libra server not ready (stopped, unhealthy or unexpected service).')
     command=None if a.serve_only else (['xdg-open',url] if a.browser else window_command(url+'libra-desktop'))
     with (state/'launch.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        if json.loads((xdg('XDG_CONFIG_HOME','.config')/'library/config.json').read_text())!=cfg:raise SystemExit('Configuration changed; retry')
         if a.refresh or not (state/'library.sqlite3').exists(): subprocess.run([sys.executable,str(app/'server.py'),'refresh'],check=True)
         if not healthy():
             with (state/'server.log').open('a') as log:

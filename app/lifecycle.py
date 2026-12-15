@@ -68,7 +68,44 @@ def pdfjs_source(value):
         if q.is_symlink() or not (q.is_dir() or q.is_file()):raise ValueError('Unsafe PDF.js file: '+str(q))
     return p
 
+BUNDLE_TOP=('deploy.py','launcher.py','setup_gui.py','install.sh','VERSION','README.md','baseline-4.3.1.json','baseline-4.3.2-blobs.json','docs/release-6.md')
+PDF_DIRS=('build','web','cmaps','standard_fonts','wasm','iccs','image_decoders')
+PDF_NOTICES=('LICENSE','LICENSE.txt','NOTICE')
+
+def verify_bundle(repo,names):
+    """Check a trusted unpacked bundle for corruption, not authenticity."""
+    manifest=repo/'bundle-manifest.json'
+    vendor=repo/'vendor'/'pdfjs'
+    if not manifest.exists() and not manifest.is_symlink():
+        if vendor.exists() or vendor.is_symlink():raise ValueError('Bundled PDF.js requires a manifest')
+        return False
+    if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size>8*1024*1024:
+        raise ValueError('Unsafe bundle manifest')
+    value=json.loads(manifest.read_text())
+    if not isinstance(value,dict) or value.get('version')!=(repo/'VERSION').read_text().strip() or not isinstance(value.get('files'),dict):
+        raise ValueError('Invalid bundle manifest/version')
+    files=value['files']
+    expected=set(BUNDLE_TOP)|{'app/'+n for n in names}
+    if not vendor.is_dir() or vendor.is_symlink() or vendor.parent.is_symlink():raise ValueError('Bundled PDF.js missing or unsafe')
+    for p in vendor.rglob('*'):
+        if p.is_symlink() or not (p.is_dir() or p.is_file()):raise ValueError('Unsafe bundle member')
+        rel=p.relative_to(vendor)
+        if rel.parts[0] not in PDF_DIRS+PDF_NOTICES:raise ValueError('Unexpected PDF.js member')
+        if p.is_file():expected.add(p.relative_to(repo).as_posix())
+    if set(files)!=expected:raise ValueError('Bundle manifest file set mismatch')
+    for rel in sorted(expected):
+        p=repo/rel
+        if any(q.is_symlink() for q in (p,*[q for q in p.parents if q!=repo and q.is_relative_to(repo)])) or not p.is_file():
+            raise ValueError('Missing or unsafe bundle member: '+rel)
+        if not isinstance(files[rel],str) or not re.fullmatch(r'[0-9a-f]{64}',files[rel]) or sha(p)!=files[rel]:
+            raise ValueError('Bundle checksum mismatch: '+rel)
+    if not any((vendor/n).is_file() and (vendor/n).stat().st_size for n in ('LICENSE','LICENSE.txt')):
+        raise ValueError('Bundled PDF.js license missing')
+    pdfjs_source(vendor)
+    return True
+
 def install(repo,names,root=None,pdfjs=None):
+    verify_bundle(repo,names)
     if root is None or pdfjs is None:
         if not sys.stdin.isatty():raise ValueError('Provide --library-root and --pdfjs-dir for non-interactive installation')
         print('Либра. — первоначальная настройка')
@@ -173,6 +210,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.4': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3'},
             '6.0.0-rc.5': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4'},
             '6.0.0-rc.6': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5'},
+            '6.0.0-rc.7': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
         if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')

@@ -37,3 +37,7 @@ Dedicated same-origin desktop entry path, vector icon, managed shortcut migratio
 ## RC6 diagnostics and reversible removal
 
 Read-only installation diagnostics, dependency checks, offline reversible retirement of app/launcher/managed shortcut, confirmation and collision guards, data-preserving reactivation, prior RC backup compatibility. Corrected browser regression test for intentional last-section persistence. Automated checks still do not certify a real desktop or actual PDF.js package.
+
+## RC7 audit and hardening
+
+Bundle integrity verification at build and install, mandatory manifest for bundled PDF.js, shared allowlist, path and checksum checks; manifest is not a signature. Deployment now excludes direct server startup during replacement, rejects an occupied port, revalidates configuration and preserves deployment receipt on rollback. RC1–RC6 backups supported. CI covers synthetic bundle corruption and active maintenance lock refusal. Real desktop, real official PDF.js installation, independent review, complete repository history content audit and owner-approved licensing/publication remain release gates. Repository is already public; no visibility change or release tag is performed.

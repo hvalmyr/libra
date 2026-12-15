@@ -114,6 +114,20 @@ class Lifecycle(unittest.TestCase):
         self.cli('--uninstall','--yes',ok=False)
         self.assertTrue(self.launcher.exists())
 
+    def test_deploy_refuses_active_server_lock_when_repair_needed(self):
+        import fcntl
+        self.install()
+        receipt=self.state/'git-deployment.json'
+        old=json.loads(receipt.read_text());old['repository']='/old/bundle'
+        receipt.write_text(json.dumps(old))
+        before=receipt.read_bytes()
+        with (self.state/'serve.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            self.run_cmd(ROOT/'deploy.py',ok=False)
+        self.assertEqual(receipt.read_bytes(),before)
+        self.run_cmd(ROOT/'deploy.py')
+        self.assertEqual(json.loads(receipt.read_text())['repository'],str(ROOT))
+
     def test_invalid_pdfjs_leaves_installation_absent(self):
         (self.pdfjs/'build/pdf.mjs').unlink()
         self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
@@ -180,6 +194,15 @@ class Lifecycle(unittest.TestCase):
         for name,digest in manifest['files'].items():self.assertEqual(hashlib.sha256((release/name).read_bytes()).hexdigest(),digest)
         self.assertTrue(os.access(release/'install.sh',os.X_OK))
         self.assertFalse((release/'.git').exists())
+        member=release/'vendor/pdfjs/build/pdf.mjs'
+        original=member.read_bytes();member.write_bytes(original+b'corrupted')
+        self.run_cmd(release/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',release/'vendor/pdfjs',ok=False)
+        self.assertFalse(self.app.exists())
+        member.write_bytes(original)
+        manifest_path=release/'bundle-manifest.json';saved=manifest_path.read_bytes()
+        manifest_path.unlink()
+        self.run_cmd(release/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',release/'vendor/pdfjs',ok=False)
+        self.assertFalse(self.app.exists());manifest_path.write_bytes(saved)
         self.run_cmd(release/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',release/'vendor/pdfjs')
         self.assertEqual((self.app/'pdfjs/LICENSE').read_text(),(self.pdfjs/'LICENSE').read_text())
         self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
@@ -190,7 +213,7 @@ class Lifecycle(unittest.TestCase):
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

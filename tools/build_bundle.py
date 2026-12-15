@@ -6,10 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from deploy import NAMES
 sys.path.insert(0,str(ROOT/'app'))
-from lifecycle import pdfjs_source,sha,json_bytes
-TOP=('deploy.py','launcher.py','setup_gui.py','install.sh','VERSION','README.md','baseline-4.3.1.json','baseline-4.3.2-blobs.json','docs/release-6.md')
-PDF_DIRS=('build','web','cmaps','standard_fonts','wasm','iccs','image_decoders')
-PDF_NOTICES=('LICENSE','LICENSE.txt','NOTICE')
+from lifecycle import pdfjs_source,sha,json_bytes,verify_bundle,BUNDLE_TOP as TOP,PDF_DIRS,PDF_NOTICES
 def build(pdfjs,output):
     source=pdfjs_source(pdfjs);output=Path(output).expanduser().absolute()
     if output.exists() or output.is_symlink():raise ValueError('Output exists; not overwriting')
@@ -32,6 +29,7 @@ def build(pdfjs,output):
             if (source/notice).is_file():shutil.copyfile(source/notice,vendor/notice)
         files={str(p.relative_to(bundle)):sha(p) for p in sorted(bundle.rglob('*')) if p.is_file()}
         (bundle/'bundle-manifest.json').write_bytes(json_bytes({'version':version,'files':files}))
+        verify_bundle(bundle,NAMES)
         fd,temp=tempfile.mkstemp(dir=output.parent,prefix='.libra-bundle-');os.close(fd);temp=Path(temp)
         try:
             def metadata(info):

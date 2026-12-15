@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Deploy tracked code to an existing Libra XDG installation; keep data local."""
-import argparse, datetime, fcntl, hashlib, json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request
+import argparse, contextlib, socket, datetime, fcntl, hashlib, json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 REPO = Path(__file__).resolve().parent
 BASE_NAMES = ('server.py','indexer.py','reader.html','reader.css','reader.mjs','template-v3.html','styles.css','core.js','views.js')
@@ -24,6 +24,10 @@ def main():
     parser.add_argument('--library-root')
     parser.add_argument('--pdfjs-dir')
     args=parser.parse_args()
+    sys.path.insert(0,str(REPO/'app'))
+    import lifecycle
+    try:lifecycle.verify_bundle(REPO,NAMES)
+    except (OSError,ValueError) as e:raise SystemExit('Bundle verification failed: '+str(e))
     if args.install:
         sys.path.insert(0,str(REPO/'app'))
         import lifecycle
@@ -33,6 +37,7 @@ def main():
     if args.library_root or args.pdfjs_dir:parser.error('Paths require --install')
     app=xdg('XDG_DATA_HOME','.local/share')/'library'; state=xdg('XDG_STATE_HOME','.local/state')/'library'; cfg=xdg('XDG_CONFIG_HOME','.config')/'library/config.json'; db=state/'library.sqlite3'; receipt=state/'git-deployment.json'
     launcher=Path.home()/'.local/bin/library'
+    if any(p.is_symlink() for p in (app,state,cfg.parent,receipt)):raise SystemExit('Unsafe installation path')
     if launcher.is_symlink() or (launcher.exists() and not launcher.is_file()): raise SystemExit('Unexpected launcher path: '+str(launcher))
     for p in (cfg,db,*(app/n for n in BASE_NAMES),app/'pdfjs/build/pdf.mjs',app/'pdfjs/build/pdf.worker.mjs',app/'pdfjs/web/pdf_viewer.css'):
         if not p.is_file() or p.is_symlink(): raise SystemExit('Existing Libra 4.3.1/4.3.2 required: '+str(p))
@@ -55,7 +60,7 @@ def main():
     def record():
         atomic(receipt,(json.dumps({'version':version,'hashes':desired,'launcher_hash':launcher_hash,'repository':str(REPO)},indent=2)+'\n').encode())
 
-    conf=json.loads(cfg.read_text()); url=f'http://127.0.0.1:{int(conf["port"])}/health'; opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    conf=lifecycle.read_config(cfg); url=f'http://127.0.0.1:{int(conf["port"])}/health'; opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     def health():
         try:
             with opener.open(url,timeout=.6) as r: return json.load(r)
@@ -66,8 +71,10 @@ def main():
             argv=[os.fsdecode(x) for x in (proc/'cmdline').read_bytes().split(b'\0') if x]
             return len(argv)==3 and Path(argv[1]).resolve()==(app/'server.py').resolve() and argv[2]=='serve' and Path(argv[0]).name.startswith('python')
         except (OSError,ValueError): return False
-    with (state/'launch.lock').open('a') as lock:
+    with contextlib.ExitStack() as stack:
+        lock=stack.enter_context((state/'launch.lock').open('a'))
         fcntl.flock(lock,fcntl.LOCK_EX)
+        if lifecycle.read_config(cfg)!=conf:raise SystemExit('Configuration changed; retry')
         current=installed_hashes()
         previous=json.loads(receipt.read_text()) if receipt.is_file() else {}
         known=previous.get('hashes',json.loads((REPO/'baseline-4.3.1.json').read_text()))
@@ -78,7 +85,8 @@ def main():
         if launcher.exists() and digest(launcher) not in (launcher_hash,previous.get('launcher_hash')) and blob_digest(launcher)!=baseline432['launcher.py']:
             raise SystemExit('Installed launcher differs from known baseline; no changes made: '+str(launcher))
         if current==desired and old_launcher==launcher_data and old_mode&0o100:
-            record(); print('Already installed:',version);return
+            if previous.get('version')==version and previous.get('hashes')==desired and previous.get('launcher_hash')==launcher_hash and previous.get('repository')==str(REPO):
+                print('Already installed:',version);return
         launcher.parent.mkdir(parents=True,exist_ok=True)
         h=health(); procs=[p for p in Path('/proc').iterdir() if p.name.isdigit() and matches(p)]
         if h and (h.get('app')!='library-3' or h.get('instance')!=conf['instance'] or not procs): raise SystemExit('Unexpected service on Library port')
@@ -90,12 +98,17 @@ def main():
                 if not matches(p):break
                 time.sleep(.1)
             else:raise SystemExit('Server did not stop')
-        if health():raise SystemExit('Service still responding')
+        serve=stack.enter_context((state/'serve.lock').open('a'))
+        try:fcntl.flock(serve,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise SystemExit('Server or maintenance still active; retry')
+        if lifecycle.port_busy(conf):raise SystemExit('Library port still occupied; no changes made')
+        if lifecycle.read_config(cfg)!=conf:raise SystemExit('Configuration changed; retry')
         if installed_hashes()!=current or launcher.is_symlink() or (launcher.read_bytes() if launcher.exists() else None)!=old_launcher:raise SystemExit('Files changed; retry')
         backup=state/'backups'/('git-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'));backup.mkdir(parents=True,mode=0o700)
         for n in current:shutil.copy2(app/n,backup/n)
         shutil.copy2(cfg,backup/'config.json')
         if old_launcher is not None: shutil.copy2(launcher,backup/'launcher.py')
+        if receipt.is_file():shutil.copy2(receipt,backup/'git-deployment.json')
         with sqlite3.connect(db) as src,sqlite3.connect(backup/'library.sqlite3') as dst:
             src.backup(dst)
             if dst.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise RuntimeError('Invalid DB backup')
@@ -110,6 +123,8 @@ def main():
                 else:(app/n).unlink(missing_ok=True)
             if old_launcher is None: launcher.unlink(missing_ok=True)
             else: atomic(launcher,old_launcher,old_mode)
+            if (backup/'git-deployment.json').is_file():atomic(receipt,(backup/'git-deployment.json').read_bytes())
+            else:receipt.unlink(missing_ok=True)
             # Restore DB using SQLite backup API, not raw copying over WAL.
             with sqlite3.connect(backup/'library.sqlite3') as src,sqlite3.connect(db) as dst:src.backup(dst)
             raise

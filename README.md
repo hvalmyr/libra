@@ -2,7 +2,7 @@
 
 Local-first personal library for Linux. Python standard-library server, SQLite, browser interface, local PDF.js reader and learning planner.
 
-## Clean installation — 6.0.0-rc.6
+## Clean installation — 6.0.0-rc.7
 
 Linux, Python 3, Chromium-compatible browser, xdg-utils, and a locally unpacked official generic PDF.js distribution. Libra does not download dependencies automatically.
 
@@ -187,3 +187,7 @@ Run `library --desktop` after updating to refresh the system menu entry with Lib
 `library --doctor` checks installed source hashes, library folders, SQLite quick_check, PDF.js files and system dependencies without starting the server or changing user data. Tk, display, Poppler and OCR are optional capability checks. A successful report is not a real desktop/PDF rendering test.
 
 To remove Libra from the active installation, close all windows, run `library --stop`, then `library --uninstall --yes`. This moves the application directory, launcher and exact managed shortcut to sibling paths ending in `.libra-retired`. It retains the SQLite database, configuration, backups, browser profile, books and courses in place. Custom shortcuts are left untouched. Nothing is recursively deleted; disk space is not reclaimed. Existing destinations or modified installed code cause refusal. Reactivate by running `python3 ~/.local/share/library.libra-retired/lifecycle.py --reactivate --yes` (adjust for XDG_DATA_HOME). Do not run a fresh installer over the retained data. If interrupted by power loss between renames, inspect original and `.libra-retired` paths before manually moving them back; never overwrite existing files.
+
+## Release integrity (RC7)
+
+The offline bundle builder and both installation paths check the manifest version, required file set, SHA-256 values, bundled PDF.js and license notice. These checks detect corruption, not authenticity: the manifest is not signed and Python entry points are already executing when checked. Use only a trusted archive and verify its external SHA-256 before extraction. Deployment holds the launch lock and, after stopping the existing server, the server lock throughout code/database replacement, refuses an occupied port and restores the previous receipt on rollback. Backups from RC1–RC6 remain supported.

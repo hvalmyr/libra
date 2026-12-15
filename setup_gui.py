@@ -9,6 +9,8 @@ import lifecycle
 def bundled_pdfjs(repo=REPO):
     p=repo/'vendor'/'pdfjs'
     if not p.exists():return None
+    from deploy import NAMES
+    lifecycle.verify_bundle(repo,NAMES)
     return lifecycle.pdfjs_source(p)
 
 def install_command(root,pdfjs):
