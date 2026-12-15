@@ -159,7 +159,38 @@ def targets(app,state,cfg,launcher,kind):
     raise ValueError('Unknown transaction kind')
 
 
+def require_disjoint(paths,message='Overlapping installation paths'):
+    """Check normalized names and existing physical ancestors before publication.
+
+    resolve() handles symlink ancestors and '..', including missing leaf paths.
+    Matching device/inode ancestors also detect aliases of existing directories
+    when different canonical names refer to the same physical directory.
+    This is a preflight under the supported trusted, non-interfering filesystem
+    model, not protection against concurrent arbitrary mount/path changes.
+    """
+    canonical=[Path(p).resolve() for p in paths]
+    def projections(p):
+        result=[]
+        for ancestor in (p,*p.parents):
+            try:info=ancestor.stat()
+            except FileNotFoundError:continue
+            result.append(((info.st_dev,info.st_ino),p.relative_to(ancestor).parts))
+        return result
+    views=[projections(p) for p in canonical]
+    def prefix(a,b):
+        return len(a)<=len(b) and b[:len(a)]==a
+    for i,a in enumerate(canonical):
+        for j in range(i):
+            b=canonical[j]
+            if a.is_relative_to(b) or b.is_relative_to(a) or any(
+                ia==ib and (prefix(sa,sb) or prefix(sb,sa))
+                for ia,sa in views[i] for ib,sb in views[j]
+            ):
+                raise ValueError(message+': '+str(paths[i])+' / '+str(paths[j]))
+
+
 def check_paths(app,state,cfg,launcher):
+    require_disjoint((app,state,cfg.parent,launcher))
     for p in (app,state,cfg.parent,launcher.parent):
         if p.is_symlink() or not p.is_dir():
             raise ValueError('Unsafe installation directory: '+str(p))
@@ -369,10 +400,9 @@ def move_pairs(app,state,cfg,launcher,kind,token,shortcut=False):
         if kind=='reactivate':pairs=[(b,a) for a,b in pairs]
     else:raise ValueError('Invalid lifecycle journal kind')
     paths=[p for pair in pairs for p in pair]
-    if len(set(paths))!=len(paths) or any(a!=b and a.is_relative_to(b) for a in paths for b in paths):
-        raise ValueError('Overlapping lifecycle paths')
-    if kind!='install' and any(a==b or a.is_relative_to(b) or b.is_relative_to(a) for a in paths for b in (state,cfg.parent)):
-        raise ValueError('Lifecycle paths overlap preserved data')
+    require_disjoint(paths,'Overlapping lifecycle paths')
+    if kind!='install':
+        require_disjoint([*paths,state,cfg.parent],'Lifecycle paths overlap preserved data')
     for p in paths:
         if p.parent.is_symlink() or not p.parent.is_dir():
             raise ValueError('Unsafe lifecycle parent: '+str(p.parent))

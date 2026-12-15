@@ -36,7 +36,7 @@ def json_bytes(obj):
 def root_path(value,create=False):
     p=Path(value).expanduser().resolve()
     app,state,cfg,_=locations()
-    for protected in (app,state,cfg.parent):
+    for protected in (app.resolve(),state.resolve(),cfg.parent.resolve()):
         if p==protected or p.is_relative_to(protected):raise ValueError('Choose a library outside Libra application and state directories')
         for n in ('Books','Courses'):
             if protected.is_relative_to(p/n):raise ValueError('Library folders overlap application data')
@@ -118,15 +118,14 @@ def install(repo,names,root=None,pdfjs=None):
         if not pdfjs:raise ValueError('Specify a local PDF.js distribution')
     app,state,cfg,launcher=locations()
     targets=(app,state,cfg.parent,launcher)
-    if len(set(targets))!=len(targets) or any(a!=b and a.is_relative_to(b) for a in targets for b in targets):
-        raise ValueError('Overlapping installation paths')
+    recovery.require_disjoint(targets)
     with recovery.move_lock(state):
         recovery.assert_idle(state)
         for p in targets:
             if recovery.present(p) or recovery.present(retired_path(p)):
                 raise ValueError('Existing installation or occupied path; inspect first: '+str(p))
         source=pdfjs_source(pdfjs)
-        if any(source==p or source.is_relative_to(p) or p.is_relative_to(source) for p in targets):raise ValueError('PDF.js source overlaps installation')
+        recovery.require_disjoint((*targets,source),'PDF.js source overlaps installation')
         requested_root=Path(root).expanduser().resolve()
         if requested_root==source or requested_root.is_relative_to(source):raise ValueError('Library must not be inside PDF.js distribution')
         root=root_path(root,create=True)
@@ -255,6 +254,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.28': {f'6.0.0-rc.{i}' for i in range(1,28)},
             '6.0.0-rc.29': {f'6.0.0-rc.{i}' for i in range(1,29)},
             '6.0.0-rc.30': {f'6.0.0-rc.{i}' for i in range(1,30)},
+            '6.0.0-rc.31': {f'6.0.0-rc.{i}' for i in range(1,31)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
@@ -403,7 +403,11 @@ def _desktop(launcher):
                 os.link(temp,target)
                 recovery.sync_dir(directory)
             finally:temp.unlink(missing_ok=True)
-        recovery.sync_dir(directory)
+    # A previous attempt may have published the complete name but failed to
+    # sync its directory. Every successful return must retry durability, even
+    # when the existing managed entry already has the desired bytes.
+    recovery.sync_file(target)
+    recovery.sync_dir(directory)
     print('Desktop menu entry:',target)
 
 def installed_receipt(app,state,launcher):

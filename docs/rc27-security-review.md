@@ -39,3 +39,7 @@ The initial installation/retirement limitation is addressed by an external durab
 ## RC30 follow-up
 
 Independent review of RC29 returned REJECT, including cross-installation rollback (HIGH-01), incomplete staged payload validation (MEDIUM-01), archived shortcut substitution (MEDIUM-02) and non-atomic shortcut creation (LOW-01). RC30 implements corrections; see release-6.md and the RC30 review request. Do not infer acceptance from implementation or CI alone.
+
+## RC31 follow-up
+
+Independent RC30 review: HIGH-01 and MEDIUM-01/02 corrected; LOW-01 partially corrected. RC30 was rejected on MEDIUM-03 (overlapping physical installation destinations) and LOW-01R (retry durability). RC31 implements targeted canonical and physical-ancestor overlap validation and repeat shortcut synchronization. Verification of the exact candidate and independent acceptance remain required.

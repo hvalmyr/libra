@@ -62,6 +62,78 @@ class Lifecycle(unittest.TestCase):
         self.cli('--desktop',ok=False)
         self.assertEqual(target.read_text(),'custom launcher')
 
+    def test_install_refuses_physical_path_overlaps_before_publication(self):
+        # Distinct spellings of the same (or nested) destination must never
+        # create the lifecycle journal or any active installation member.
+        shared=self.home/'shared';shared.mkdir()
+        (shared/'sub').mkdir()
+        alias=self.home/'alias';alias.symlink_to(shared,target_is_directory=True)
+        for data,state,config in (
+            (alias/'sub',shared/'sub',self.home/'config'),
+            (shared/'sub'/'..',shared,self.home/'config'),
+            (self.home/'data',alias/'sub',shared/'sub'),
+            (shared,alias/'sub'/'..'/'library'/'nested',self.home/'config'),
+            (shared,shared/'library'/'nested',self.home/'config'),
+        ):
+            with self.subTest(data=data,state=state,config=config):
+                env={**self.env,'XDG_DATA_HOME':str(data),'XDG_STATE_HOME':str(state),'XDG_CONFIG_HOME':str(config)}
+                before=sorted(str(p.relative_to(self.home)) for p in self.home.rglob('*'))
+                r=subprocess.run([sys.executable,str(ROOT/'deploy.py'),'--install','--library-root',str(self.root),'--pdfjs-dir',str(self.pdfjs)],env=env,capture_output=True,text=True,timeout=60)
+                self.assertNotEqual(r.returncode,0,r.stdout+r.stderr)
+                self.assertIn('Overlapping installation paths',r.stderr)
+                self.assertEqual(before,sorted(str(p.relative_to(self.home)) for p in self.home.rglob('*')))
+                self.assertFalse(self.launcher.exists())
+                self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+        # Independently exercise the move planner used by publication and
+        # replay, bypassing the installer preflight. It too must refuse.
+        self.run_cmd('-c',"""import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1])/'app'))
+import recovery
+home=Path(sys.argv[2]);shared=home/'shared';alias=home/'alias'
+app=alias/'sub/library';state=shared/'sub/library'
+config=home/'config/library/config.json';launcher=home/'.local/bin/library'
+try:recovery.move_pairs(app,state,config,launcher,'install','a'*32)
+except ValueError as exc:assert 'Overlapping lifecycle paths' in str(exc)
+else:raise AssertionError('move planner accepted duplicate physical targets')
+""",ROOT,self.home)
+        # A nonoverlapping layout below the same physical ancestor is allowed.
+        env={**self.env,'XDG_DATA_HOME':str(shared/'data'),'XDG_STATE_HOME':str(shared/'state'),'XDG_CONFIG_HOME':str(shared/'config')}
+        r=subprocess.run([sys.executable,str(ROOT/'deploy.py'),'--install','--library-root',str(self.root),'--pdfjs-dir',str(self.pdfjs)],env=env,capture_output=True,text=True,timeout=60)
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        self.assertTrue((shared/'state/library/library.sqlite3').is_file())
+        self.assertFalse((shared/'state/.libra-moves-pending.json').exists())
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+
+    def test_desktop_retry_repeats_failed_directory_sync(self):
+        self.install()
+        self.run_cmd('-c',"""import lifecycle,recovery
+from unittest.mock import patch
+app,state,cfg,launcher=lifecycle.locations()
+directory=app.parent/'applications'
+target=directory/'libra-local.desktop'
+original=recovery.sync_dir
+def fail_after_publication(p):
+    if p==directory and target.exists():raise OSError('injected directory fsync failure')
+    original(p)
+for attempt in range(2):
+    with patch.object(recovery,'sync_dir',side_effect=fail_after_publication):
+        try:lifecycle.desktop(launcher)
+        except OSError as exc:assert 'injected directory fsync failure' in str(exc)
+        else:raise AssertionError('reported success before durable publication')
+    assert target.read_bytes()==lifecycle.desktop_contents(launcher,app)[1]
+    if attempt==0:identity=target.stat().st_ino
+    else:assert target.stat().st_ino==identity
+synced=[]
+def record(p):
+    original(p);synced.append(p)
+with patch.object(recovery,'sync_dir',side_effect=record):
+    lifecycle.desktop(launcher)
+assert directory in synced
+assert target.stat().st_ino==identity
+assert target.read_bytes()==lifecycle.desktop_contents(launcher,app)[1]
+""",cwd=self.app)
+
     def test_real_local_server_desktop_route_and_status(self):
         import urllib.request
         self.install()
@@ -351,7 +423,7 @@ runpy.run_path(sys.argv[0],run_name='__main__')
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27','6.0.0-rc.28','6.0.0-rc.29'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27','6.0.0-rc.28','6.0.0-rc.29','6.0.0-rc.30'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

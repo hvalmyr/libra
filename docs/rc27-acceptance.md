@@ -47,3 +47,7 @@ The new lifecycle move journal completes a recorded installation, retirement or 
 ## RC30 acceptance gate
 
 The independent RC29 review rejected release. Verify all four findings on the exact RC30 commit, including wrong HOME/XDG with two installations, changed staged PDF.js/config/SQLite, retired shortcut substitution, interrupted shortcut publication and refusal of old unbound pending journals. Keep stable HOLD until independent acceptance and the remaining physical desktop, historical migration, privacy/history and licensing gates are satisfied.
+
+## RC31 acceptance gate
+
+RC30 was rejected despite successful CI. Before acceptance, repeat the physical XDG alias/normalization and shortcut fsync-failure counterexamples against RC31, verify rejection before publication, and confirm valid disjoint layouts, recovery and custom shortcut protection still work. Do not waive remaining release gates.
