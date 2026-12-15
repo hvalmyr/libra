@@ -168,8 +168,14 @@ def mountinfo_bytes():
     return Path('/proc/self/mountinfo').read_bytes()
 
 
+class NamespaceRoot:
+    """An nsfs root is not a filesystem-relative directory coordinate."""
+    def __init__(self, value):
+        self.value=value
+
+
 def parse_mountinfo(raw):
-    """Linux mount namespace paths, not the unreliable mount source label."""
+    """Linux mount topology, with opaque roots for namespace files."""
     def path_field(field):
         escapes={b'040':b' ',b'011':b'\t',b'012':b'\n',b'134':b'\\'}
         if re.search(rb'\\(?!040|011|012|134)',field):
@@ -190,9 +196,30 @@ def parse_mountinfo(raw):
             raise ValueError('Invalid mount ID')
         mid=int(fields[0]);device=tuple(map(int,fields[2].split(b':')))
         if mid in entries:raise ValueError('Duplicate mount ID')
-        entries[mid]=(device,path_field(fields[3]),path_field(fields[4]))
+        point=path_field(fields[4])
+        if fields[sep+1]==b'nsfs':
+            # Kernel namespace dentries can be named e.g. net:[4026532936].
+            # Allow only known namespace identifier grammar, and never
+            # reinterpret such an identifier as an ordinary relative path.
+            if re.fullmatch(rb'(?:net|mnt|uts|ipc|pid|user|cgroup|time|pid_for_children|time_for_children):\[[0-9]+\]',fields[3]):
+                root=NamespaceRoot(os.fsdecode(fields[3]))
+            else:
+                root=NamespaceRoot(str(path_field(fields[3])))
+        else:
+            root=path_field(fields[3])
+        entries[mid]=(device,root,point)
     if not entries:raise ValueError('Empty Linux mountinfo')
     return entries
+
+
+def require_spatial_mounts(paths,mounts):
+    # Do not discard namespace mounts, including covered/stacked records.
+    # A namespace file in or above a checked tree cannot be projected as
+    # a directory; the safe action is refusal, not guessing a coordinate.
+    for _,root,point in mounts.values():
+        if isinstance(root,NamespaceRoot) and any(
+                p.is_relative_to(point) or point.is_relative_to(p) for p in paths):
+            raise ValueError('Non-spatial namespace mount intersects checked path')
 
 
 def mount_identity(p):
@@ -226,11 +253,13 @@ def library_mount(root, configured=AUTO_LIBRARY_MOUNT):
     root=Path(root).resolve()
     raw=mountinfo_bytes()
     mounts=parse_mountinfo(raw)
+    require_spatial_mounts((root,),mounts)
 
     def visible(path):
         info,mid=mount_identity(path)
         if mid not in mounts:raise ValueError('Library mount missing from mountinfo')
         device,fsroot,point=mounts[mid]
+        if isinstance(fsroot,NamespaceRoot):raise ValueError('Non-spatial namespace mount cannot hold library')
         if (os.major(info.st_dev),os.minor(info.st_dev))!=device or not path.is_relative_to(point):
             raise ValueError('Inconsistent library mount topology')
         candidates=[q for _,_,q in mounts.values() if path.is_relative_to(q)]
@@ -308,6 +337,7 @@ def require_disjoint(paths,message='Overlapping installation paths',*,moving=Fal
         canonical=[p.resolve() for p in paths]
         raw=mountinfo_bytes()
         mounts=parse_mountinfo(raw)
+        require_spatial_mounts(canonical,mounts)
         cache={}
         def projections(p):
             result=[]
@@ -318,6 +348,7 @@ def require_disjoint(paths,message='Overlapping installation paths',*,moving=Fal
                         cache[ancestor]=None;continue
                     if mid not in mounts:raise ValueError('Descriptor mount missing from mountinfo')
                     device,root,point=mounts[mid]
+                    if isinstance(root,NamespaceRoot):raise ValueError('Non-spatial namespace mount cannot be projected')
                     if (os.major(info.st_dev),os.minor(info.st_dev))!=device or not ancestor.is_relative_to(point):
                         raise ValueError('Descriptor and mountinfo disagree')
                     if str(root).endswith(' (deleted)'):

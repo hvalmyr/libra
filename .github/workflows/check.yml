@@ -16,7 +16,7 @@ jobs:
       - name: Install Poppler for real PDF text extraction
         run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils tesseract-ocr tesseract-ocr-eng
       - run: python3 -m unittest discover -s tests -v
-      - name: Require actual nested bind mount regressions in a private namespace
+      - name: Require actual nested bind and nsfs mount regressions in a private namespace
         run: sudo env LIBRA_REQUIRE_REAL_MOUNTS=1 "$(command -v python3)" -m unittest discover -s tests -p test_library_mount.py -v
       - run: node tests/test_ebook_browser.mjs
       - name: Install optional MCP test dependencies
