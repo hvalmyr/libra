@@ -228,3 +228,9 @@ Installation destinations must be physically disjoint; distinct XDG spellings do
 ### RC32 Linux mount topology and directory durability
 
 Libra validates the installation and recovery paths using the current Linux mount namespace (/proc/self/mountinfo and descriptor mount IDs), in addition to normalized paths and existing directory identities. Static bind mounts of nested directories do not bypass the overlap check. An unavailable or inconsistent topology, or a lifecycle member that is or contains a visible mountpoint, causes refusal before publication. Use disjoint destinations in a stable mount namespace; concurrent changes of mounts or paths are outside the supported concurrency model. Retrying directory creation also retries parent-directory synchronization for existing directories, without changing their permissions. The format-2 recovery journal remains compatible at its original safe locations; no automatic recovery of unbound format-1 journals is introduced.
+
+### Library volume protection (RC33)
+
+New installs and relocations record the required visible mountpoint in the private configuration as `library_mount` (null for a root-filesystem library). Legacy configurations without the field infer it from Linux mount information; a library under an unmounted conventional /mnt or /media volume fails closed rather than indexing a fallback directory. Restore to the same location retains the existing requirement. Explicit null denotes a local root; change private configuration only while Libra is stopped and after verifying the intended storage. This check is not filesystem UUID authentication and assumes a static mount namespace.
+
+AI outline processing is opt-in and sends selected JPEG page images to Codex; ephemeral CLI execution is not a promise of zero provider retention or OS-level confidentiality. Do not submit confidential pages unless permitted by your data-handling rules. Review the provider/account settings separately.

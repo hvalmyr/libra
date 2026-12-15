@@ -33,7 +33,7 @@ def atomic(path,data,mode=0o600):
 def json_bytes(obj):
     return (json.dumps(obj,ensure_ascii=False,indent=2)+'\n').encode()
 
-def root_path(value,create=False):
+def root_path(value,create=False,mountpoint=recovery.AUTO_LIBRARY_MOUNT):
     p=Path(value).expanduser().resolve()
     app,state,cfg,_=locations()
     for protected in (app.resolve(),state.resolve(),cfg.parent.resolve()):
@@ -41,7 +41,7 @@ def root_path(value,create=False):
         for n in ('Books','Courses'):
             if protected.is_relative_to(p/n):raise ValueError('Library folders overlap application data')
     recovery.require_disjoint((app,state,cfg.parent,p/'Books',p/'Courses'),'Library folders overlap application data')
-    if p==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'):raise ValueError('Disk D not mounted')
+    recovery.library_mount(p,mountpoint)
     if create:recovery.durable_mkdir(p)
     if not p.is_dir():raise ValueError('Library root does not exist: '+str(p))
     for n in ('Books','Courses'):
@@ -129,7 +129,8 @@ def install(repo,names,root=None,pdfjs=None):
         recovery.require_disjoint((*targets,source),'PDF.js source overlaps installation')
         requested_root=Path(root).expanduser().resolve()
         if requested_root==source or requested_root.is_relative_to(source):raise ValueError('Library must not be inside PDF.js distribution')
-        root=root_path(root,create=True)
+        mountpoint=recovery.library_mount(requested_root)
+        root=root_path(root,create=True,mountpoint=mountpoint)
         payload={name:(repo/'app'/name).read_bytes() for name in names}
         launcher_data=(repo/'launcher.py').read_bytes()
         for name,data in [*payload.items(),('launcher.py',launcher_data)]:
@@ -148,7 +149,7 @@ def install(repo,names,root=None,pdfjs=None):
                 if (source/name).is_dir():shutil.copytree(source/name,staged_app/'pdfjs'/name)
             for name in PDF_NOTICES:
                 if (source/name).is_file():shutil.copy2(source/name,staged_app/'pdfjs'/name)
-            conf={'base':str(root),'port':choose_port(),'instance':secrets.token_urlsafe(24)}
+            conf={'base':str(root),'library_mount':mountpoint,'port':choose_port(),'instance':secrets.token_urlsafe(24)}
             atomic(staged_config/'config.json',json_bytes(conf))
             # The subprocess imports only staged code and writes only staged state.
             code="import server,sys;from pathlib import Path;server.STATE=Path(sys.argv[1]);server.CONFIG=Path(sys.argv[2]);server.DB=server.STATE/'library.sqlite3';server.refresh()"
@@ -257,6 +258,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.30': {f'6.0.0-rc.{i}' for i in range(1,30)},
             '6.0.0-rc.31': {f'6.0.0-rc.{i}' for i in range(1,31)},
             '6.0.0-rc.32': {f'6.0.0-rc.{i}' for i in range(1,32)},
+            '6.0.0-rc.33': {f'6.0.0-rc.{i}' for i in range(1,33)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
@@ -335,13 +337,17 @@ def rebind_signatures(db,old):
                     count+=c.execute('SELECT changes()').fetchone()[0]
             return count
 
-def refresh_staged(app,db,root):
-    code="import server,sys;from pathlib import Path;server.DB=Path(sys.argv[1]);server.base=lambda:Path(sys.argv[2]);server.refresh()"
-    subprocess.run([sys.executable,'-c',code,str(db),str(root)],cwd=app,check=True)
+def refresh_staged(app,db,root,mountpoint=recovery.AUTO_LIBRARY_MOUNT):
+    mountpoint=recovery.library_mount(root,mountpoint)
+    code="import server,sys,json;from pathlib import Path;server.DB=Path(sys.argv[1]);server.config=lambda:json.loads(sys.argv[2]);server.refresh()"
+    subprocess.run([sys.executable,'-c',code,str(db),json.dumps({'base':str(root),'library_mount':mountpoint})],cwd=app,check=True)
 
 def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
     conf=read_config(cfg);db=state/'library.sqlite3'
-    root=root_path(new_root if new_root is not None else conf['base'])
+    requested=Path(new_root if new_root is not None else conf['base']).expanduser().resolve()
+    same=requested==Path(conf['base']).resolve()
+    mountpoint=recovery.library_mount(requested,conf.get('library_mount',recovery.AUTO_LIBRARY_MOUNT) if same else recovery.AUTO_LIBRARY_MOUNT)
+    root=root_path(requested,mountpoint=mountpoint)
     with maintenance(app,state,conf):
         if read_config(cfg)!=conf:raise ValueError('Configuration changed; retry')
         if expected_version is not None and version(state)!=expected_version:raise ValueError('Libra version changed; retry')
@@ -353,7 +359,7 @@ def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
             with contextlib.closing(readonly(prior)) as old,contextlib.closing(readonly(staged)) as candidate:
                 if schema(old)!=schema(candidate):raise ValueError('Database schema mismatch; restore into a matching Libra installation')
                 signatures=indexed_signatures(candidate)
-            refresh_staged(app,staged,root)
+            refresh_staged(app,staged,root,mountpoint)
             rebound=rebind_signatures(staged,signatures)
             with contextlib.closing(readonly(staged)) as candidate:check_db(candidate)
             print('Rebound signature-bound records:',rebound)
@@ -368,7 +374,7 @@ def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
             recovery.begin(app,state,cfg,launcher,'restore')
             try:
                 recovery.copy_db(staged,db)
-                recovery.atomic(cfg,json_bytes({**conf,'base':str(root)}))
+                recovery.atomic(cfg,json_bytes({**conf,'base':str(root),'library_mount':mountpoint}))
             except BaseException:
                 recovery.rollback(app,state,cfg,launcher)
                 raise
@@ -440,7 +446,10 @@ def doctor(app,state,cfg,launcher):
     def require(ok,message):
         if not ok:raise ValueError(message)
     check('installed_code',lambda:installed_receipt(app,state,launcher))
-    check('library_root',lambda:root_path(read_config(cfg)['base']))
+    def check_root():
+        conf=read_config(cfg)
+        return root_path(conf['base'],mountpoint=conf.get('library_mount',recovery.AUTO_LIBRARY_MOUNT))
+    check('library_root',check_root)
     def db_check():
         db=state/'library.sqlite3'
         require(db.is_file() and not db.is_symlink(),'Missing or unsafe database')
@@ -464,7 +473,7 @@ def retire(app,state,cfg,launcher,restore=False):
     # Same-filesystem renames, never recursive deletion. Preserve config, SQLite,
     # backups and all source books. Require an offline installation.
     conf=read_config(cfg)
-    root_path(conf['base'])
+    root_path(conf['base'],mountpoint=conf.get('library_mount',recovery.AUTO_LIBRARY_MOUNT))
     shortcut=xdg('XDG_DATA_HOME','.local/share')/'applications/libra-local.desktop'
     pairs=[(app,retired_path(app)),(launcher,retired_path(launcher))]
     if any(p.is_symlink() for p in (app,state,cfg,cfg.parent,launcher,*[b for _,b in pairs])):

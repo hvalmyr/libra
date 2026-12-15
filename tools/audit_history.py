@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read-only heuristic scan of reachable Git history; never print matched values."""
+import argparse
 import collections
 import json
 import re
@@ -25,19 +26,29 @@ def git(*args):
 def main():
     if git('rev-parse', '--is-shallow-repository').strip() != b'false':
         raise SystemExit('Full history required (fetch-depth: 0)')
-    objects = {}
-    sensitive = set()
-    for line in git('rev-list', '--objects', '--all').splitlines():
-        oid, _, path = line.partition(b' ')
-        objects[oid] = path
-        if path and SENSITIVE_PATH.search(path.decode('utf-8', 'replace')):
-            sensitive.add(oid)
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check',action='store_true',help='Fail on credential patterns or sensitive historical filenames')
+    args=parser.parse_args()
+    objects=set(git('rev-list','--objects','--all','--no-object-names').splitlines())
+    sensitive=set()
+    sensitive_paths=set()
+    # rev-list --objects prints only one name per object. Traverse every
+    # distinct commit root tree; NUL separation preserves arbitrary filenames.
+    roots=set(git('log','--all','--format=%T').splitlines())
+    for tree in sorted(roots):
+        for entry in git('ls-tree','-r','-z','--full-tree',tree).split(b'\0'):
+            if not entry:continue
+            meta,path=entry.split(b'\t',1)
+            _,kind,oid=meta.split()
+            if kind==b'blob' and SENSITIVE_PATH.search(path.decode('utf-8','replace')):
+                sensitive.add(oid)
+                sensitive_paths.add((oid,path))
     counts = collections.Counter()
     hits = {name: 0 for name in PATTERNS}
     authors = collections.Counter()
     regex = {name: re.compile(pattern) for name, pattern in PATTERNS.items()}
     with subprocess.Popen(['git', 'cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
-        for oid in objects:
+        for oid in sorted(objects):
             p.stdin.write(oid+b'\n')
             p.stdin.flush()
             header = p.stdout.readline().split()
@@ -90,11 +101,15 @@ def main():
         'unique_reachable_objects': len(objects),
         'object_counts': dict(counts),
         'sensitive_path_candidates': len(sensitive),
+        'sensitive_path_occurrences': len(sensitive_paths),
+        'distinct_commit_root_trees': len(roots),
         'pattern_candidate_objects': hits,
         'author_email_categories': dict(authors),
-        'limitations': 'Heuristic counts only; aliases, unrecognized secrets, binary/oversize content, unreachable objects and inaccessible refs require separate review. No matched values printed.',
+        'limitations': 'Heuristic counts only; unrecognized secrets, binary/oversize content, non-commit tree refs, unreachable objects and inaccessible refs require separate review. No matched values printed.',
     }
     print(json.dumps(report, indent=2, sort_keys=True))
+    if args.check and (sensitive or any(v for k,v in hits.items() if k!='personal_path_candidate')):
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

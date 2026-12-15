@@ -27,7 +27,10 @@ DB=STATE/'library.sqlite3'
 STATUSES=['Не начато','В процессе','Завершено','Отложено']
 
 def config(): return json.loads(CONFIG.read_text())
-def base(): return Path(config()['base']).resolve()
+def base():
+    conf=config();root=Path(conf['base']).resolve()
+    recovery.library_mount(root,conf.get('library_mount',recovery.AUTO_LIBRARY_MOUNT))
+    return root
 def port(): return int(config().get('port',18764))
 def encode(x): return json.dumps(x,ensure_ascii=False,separators=(',',':'))
 def safe(x): return encode(x).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
@@ -93,7 +96,6 @@ def refresh():
 
 def _refresh():
     root=base()
-    if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'): raise RuntimeError('Disk D not mounted')
     for n in ('Books','Courses'):
         if not (root/n).is_dir() or (root/n).is_symlink(): raise RuntimeError('Missing library root: '+n)
     entries=scan(root,APP/'library-rename-plan.tsv'); folders=scan_folders(root)
@@ -261,7 +263,6 @@ def cover_for(ident):
     if not row or not row['hash'] or not re.fullmatch(r'[0-9a-f]{64}',row['hash']): return None
     root=base(); p=root/row['path']; ext=p.suffix.lower()
     if ext not in ('.pdf','.epub') or p.resolve()!=p or not p.is_file() or not any(p.is_relative_to(root/n) for n in ('Books','Courses')): return None
-    if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'): return None
     st=p.stat()
     if (st.st_size,st.st_mtime_ns)!=(row['size'],row['mtime']): return None
     COVER_CACHE.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -348,7 +349,6 @@ def reader_file(rel,ebook=False):
         row=c.execute('SELECT id,payload,mtime,size FROM items WHERE path=? AND present=1',(rel,)).fetchone()
     root=base(); p=root/rel
     if not f or not (ebook_path(p) if ebook else p.suffix.lower()=='.pdf') or p.resolve()!=p or not p.is_file() or not any(p.is_relative_to(root/n) for n in ('Books','Courses')): raise ValueError('Книга отсутствует в индексе или недоступна. Обнови каталог.')
-    if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'): raise ValueError('Диск D не подключён')
     if row:
         st=p.stat()
         if st.st_size!=row['size'] or st.st_mtime_ns!=row['mtime']: raise ValueError('PDF изменился. Обнови каталог.')
@@ -677,7 +677,6 @@ INDEX_SLOT=threading.Lock()
 
 def search_root():
     root=base()
-    if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'):raise ValueError('Диск D не подключён')
     return root
 
 def index_one(obj):
@@ -973,7 +972,7 @@ def data_settings(obj):
     global DATA_DIALOG_PROCESS
     action=obj.get('action')
     if action=='info' and set(obj)=={'action'}:
-        return {'base':str(base()),'version':'6.0.0-rc.32','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
+        return {'base':str(base()),'version':'6.0.0-rc.33','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
     if not isinstance(action,str) or action not in DATA_ACTIONS or set(obj)!={'action'}:
         raise ValueError('Недопустимая операция с данными')
     if not importlib.util.find_spec('tkinter') or not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
@@ -992,7 +991,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.32','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.33','instance':config()['instance']})
         if urlparse(self.path).path in ('/workspace','/workspace.mjs'):
             if self.headers.get('Sec-Fetch-Site')=='cross-site':return self.reply(403,{'error':'Forbidden'})
             if urlparse(self.path).path=='/workspace.mjs':return self.reply(200,(APP/'workspace.mjs').read_bytes(),'text/javascript')
@@ -1016,7 +1015,7 @@ class Handler(BaseHTTPRequestHandler):
         tpl=(APP/'template-v3.html').read_text(encoding='utf-8')
         assets={'__STYLES__':'styles.css','__CORE__':'core.js','__VIEWS__':'views.js'}
         tpl=re.sub('|'.join(assets),lambda m:(APP/assets[m.group()]).read_text(encoding='utf-8')+('\n'+(APP/'ui.css').read_text(encoding='utf-8') if m.group()=='__STYLES__' else ''),tpl)
-        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.32'}
+        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.33'}
         html=re.sub('|'.join(mapping),lambda m:mapping[m.group()],tpl)
         self.reply(200,html.encode(),'text/html; charset=utf-8')
     def do_HEAD(self):

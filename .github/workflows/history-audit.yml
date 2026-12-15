@@ -3,9 +3,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - tools/audit_history.py
-      - .github/workflows/history-audit.yml
 permissions:
   contents: read
 jobs:
@@ -18,4 +15,4 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Scan reachable refs without printing secrets
-        run: python3 tools/audit_history.py
+        run: python3 tools/audit_history.py --check

@@ -211,6 +211,50 @@ def mount_identity(p):
     finally:os.close(fd)
 
 
+
+# Missing legacy setting is distinct from an explicitly local (null) root.
+AUTO_LIBRARY_MOUNT = object()
+
+def library_mount(root, configured=AUTO_LIBRARY_MOUNT):
+    """Return and validate the required visible mountpoint for a library root.
+
+    New installs/relocations record it; legacy configs infer it without
+    silently accepting an unmounted volume under the conventional /mnt or
+    /media trees. This is a static mount check, not a filesystem UUID check.
+    """
+    root=Path(root).resolve()
+    raw=mountinfo_bytes()
+    mounts=parse_mountinfo(raw)
+    def visible(path):
+        info,mid=mount_identity(path)
+        if mid not in mounts:raise ValueError('Library mount missing from mountinfo')
+        device,_,point=mounts[mid]
+        if (os.major(info.st_dev),os.minor(info.st_dev))!=device or not path.is_relative_to(point):
+            raise ValueError('Inconsistent library mount topology')
+        return point
+    if configured is AUTO_LIBRARY_MOUNT:
+        ancestor=root
+        while not ancestor.exists() and ancestor!=ancestor.parent:
+            ancestor=ancestor.parent
+        point=visible(ancestor)
+        if point==Path('/'):
+            # Old configurations had no mount metadata. Do not silently
+            # create/use a fallback directory under a removable-volume path.
+            for prefix in (Path('/mnt'),Path('/media')):
+                if root.is_relative_to(prefix) and root!=prefix:
+                    point=prefix/root.relative_to(prefix).parts[0]
+                    break
+        configured=None if point==Path('/') else str(point)
+    if configured is not None:
+        if not isinstance(configured,str):raise ValueError('Invalid library mount setting')
+        point=Path(configured)
+        if not point.is_absolute() or point==Path('/') or str(point)!=configured or point.resolve()!=point or not root.is_relative_to(point):
+            raise ValueError('Invalid library mount setting')
+        if not point.is_dir() or visible(point)!=point:
+            raise ValueError('Required library volume is not mounted')
+    if mountinfo_bytes()!=raw:raise ValueError('Library mount topology changed')
+    return configured
+
 def require_disjoint(paths,message='Overlapping installation paths',*,moving=False):
     """Prove disjointness in the static Linux mount namespace or fail closed.
 

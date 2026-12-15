@@ -29,11 +29,14 @@ def execute(action,selection,root,expected_version,confirmed=False):
             if lifecycle.version(state)!=expected_version:raise ValueError('Версия изменилась. Повтори операцию.')
             return str(lifecycle.export_archive(state,selection))
     if not confirmed:raise ValueError('Нужно явно подтвердить остановку сервера и операцию')
-    target=lifecycle.root_path(root)
+    conf=lifecycle.read_config(cfg)
+    requested=Path(root).expanduser().resolve()
+    mountpoint=conf.get('library_mount',recovery.AUTO_LIBRARY_MOUNT) if requested==Path(conf['base']).resolve() else recovery.AUTO_LIBRARY_MOUNT
+    target=lifecycle.root_path(requested,mountpoint=mountpoint)
     source=selection if action in ('restore','import') else None
     if source is not None:preflight_restore(app,state,source,expected_version)
     # No HTTP mutation or server shutdown before the native dialog confirms.
-    conf=lifecycle.read_config(cfg)
+    if lifecycle.read_config(cfg)!=conf:raise ValueError('Configuration changed; retry')
     lifecycle.stop(app,state,conf)
     lifecycle.replace_data(app,state,cfg,source,target,expected_version=expected_version)
     return str(target)
