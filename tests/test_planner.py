@@ -1,5 +1,6 @@
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,3 +52,26 @@ with server.connect() as c:
     assert json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])['cycleCalendar']==setting
 """
             subprocess.run([sys.executable,'-c',code],env=env,check=True)
+
+    @unittest.skipUnless(shutil.which('node'),'node required for calendar rendering checks')
+    def test_cycle_week_display_and_month_boundary(self):
+        code=r"""const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('app/views.js','utf8');
+const css=fs.readFileSync('app/styles.css','utf8');
+const start=source.indexOf('const cycleDayMs='),end=source.indexOf('let cycleOverview=',start);
+assert(start>=0&&end>start);
+vm.runInNewContext(source.slice(start,end)+`
+  for(let week=0;week<52;week++){
+    const c=cycleInfo(cycleShift('2024-01-01',week*7),'2024-01-01');
+    assert.equal(cycleWeekText(c),week%13===12?'Rest':String(week%13%4+1));
+  }
+  assert.equal(cycleWeekText(null),'—');
+  assert.equal(cycleWeekText(cycleInfo('2024-12-30','2024-01-01')),'1');
+`,{assert});
+assert(source.includes('cycleWeekText(ci)'));
+assert(source.includes("cell.classList.toggle('outside',d.getMonth()!==month.getMonth())"));
+assert.match(css,/\.calendar-day\.outside\{[^}]*background:color-mix/);
+assert.match(css,/\.calendar-day\.outside\.cycle-rest-day:not\(\[aria-pressed=true\]\)/);
+assert.match(css,/\.calendar-day\[aria-pressed=true\]\{[^}]*background:var\(--active\)/);
+"""
+        subprocess.run(['node','-e',code],cwd=ROOT,check=True)

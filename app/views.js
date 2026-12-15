@@ -39,6 +39,7 @@ function cycleInfo(day,start){
  const n=Math.floor((Date.parse(day)-Date.parse(start))/(7*cycleDayMs)),year=Math.floor(n/52)+1,week=n%52+1,quarter=Math.floor((week-1)/13),within=(week-1)%13;
  return {year,week,rest:within===12,cycle:within===12?null:quarter*3+Math.floor(within/4)+1,cycleWeek:within===12?null:within%4+1,monday:cycleShift(start,n*7)};
 }
+function cycleWeekText(c){return c?(c.rest?'Rest':String(c.cycleWeek)):'—'}
 function cycleLabel(c){return c?'Год '+c.year+' · Неделя '+c.week+'/52 · '+(c.rest?'Rest week':'Цикл '+c.cycle+'/12 · '+c.cycleWeek+'/4'):'До начала отсчёта'}
 let cycleOverview=false;
 function cycleControls(out){
@@ -95,7 +96,7 @@ function renderCalendar(out){
  for(let i=0;i<weeks*7;i++){
   const d=new Date(first);d.setDate(first.getDate()+i);const iso=localDay(d),entries=scheduleEntries(iso),open=entries.filter(x=>x.deadline||!occurrenceDone(x.t,iso)).length;
   const ci=cyc?cycleInfo(iso,cyc.start):null;
-  if(cyc&&i%7===0){const weekLabel=el('div','calendar-cycle-label'+(ci?.rest?' rest':''),ci?String(ci.week):'—');if(ci){weekLabel.title=cycleLabel(ci);weekLabel.append(el('small','',ci.rest?'Rest':'C'+ci.cycle+' · '+ci.cycleWeek))}grid.append(weekLabel)}
+  if(cyc&&i%7===0){const weekLabel=el('div','calendar-cycle-label'+(ci?.rest?' rest':''),cycleWeekText(ci));if(ci){weekLabel.title=cycleLabel(ci);weekLabel.setAttribute('aria-label',cycleLabel(ci))}grid.append(weekLabel)}
   const cell=btn('',()=>{calendarDay=iso;calendarMonth=iso.slice(0,7);render()},'calendar-day');cell.dataset.day=iso;if(ci?.rest)cell.classList.add('cycle-rest-day');cell.classList.toggle('outside',d.getMonth()!==month.getMonth());cell.classList.toggle('today',iso===today());cell.setAttribute('aria-pressed',String(iso===calendarDay));cell.setAttribute('aria-label',dueLabel(iso)+', занятий: '+entries.length+', осталось: '+open);
   cell.append(el('span','calendar-number',String(d.getDate())));if(entries.length){const dots=el('span','calendar-dots');for(const x of entries.slice(0,4))dots.append(el('span','calendar-dot'+(x.deadline?' deadline':occurrenceDone(x.t,iso)?' finished':'')));if(entries.length>4)dots.append(el('small','', '+'+(entries.length-4)));cell.append(dots)}grid.append(cell);
  }
