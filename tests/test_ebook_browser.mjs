@@ -132,6 +132,17 @@ http.serve_forever()`],{env,cwd:app});
  await waitFor(async()=> (await state(ebookState)).position.chapter===1,'chapter saved');
  await click('library');
  await expect("location.pathname==='/' && document.getElementById('nav').childElementCount>0",'return to library');
+ await go('/ebook?path=Books%2Flong.fb2');
+ await expect("document.getElementById('text').textContent.includes('Second section.')",'ebook reopened at saved chapter');
+ await show();
+ await click('marksBtn');
+ await expect("document.querySelector('.notebook-card')?.textContent.includes('Test note')",'note retained after reopening');
+ await evaluate("document.querySelector('.notebook-open.annotation-quote').click()");
+ await expect("document.getElementById('text').dataset.annotationUnit==='0' && CSS.highlights.get('libra-note-mint')?.size===1",'notebook jump restores exact text range');
+ await expect("[...CSS.highlights.get('libra-note-mint')][0].toString()==='Chapter one'",'exact note quote after jump');
+ await waitFor(async()=> (await state(ebookState)).position.chapter===0,'jump saved');
+ await click('library');
+ await expect("location.pathname==='/' && document.getElementById('nav').childElementCount>0",'return after annotation jump');
  await go('/reader?path=Books%2Fsample.pdf');
  await expect("document.querySelector('.pdf-page canvas')!==null && !document.getElementById('zoomPlus').disabled",'PDF fixture');
  await show();
@@ -151,6 +162,6 @@ http.serve_forever()`],{env,cwd:app});
  await expect("document.getElementById('zoomFit').textContent==='Вся'",'fit page reset');
  await waitFor(async()=> (await state(pdfState)).zoom==='page','fit page persisted');
  assert.deepEqual(errors,[],'no uncaught browser errors');
- console.log('Chromium: square sidebar, direct FB2 reading, typography, scroll progress, bookmark, theme, chapter navigation, PDF zoom fixture passed.');
+ console.log('Chromium: sidebar, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture passed.');
 }catch(e){for(const p of children)console.error(p.log());throw e}
 finally{ws?.close();for(const p of children)p.kill();await sleep(200);await fs.rm(tmp,{recursive:true,force:true,maxRetries:4})}
