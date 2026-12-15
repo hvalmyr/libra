@@ -5,7 +5,16 @@ const path=new URL(location.href).searchParams.get('path')||'';
 const qs='?path='+encodeURIComponent(path);
 const icons={list:'<path d="M8 5h12M8 12h12M8 19h12"/><circle cx="4" cy="5" r=".7"/><circle cx="4" cy="12" r=".7"/><circle cx="4" cy="19" r=".7"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',bookmark:'<path d="M6 3h12v18l-6-4-6 4z"/>',bookmarkfill:'<path d="M6 3h12v18l-6-4-6 4z" fill="currentColor"/>',down:'<path d="m6 9 6 6 6-6"/>',left:'<path d="m15 5-7 7 7 7"/>',right:'<path d="m9 5 7 7-7 7"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',sliders:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--bg)"/><circle cx="16" cy="12" r="2" fill="var(--bg)"/><circle cx="10" cy="18" r="2" fill="var(--bg)"/>',unread:'<circle cx="12" cy="12" r="8.5"/>',reading:'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',done:'<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/>',paused:'<circle cx="12" cy="12" r="8.5"/><path d="M10 8v8m4-8v8"/>'};
 function glyph(name){return '<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[name]+'</svg>'}
+Object.assign(icons,{left:'<path d="m15 6-6 6 6 6"/>',right:'<path d="m9 6 6 6-6 6"/>',down:'<path d="m6 9 6 6 6-6"/>'});
 document.querySelectorAll('[data-glyph]').forEach(b=>b.innerHTML=glyph(b.dataset.glyph));
+let panelSide='right';try{panelSide=localStorage.getItem('libra-panel-side')==='left'?'left':'right'}catch{}
+function setPanelSide(v){panelSide=v==='left'?'left':'right';document.documentElement.dataset.panelSide=panelSide;try{localStorage.setItem('libra-panel-side',panelSide)}catch{}}
+setPanelSide(panelSide);
+function syncMenuSlider(value,max,min=0){
+ const slider=$('menuProgress');slider.min=String(min);slider.max=String(max);slider.value=String(value);slider.disabled=max<=min;slider.style.setProperty('--pct',(max>min?100*(value-min)/(max-min):100)+'%');
+}
+$('menuProgress').addEventListener('input',e=>{const x=e.target;const min=Number(x.min),max=Number(x.max);x.style.setProperty('--pct',(max>min?100*(Number(x.value)-min)/(max-min):100)+'%')});
+
 const statuses=['Не начато','В процессе','Завершено','Отложено'],statusIcons=['unread','reading','done','paused'];
 const allowed=new Set('div section article p h1 h2 h3 h4 h5 h6 blockquote pre code em strong i b u s sub sup ul ol li dl dt dd table thead tbody tfoot tr th td br hr span figure figcaption'.split(' '));
 function node(value){
@@ -43,7 +52,7 @@ function offset(){const max=stage.scrollHeight-stage.clientHeight;return max>1?c
 function progress(f=offset()){return clamp((weights[current]+info.chapters[current].weight*f)/total*100,0,100)}
 function position(){return {path,chapter:current,offset:offset(),progress:progress(),chapters:info.chapters.length}}
 function update(){
- if(!ready)return;const pct=progress();$('fill').style.width=pct+'%';$('progress').setAttribute('aria-valuenow',pct.toFixed(2));
+ if(!ready)return;const pct=progress();syncMenuSlider(pct,100);$('menuChapterTitle').textContent=info.chapters[current].title;$('menuChapter').title=info.chapters[current].title;$('menuRemaining').textContent='ещё '+(info.chapters.length-current-1)+' разд.';$('menuPosition').textContent=Math.floor(pct)+'% · '+(current+1)+' из '+info.chapters.length+' разд.';$('fill').style.width=pct+'%';$('progress').setAttribute('aria-valuenow',pct.toFixed(2));
  $('position').textContent=Math.floor(pct)+'%';$('chapter').textContent=info.chapters[current].title;
  $('chapter').title=info.chapters[current].title;$('prev').disabled=current===0&&stage.scrollTop<=1;
  $('next').disabled=current===info.chapters.length-1&&offset()>=.999;
@@ -80,7 +89,7 @@ function step(d){
  if(d>0&&current<info.chapters.length-1)openChapter(current+1,0);
  else if(d<0&&current>0)openChapter(current-1,1);
 }
-function showControls(v){controls=v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePanel();stage.focus({preventScroll:true})}$('hint').classList.add('fade')}
+function showControls(v){controls=v;$('readerNav').hidden=!v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePanel();stage.focus({preventScroll:true})}$('hint').classList.add('fade')}
 function closePanel(){panel='';$('panel').hidden=true;$('panelBody').replaceChildren();$('identity').setAttribute('aria-expanded','false')}
 function openPanel(name,title,left=false){
  if(panel===name){closePanel();return null}
@@ -97,6 +106,7 @@ function appearance(){
  choices(p,'Шрифт',[['serif','Антиква'],['sans','Гротеск'],['mono','Моно']],prefs.font,v=>layoutChange(()=>prefs.font=v));
  choices(p,'Межстрочный интервал',[[1.35,'Плотно'],[1.6,'Обычно'],[1.9,'Свободно']],prefs.leading,v=>layoutChange(()=>prefs.leading=v));
  choices(p,'Ширина строки',[[55,'Узкая'],[70,'Средняя'],[90,'Широкая']],prefs.width,v=>layoutChange(()=>prefs.width=v));
+ choices(p,'Сторона панелей',[['left','Слева'],['right','Справа']],panelSide,setPanelSide);
  p.append(button('Полноэкранный режим',()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>{});closePanel()},'result'));
 }
 function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',true);if(!p)return;
@@ -127,16 +137,18 @@ async function quick(){
  }catch(e){list.textContent=e.message}
 }
 function search(){if(!ready)return;const p=openPanel('search','Поиск по тексту',true);if(!p)return;
- const q=element('input','','searchbox');q.type='search';q.placeholder='Слово или фраза';q.setAttribute('aria-label','Поисковый запрос');const list=element('div');p.append(q,list);q.focus();
- q.oninput=()=>{list.replaceChildren();const phrase=q.value.trim().toLocaleLowerCase();if(!phrase)return;let count=0;
+ const q=element('input','','searchbox');q.type='search';q.placeholder='Слово или фраза';q.setAttribute('aria-label','Поисковый запрос');const list=element('div'),form=element('form','','inline-find'),find=button('Найти',()=>{});find.type='submit';find.onclick=null;form.append(q,find);p.append(form,list);q.focus();
+ form.onsubmit=e=>{e.preventDefault();{list.replaceChildren();const phrase=q.value.trim().toLocaleLowerCase();if(!phrase)return;let count=0;
  for(let i=0;i<info.chapters.length&&count<100;i++){const text=textOf(info.chapters[i].tree).replace(/\s+/g,' '),at=text.toLocaleLowerCase().indexOf(phrase);if(at<0)continue;count++;const b=button('',()=>{openChapter(i,0);closePanel()},'result');const m=element('span','','meta');m.append(element('strong',info.chapters[i].title),element('small',text.slice(Math.max(0,at-45),at+phrase.length+90)));b.append(m);list.append(b)}
- if(!count)list.append(element('p','Ничего не найдено.'))};
+ if(!count)list.append(element('p','Ничего не найдено.'))}};
 }
 $('library').onclick=()=>navigate(null);$('identity').onclick=quick;$('appearanceBtn').onclick=appearance;$('tocBtn').onclick=$('chapter').onclick=toc;
 $('markBtn').onclick=mark;$('marksBtn').onclick=()=>annotationUI.notebook();$('statusBtn').onclick=statusMenu;$('searchBtn').onclick=search;$('close').onclick=closePanel;
 $('smaller').onclick=()=>changeSize(-2);$('larger').onclick=()=>changeSize(2);$('fontReset').onclick=()=>layoutChange(()=>prefs.size=20);
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
-$('progress').onclick=e=>{if(!ready)return;const value=clamp(e.clientX/innerWidth,0,1)*total;let i=weights.length-1;while(i>0&&weights[i]>value)i--;openChapter(i,(value-weights[i])/info.chapters[i].weight)};
+function seekFraction(f){if(!ready)return;const value=clamp(f,0,1)*total;let i=weights.length-1;while(i>0&&weights[i]>value)i--;openChapter(i,(value-weights[i])/info.chapters[i].weight)}
+$('menuChapter').onclick=()=>toc();$('menuPosition').onclick=()=>toc();$('menuProgress').step='0.1';$('menuProgress').onchange=e=>seekFraction(Number(e.target.value)/100);
+$('progress').onclick=e=>seekFraction(e.clientX/innerWidth);
 $('progress').onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();e.stopPropagation();step(e.key==='ArrowRight'?1:-1)}};
 stage.addEventListener('scroll',()=>{if(!ready||restoring)return;update();dirty=true;clearTimeout(timer);timer=setTimeout(()=>persist(),450)},{passive:true});
 stage.addEventListener('pointerdown',e=>pointer={x:e.clientX,y:e.clientY});
