@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **4.7.1**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **4.8.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -29,7 +29,17 @@ The book details editor changes title, author, publication year, publisher, lang
 
 ## Annotations
 
-Select text within a PDF page or EPUB/FB2 chapter, then choose Quote (Q), Note (N), a palette color or Copy (C). Quotes use a translucent fill, notes a colored underline. Close the note editor to save; Cancel discards the draft. The notebook combines quotes, notes and existing bookmarks with search and color filters. Annotations are stored in SQLite using text offsets and exact quotes, never screen coordinates or changes to the source files. A unique text match is used as a fallback; ambiguous or missing matches are not silently attached. Requires Chromium CSS Custom Highlights; scanned PDFs without a text layer cannot be annotated. Existing ebook bookmarks remain one per chapter. No cloud, publishing or translation integration is added.
+Select text within a PDF page or EPUB/FB2 chapter, then choose Quote (Q), Note (N), a palette color or Copy (C). Quotes use a translucent fill, notes a colored underline. Close the note editor to save; Cancel discards the draft. The notebook combines quotes, notes and existing bookmarks with search and color filters. Annotations are stored in SQLite using text offsets and exact quotes, never screen coordinates or changes to the source files. A unique text match is used as a fallback; ambiguous or missing matches are not silently attached. Requires Chromium CSS Custom Highlights; scanned PDFs without a text layer cannot be annotated. Ebook bookmarks can share a chapter at different scroll positions. No cloud, publishing or translation integration is added.
+
+## Reading tools 4.8
+
+Select text across neighboring rendered PDF pages in spread or continuous mode. A single annotation retains all ranges, up to 12 pages and 4000 UTF-16 characters in the reader. EPUB/FB2 selections are within the currently rendered chapter. Internal PDF destinations and local EPUB/FB2 links, including referenced footnote documents outside an EPUB spine, support returning to the previous reading location. External publication links remain inactive. PDF link behavior depends on PDF.js destination data.
+
+EPUB/FB2 bookmarks now support multiple distinct scroll positions per chapter; existing bookmarks and comments are migrated once. Comments are independently attached to the position. PDF bookmarks remain page-based, so multiple pages of a chapter can be bookmarked. Reflow bookmarks use chapter scroll fractions, not exact character anchors after a change of typography.
+
+In PDF appearance settings choose the OCR language and "Распознать страницу (OCR)" on a page without extractable text. Requires locally installed Poppler and Tesseract with the selected language data (default Russian + English). On Arch/CachyOS: install poppler, tesseract, tesseract-data-eng, tesseract-data-rus; Spanish and French language packages are optional. No OCR work or upload occurs automatically. Each recognized page gets a cached selectable text layer and becomes searchable in the reader and global search. OCR is per-page, not batch, and word geometry/accuracy depends on scan quality. A cached page is not silently replaced by another language result, preserving saved annotation anchors. Input file cap 512 MiB, raster cap 2600 px, 45-second rendering and 120-second OCR timeouts. Originals are unchanged.
+
+The global notebook exports Markdown and JSON locally, including notes, quotes, bookmarks, comments and locations, independent of active UI filters. It exports the available notebook dataset (up to 10,000 entries per source type); JSON is an export, not an import/restore function.
 
 ## Notebook and dashboard
 
@@ -41,7 +51,7 @@ Click the reading surface to toggle the toolbar and centered navigation slider. 
 
 ## Reading formats
 
-PDF uses local PDF.js. EPUB (XML/XHTML spine), FB2 and single-file FB2.ZIP use a separate reflowable, selectable-text reader without additional runtime dependencies. Use the toolbar minus/plus and the center reset button to change PDF scale or text size. EPUB/FB2 supports four themes, fonts, line spacing, column width, chapter navigation, text search, one bookmark per chapter and saved reading position. The parser renders a restricted reading tree, not original publication HTML/CSS; scripts, external resources, SVG, DRM and arbitrary publication styling are unsupported. Raster illustrations are bounded; search results navigate to chapters. Reflow position is stored as chapter and scroll fraction, and progress is estimated by chapter text lengths rather than PDF page numbers.
+PDF uses local PDF.js. EPUB (XML/XHTML spine), FB2 and single-file FB2.ZIP use a separate reflowable, selectable-text reader without additional runtime dependencies. Use the toolbar minus/plus and the center reset button to change PDF scale or text size. EPUB/FB2 supports four themes, fonts, line spacing, column width, chapter navigation, text search, multiple bookmarks per chapter and saved reading position. The parser renders a restricted reading tree, not original publication HTML/CSS; scripts, external resources, SVG, DRM and arbitrary publication styling are unsupported. Raster illustrations are bounded; search results navigate to chapters. Reflow position is stored as chapter and scroll fraction, and progress is estimated by chapter text lengths rather than PDF page numbers.
 
 Upgrading from a recorded 4.3.x deployment adds the new reader files and tables. The backup/rollback path preserves the prior code and database. Close old browser tabs before updating.
 
