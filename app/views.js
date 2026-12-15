@@ -30,6 +30,40 @@ function renderDashboard(){$('heading').textContent='Дашборд';const books
 let plannerView='calendar',calendarDay=today(),calendarMonth=calendarDay.slice(0,7);
 function localDay(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function calendarDate(s){return new Date(s+'T12:00:00')}
+// Civil-day arithmetic: DST and calendar-year boundaries never change week numbers.
+const cycleDayMs=86400000;
+function cycleMonday(day){return /^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day&&new Date(day).getUTCDay()===1}
+function cycleShift(day,days){return new Date(Date.parse(day)+days*cycleDayMs).toISOString().slice(0,10)}
+function cycleInfo(day,start){
+ if(!cycleMonday(start)||day<start)return null;
+ const n=Math.floor((Date.parse(day)-Date.parse(start))/(7*cycleDayMs)),year=Math.floor(n/52)+1,week=n%52+1,quarter=Math.floor((week-1)/13),within=(week-1)%13;
+ return {year,week,rest:within===12,cycle:within===12?null:quarter*3+Math.floor(within/4)+1,cycleWeek:within===12?null:within%4+1,monday:cycleShift(start,n*7)};
+}
+function cycleLabel(c){return c?'Год '+c.year+' · Неделя '+c.week+'/52 · '+(c.rest?'Rest week':'Цикл '+c.cycle+'/12 · '+c.cycleWeek+'/4'):'До начала отсчёта'}
+let cycleOverview=false;
+function cycleControls(out){
+ const setting=prefs.cycleCalendar||{enabled:false,start:''},box=el('div','cycle-settings'),label=el('label','cycle-switch'),check=el('input');check.type='checkbox';check.checked=setting.enabled;check.setAttribute('aria-label','52-недельный календарь');label.append(check,el('span','','52-недельный календарь'));box.append(label);
+ const form=el('form','cycle-date-form'),date=el('input');date.type='date';date.required=true;date.step='7';date.min='0001-01-01';date.setAttribute('aria-label','Понедельник начала отсчёта');
+ date.value=setting.start||cycleShift(today(),-((new Date(today()).getUTCDay()+6)%7));const apply=btn('Применить',()=>{},'primary');apply.type='submit';form.append(date,apply);form.hidden=!setting.enabled;
+ const feedback=el('p','feature-feedback');box.append(form,feedback);
+ function commit(enabled,start){prefs.cycleCalendar={enabled,start};save();render()}
+ check.onchange=()=>{if(!check.checked){commit(false,setting.start);return}if(setting.start){commit(true,setting.start);return}form.hidden=false;date.focus()};
+ form.onsubmit=e=>{e.preventDefault();if(!cycleMonday(date.value)){feedback.textContent='Выбери понедельник.';return}cycleOverview=false;commit(true,date.value)};
+ date.oninput=()=>{feedback.textContent=date.value&&!cycleMonday(date.value)?'Начало должно приходиться на понедельник.':''};
+ out.append(box);
+ if(!setting.enabled)return;
+ const info=cycleInfo(calendarDay,setting.start),summary=el('div','cycle-summary');summary.append(el('span','cycle-current',cycleLabel(info)));
+ const overview=btn(cycleOverview?'Скрыть год':'52 недели',()=>{cycleOverview=!cycleOverview;render()},'textbutton');overview.setAttribute('aria-expanded',String(cycleOverview));summary.append(overview);out.append(summary);
+ if(cycleOverview){
+  const y=info?.year||1,begin=cycleShift(setting.start,(y-1)*364),map=el('div','cycle-year-map');map.setAttribute('aria-label','52 недели года '+y);
+  for(let q=0;q<4;q++){
+   const group=el('div','cycle-quarter');for(let j=0;j<13;j++){
+    const week=q*13+j+1,monday=cycleShift(begin,(week-1)*7),c=cycleInfo(monday,setting.start);
+    const b=btn(String(week),()=>{calendarDay=monday;calendarMonth=monday.slice(0,7);render()},'cycle-week'+(c.rest?' rest':''));b.title=cycleLabel(c)+' · '+dueLabel(monday);b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(info?.week===week));group.append(b);
+   }map.append(group)
+  }out.append(map,el('p','meta','Rest week: 13, 26, 39, 52 · '+dueLabel(begin)+' — '+dueLabel(cycleShift(begin,363))));
+ }
+}
 function scheduleEntries(day,overdue=false){
  const rows=[];
  for(const p of planList()){
@@ -53,13 +87,16 @@ function renderCalendar(out){
  const month=calendarDate(calendarMonth+'-01'),head=el('div','calendar-head');
  const prev=btn('Предыдущий месяц',()=>shift(-1),'iconbtn','left'),next=btn('Следующий месяц',()=>shift(1),'iconbtn','right');
  function shift(delta){const d=new Date(month.getFullYear(),month.getMonth()+delta,1,12);calendarMonth=localDay(d).slice(0,7);calendarDay=calendarMonth+'-01';render()}
- head.append(prev,el('h2','calendar-month',month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})),next,btn('Сегодня',()=>{calendarDay=today();calendarMonth=calendarDay.slice(0,7);render()},'textbutton'));out.append(head);
- const grid=el('div','calendar-grid');for(const day of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(el('div','calendar-weekday',day));
+ head.append(prev,el('h2','calendar-month',month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})),next,btn('Сегодня',()=>{calendarDay=today();calendarMonth=calendarDay.slice(0,7);render()},'textbutton'));out.append(head);cycleControls(out);
+ const cyc=prefs.cycleCalendar?.enabled?prefs.cycleCalendar:null;
+ const grid=el('div','calendar-grid'+(cyc?' with-cycles':''));if(cyc)grid.append(el('div','calendar-weekday','Нед.'));for(const day of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(el('div','calendar-weekday',day));
  const first=new Date(month);first.setDate(1-(first.getDay()+6)%7);
  const last=new Date(month.getFullYear(),month.getMonth()+1,0,12),weeks=Math.ceil(((month.getDay()+6)%7+last.getDate())/7);
  for(let i=0;i<weeks*7;i++){
   const d=new Date(first);d.setDate(first.getDate()+i);const iso=localDay(d),entries=scheduleEntries(iso),open=entries.filter(x=>x.deadline||!occurrenceDone(x.t,iso)).length;
-  const cell=btn('',()=>{calendarDay=iso;calendarMonth=iso.slice(0,7);render()},'calendar-day');cell.dataset.day=iso;cell.classList.toggle('outside',d.getMonth()!==month.getMonth());cell.classList.toggle('today',iso===today());cell.setAttribute('aria-pressed',String(iso===calendarDay));cell.setAttribute('aria-label',dueLabel(iso)+', занятий: '+entries.length+', осталось: '+open);
+  const ci=cyc?cycleInfo(iso,cyc.start):null;
+  if(cyc&&i%7===0){const weekLabel=el('div','calendar-cycle-label'+(ci?.rest?' rest':''),ci?String(ci.week):'—');if(ci){weekLabel.title=cycleLabel(ci);weekLabel.append(el('small','',ci.rest?'Rest':'C'+ci.cycle+' · '+ci.cycleWeek))}grid.append(weekLabel)}
+  const cell=btn('',()=>{calendarDay=iso;calendarMonth=iso.slice(0,7);render()},'calendar-day');cell.dataset.day=iso;if(ci?.rest)cell.classList.add('cycle-rest-day');cell.classList.toggle('outside',d.getMonth()!==month.getMonth());cell.classList.toggle('today',iso===today());cell.setAttribute('aria-pressed',String(iso===calendarDay));cell.setAttribute('aria-label',dueLabel(iso)+', занятий: '+entries.length+', осталось: '+open);
   cell.append(el('span','calendar-number',String(d.getDate())));if(entries.length){const dots=el('span','calendar-dots');for(const x of entries.slice(0,4))dots.append(el('span','calendar-dot'+(x.deadline?' deadline':occurrenceDone(x.t,iso)?' finished':'')));if(entries.length>4)dots.append(el('small','', '+'+(entries.length-4)));cell.append(dots)}grid.append(cell);
  }
  out.append(grid);

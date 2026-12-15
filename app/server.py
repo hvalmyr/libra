@@ -136,6 +136,12 @@ def clean_preferences(pp, items):
         if v=='': return v
         if not isinstance(v,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',v): raise ValueError('Invalid planner date')
         datetime.date.fromisoformat(v); return v
+    cycle=pp.get('cycleCalendar',{'enabled':False,'start':''})
+    if not isinstance(cycle,dict) or type(cycle.get('enabled')) is not bool:raise ValueError('Invalid cycle calendar')
+    start=date(cycle.get('start',''))
+    if start and datetime.date.fromisoformat(start).weekday()!=0:raise ValueError('Cycle calendar starts on Monday')
+    if cycle['enabled'] and not start:raise ValueError('Cycle calendar start is required')
+    out['cycleCalendar']={'enabled':cycle['enabled'],'start':start}
     plans=pp.get('plans',[])
     if not isinstance(plans,list) or len(plans)>100: raise ValueError('Invalid plans (maximum 100)')
     result=[]; ids=set(); total=0
@@ -712,7 +718,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.0','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.1','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
