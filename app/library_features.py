@@ -1,5 +1,6 @@
 """Local catalog enrichment, notebook aggregation and bounded text indexing."""
 import base64
+import hashlib
 import binascii
 import json
 import re
@@ -145,9 +146,38 @@ def notebook(c):
 def supported(rel):
     return rel.lower().endswith(".pdf") or ebook_path(rel)
 
-def index_status(c):
-    rows=[dict(r) for r in c.execute("""SELECT i.id,i.path,i.hash,t.status,t.message FROM items i
-        LEFT JOIN text_index t ON t.id=i.id AND t.hash=i.hash WHERE i.present=1""") if r["hash"] and supported(r["path"])]
+def file_signature(st):
+    return "stat:"+str(st.st_ino)+":"+str(st.st_size)+":"+str(st.st_mtime_ns)
+
+def sources(c,root=None):
+    rows=[]
+    known=set()
+    for r in c.execute("SELECT id,path,hash,size,mtime,payload FROM items WHERE present=1"):
+        if not r["hash"] or not supported(r["path"]):continue
+        known.add(r["path"]);meta=json.loads(r["payload"]);meta.update(overrides(c,r["id"]))
+        rows.append(dict(id=r["id"],path=r["path"],hash=r["hash"],size=r["size"],mtime=r["mtime"],
+                         title=meta["title"],author=meta.get("author",""),tracked=True))
+    if root is not None:
+        for r in c.execute("SELECT path,payload FROM folders"):
+            rel=r["path"]
+            if rel in known or not supported(rel):continue
+            meta=json.loads(r["payload"])
+            if meta.get("folder"):continue
+            p=root/rel
+            try:
+                if p.resolve()!=p or not p.is_file() or not any(p.is_relative_to(root/n) for n in ("Books","Courses")):continue
+                st=p.stat()
+            except OSError:continue
+            rows.append(dict(id="file:"+hashlib.sha256(rel.encode("utf-8")).hexdigest(),path=rel,hash=file_signature(st),size=st.st_size,mtime=st.st_mtime_ns,title=meta.get("name",p.name),author="",tracked=False))
+    return rows
+
+def index_status(c,root=None):
+    previous={r["id"]:dict(r) for r in c.execute("SELECT * FROM text_index")}
+    rows=sources(c,root)
+    for r in rows:
+        old=previous.get(r["id"])
+        r.update(status=old["status"] if old and old["hash"]==r["hash"] else None,
+                 message=old["message"] if old and old["hash"]==r["hash"] else "")
     return {"total":len(rows),"done":sum(r["status"] is not None for r in rows),
             "indexed":sum(r["status"] in ("ok","limited") for r in rows),
             "issues":[{"path":r["path"],"message":r["message"],"status":r["status"]} for r in rows if r["status"] in ("error","empty","limited")],
@@ -182,17 +212,20 @@ def extract(p):
         return [(i,tree_text(ch["tree"])) for i,ch in enumerate(read_book(p)["chapters"])],False
     return pdf_text(p)
 
-def search(c,query):
+def search(c,query,root=None):
     query=clean_text(query,300)
     needle=norm(plain(query))
     if len(needle)<2:raise ValueError("Введите хотя бы два символа")
-    rows=c.execute("""SELECT i.id,i.path,i.payload,x.unit,x.body,x.search FROM text_chunks x
-        JOIN items i ON i.id=x.id AND i.present=1 JOIN text_index t ON t.id=i.id AND t.hash=i.hash
+    c.execute("CREATE TEMP TABLE IF NOT EXISTS active_search_sources(id TEXT PRIMARY KEY,hash TEXT,path TEXT,title TEXT,author TEXT)")
+    c.execute("DELETE FROM active_search_sources")
+    c.executemany("INSERT INTO active_search_sources VALUES(?,?,?,?,?)",[(r["id"],r["hash"],r["path"],r["title"],r["author"]) for r in sources(c,root)])
+    rows=c.execute("""SELECT i.path,i.title,i.author,x.unit,x.body,x.search FROM text_chunks x
+        JOIN active_search_sources i ON i.id=x.id JOIN text_index t ON t.id=i.id AND t.hash=i.hash
         WHERE instr(x.search,?)>0 ORDER BY i.path,x.unit LIMIT 101""",(needle,))
     hits=[]
     for row in rows:
-        rec=json.loads(row["payload"]);rec.update(overrides(c,row["id"]))
         at=row["search"].find(needle);body=row["body"]
-        hits.append({"path":row["path"],"title":rec["title"],"author":rec.get("author",""),"unit":row["unit"],
+        if len(row["search"])!=len(body):body=row["search"]
+        hits.append({"path":row["path"],"title":row["title"],"author":row["author"],"unit":row["unit"],
             "snippet":("…" if at>70 else "")+body[max(0,at-70):at+len(needle)+130]+("…" if at+len(needle)+130<len(body) else "")})
     return {"hits":hits[:100],"more":len(hits)>100}
