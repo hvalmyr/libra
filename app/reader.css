@@ -179,3 +179,8 @@ html[data-panel-side=right] .annotation-editor{margin:auto 18px auto auto}
 .bookmark-note-form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .bookmark-note-form textarea{width:100%;min-height:64px;box-sizing:border-box;resize:vertical;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:7px;font:inherit}
 .bookmark-note-form textarea:focus{outline:none;border-color:var(--accent)}
+
+.ebook-text a{color:inherit;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:.18em;cursor:pointer}
+.book-return-link{position:fixed;z-index:15;bottom:40px;left:18px;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:12px}
+.show-controls .book-return-link{bottom:100px}
+.book-return-link:focus-visible{outline:none;border-color:var(--accent)}
