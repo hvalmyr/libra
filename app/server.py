@@ -349,7 +349,7 @@ def ebook_state(rel):
         pos=c.execute('SELECT chapter,offset,progress FROM ebook_positions WHERE id=?',(key,)).fetchone()
         progress=c.execute('SELECT status FROM progress WHERE id=?',(key,)).fetchone() if row else None
         prefs=json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
-        marks=[dict(x) for x in c.execute('SELECT chapter,offset FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,)) if x['chapter']<len(book['chapters'])]
+        marks=[dict(x) for x in c.execute('SELECT chapter,offset,created FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,)) if x['chapter']<len(book['chapters'])]
     rec=json.loads(row['payload']) if row else {}
     position=dict(pos) if pos and pos['chapter']<len(book['chapters']) else {'chapter':0,'offset':0,'progress':0}
     with connect() as c:override=features.overrides(c,key) if row else {}
@@ -396,7 +396,7 @@ def ebook_bookmark(obj):
             c.execute('DELETE FROM bookmark_notes WHERE book=? AND unit=?',(key,chapter))
         else:
             c.execute('INSERT INTO ebook_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,chapter) DO UPDATE SET offset=excluded.offset',(key,chapter,offset,int(time.time()*1000)))
-        return {'bookmarks':[dict(x) for x in c.execute('SELECT chapter,offset FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,))]}
+        return {'bookmarks':[dict(x) for x in c.execute('SELECT chapter,offset,created FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,))]}
 
 ANNOTATION_COLORS=('yellow','coral','blue','mint','gray')
 
