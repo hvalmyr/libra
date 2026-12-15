@@ -227,6 +227,52 @@ lifecycle.replace_data(app,state,cfg,new_root=sys.argv[1])
         self.cli('--recover','--yes')
         self.assert_prior()
 
+    def test_retirement_and_reactivation_recover_every_rename(self):
+        self.cli('--desktop')
+        shortcut=self.home/'data/applications/libra-local.desktop'
+        original=shortcut.read_bytes()
+        marker=self.state.parent/'.libra-moves-pending.json'
+        retired=self.app.with_name(self.app.name+'.libra-retired')
+        retired_launcher=self.launcher.with_name(self.launcher.name+'.libra-retired')
+        code="""import os,signal,sys,lifecycle
+from pathlib import Path
+original=Path.rename
+count=0
+def crash(a,b):
+    global count
+    result=original(a,b)
+    if a.name.endswith('.libra-retired') or b.name.endswith('.libra-retired'):
+        count+=1
+        if count==int(sys.argv[1]):os.kill(os.getpid(),signal.SIGKILL)
+    return result
+Path.rename=crash
+lifecycle.retire(*lifecycle.locations(),restore=sys.argv[2]=='yes')
+"""
+        for boundary in range(1,4):
+            for restore in (False,True):
+                with self.subTest(boundary=boundary,restore=restore):
+                    self.inject(code,boundary,'yes' if restore else 'no',source=True)
+                    self.assertTrue(marker.is_file())
+                    if self.launcher.exists():self.cli('--serve-only',ok=False)
+                    if boundary==1 and not restore:
+                        # Both names occupied: recovery must not move any remaining member.
+                        retired_launcher.write_bytes(b'collision')
+                        try:
+                            self.cmd(ROOT/'app/recovery.py','--recover','--yes',ok=False)
+                            self.assertTrue(self.launcher.exists())
+                            self.assertEqual(retired_launcher.read_bytes(),b'collision')
+                            self.assertEqual(shortcut.read_bytes(),original)
+                            self.assertTrue(marker.is_file())
+                        finally:retired_launcher.unlink()
+                    self.cmd(ROOT/'app/recovery.py','--recover','--yes')
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(self.app.exists(),restore)
+                    self.assertEqual(self.launcher.exists(),restore)
+                    self.assertEqual(retired.exists(),not restore)
+                    self.assertEqual(shortcut.exists(),restore)
+                    if restore:self.assertEqual(shortcut.read_bytes(),original)
+                    self.assert_prior()
+
     def test_direct_refresh_serializes_with_launch_lock(self):
         with (self.state/'launch.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)

@@ -178,6 +178,70 @@ assert called,'archive directory not synced after publication'
             self.assertEqual(r.read(),modern.read_bytes())
         self.cli('--stop')
 
+    def test_initial_install_recovers_each_publication_boundary(self):
+        import signal
+        code="""import os,sys,signal,runpy
+from pathlib import Path
+original=Path.rename
+boundary=int(sys.argv[1])
+count=0
+def crash(a,b):
+    global count
+    result=original(a,b)
+    if a.name.startswith('.libra-stage-'):
+        count+=1
+        if count==boundary:os.kill(os.getpid(),signal.SIGKILL)
+    return result
+Path.rename=crash
+sys.argv=sys.argv[2:]
+runpy.run_path(sys.argv[0],run_name='__main__')
+"""
+        for boundary in range(1,5):
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as tmp:
+                home=pathlib.Path(tmp)
+                env={**self.env,'HOME':str(home),'XDG_DATA_HOME':str(home/'data'),'XDG_STATE_HOME':str(home/'state'),'XDG_CONFIG_HOME':str(home/'config')}
+                app=home/'data/library';state=home/'state/library';launcher=home/'.local/bin/library'
+                marker=state.parent/'.libra-moves-pending.json'
+                args=[sys.executable,'-c',code,str(boundary),str(ROOT/'deploy.py'),'--install','--library-root',str(self.root),'--pdfjs-dir',str(self.pdfjs)]
+                failed=subprocess.run(args,env=env,capture_output=True,text=True,timeout=60)
+                self.assertEqual(failed.returncode,-signal.SIGKILL,failed.stdout+failed.stderr)
+                self.assertTrue(marker.is_file())
+                if launcher.exists():
+                    denied=subprocess.run([sys.executable,str(launcher),'--serve-only'],env=env,capture_output=True,text=True,timeout=20)
+                    self.assertNotEqual(denied.returncode,0)
+                if boundary==1:
+                    member=app/'core.js';original=member.read_bytes();member.write_bytes(original+b'corrupted')
+                    refused=subprocess.run([sys.executable,str(ROOT/'app/recovery.py'),'--recover','--yes'],env=env,capture_output=True,text=True,timeout=60)
+                    self.assertNotEqual(refused.returncode,0)
+                    self.assertTrue(marker.exists());self.assertFalse(state.exists());self.assertFalse(launcher.exists())
+                    member.write_bytes(original)
+                recovered=subprocess.run([sys.executable,str(ROOT/'app/recovery.py'),'--recover','--yes'],env=env,capture_output=True,text=True,timeout=60)
+                self.assertEqual(recovered.returncode,0,recovered.stdout+recovered.stderr)
+                self.assertFalse(marker.exists());self.assertTrue(app.is_dir());self.assertTrue(os.access(launcher,os.X_OK))
+                with sqlite3.connect(state/'library.sqlite3') as c:
+                    self.assertEqual(c.execute('PRAGMA integrity_check').fetchall(),[('ok',)])
+                    self.assertEqual(c.execute('SELECT path FROM items').fetchall(),[('Books/book.pdf',)])
+                self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+
+    def test_initial_install_interrupted_before_journal_is_retryable(self):
+        import signal
+        code="""import os,signal,sys,runpy
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1]).parent/'app'))
+import recovery
+def crash(*a,**kw):os.kill(os.getpid(),signal.SIGKILL)
+recovery.begin_moves=crash
+sys.argv=sys.argv[1:]
+runpy.run_path(sys.argv[0],run_name='__main__')
+"""
+        r=self.run_cmd('-c',code,ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
+        self.assertEqual(r.returncode,-signal.SIGKILL,r.stdout+r.stderr)
+        self.assertFalse(self.app.exists());self.assertFalse(self.state.exists());self.assertFalse(self.launcher.exists())
+        self.assertFalse((self.state.parent/'.libra-moves-pending.json').exists())
+        self.install()
+        self.assertTrue(self.launcher.is_file())
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+
     def test_invalid_pdfjs_leaves_installation_absent(self):
         (self.pdfjs/'build/pdf.mjs').unlink()
         self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
@@ -263,7 +327,7 @@ assert called,'archive directory not synced after publication'
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27','6.0.0-rc.28'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

@@ -39,3 +39,7 @@ Record commit, distro/version, desktop/compositor, browser version, Python/Tk ve
 - [ ] Owner approves exact stable SHA, tag and release publication.
 
 No license, tag, repository visibility or installed user data changed as part of this stabilization package.
+
+## RC29 additional manual acceptance
+
+The new lifecycle move journal completes a recorded installation, retirement or reactivation rather than undoing it. On a disposable test installation, verify recovery from trusted RC29 source using the original HOME/XDG locations, preservation of books and SQLite/config on retirement/reactivation, refusal on occupied destinations and interruption before/after journal publication. Do not simulate physical power loss on the sole copy of user data. The automated SIGKILL suite is separate evidence; do not mark this row accepted from CI alone.

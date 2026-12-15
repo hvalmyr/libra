@@ -91,6 +91,7 @@ def main():
             chosen_root=Path(root.get()).expanduser().resolve()
             chosen_pdf=lifecycle.pdfjs_source(pdf.get())
             app,state,cfg,launcher=lifecycle.locations()
+            lifecycle.recovery.assert_idle(state)
             if any(p.exists() or p.is_symlink() for p in (app,state,cfg.parent,launcher)):raise ValueError('Либра уже установлена или её пути заняты. Для обновления используй library --update или deploy.py.')
         except (OSError,ValueError) as e:messagebox.showerror('Проверка',str(e),parent=window);return
         if not messagebox.askokcancel('Подтверждение','Установить Либру для текущего пользователя?\nБиблиотека: '+str(chosen_root),parent=window):return

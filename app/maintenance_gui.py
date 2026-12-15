@@ -63,7 +63,7 @@ def graphical(action,app,state,cfg,launcher):
     root=tk.StringVar(value=conf['base']);selection=tk.StringVar(value='')
     status=tk.StringVar(value='Выбери расположение архива.' if action!='relocate' else 'Выбери папку, содержащую Books и Courses.')
     confirmed=tk.BooleanVar(value=False);busy=False;finished=False;events=queue.Queue();inputs=[]
-    ttk.Label(frame,text='Либра.',font=('TkDefaultFont',22,'bold')).grid(row=0,column=0,columnspan=2,sticky='w')
+    ttk.Label(frame,text='Либра.',font=('TkDefaultFont',22,'bold','roman')).grid(row=0,column=0,columnspan=2,sticky='w')
     ttk.Label(frame,text=ACTIONS[action],font=('TkDefaultFont',13)).grid(row=1,column=0,columnspan=2,sticky='w',pady=(4,12))
     row=2
     def choose(var,kind):

@@ -31,3 +31,7 @@ Severity is scoped to local data durability and operational safety; no remote ex
 5. The RC28 regression tests are targeted and do not establish independent review acceptance. No claim is made that every concurrency interleaving or document format is safe.
 
 No stable tag, public release, license selection or local installation change authorized. See release-6.md and rc27-acceptance.md.
+
+## RC29 follow-up (implementation only)
+
+The initial installation/retirement limitation is addressed by an external durable move journal and staged publication, with forward replay after the intent is committed. It is not a retrospective change to the RC27 findings. See release-6.md and README for the recovery contract and remaining limitations. Exact RC29 CI, independent review and physical acceptance remain outstanding.

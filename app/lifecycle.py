@@ -3,6 +3,7 @@
 import argparse, contextlib, datetime, fcntl, hashlib, json, os, re, secrets, shutil, signal, socket, sqlite3, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 import recovery
+import uuid
 
 FORMAT='libra-user-data-1'
 MAX_DB=4*1024**3
@@ -40,12 +41,12 @@ def root_path(value,create=False):
         for n in ('Books','Courses'):
             if protected.is_relative_to(p/n):raise ValueError('Library folders overlap application data')
     if p==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'):raise ValueError('Disk D not mounted')
-    if create:p.mkdir(parents=True,exist_ok=True)
+    if create:recovery.durable_mkdir(p)
     if not p.is_dir():raise ValueError('Library root does not exist: '+str(p))
     for n in ('Books','Courses'):
         q=p/n
         if q.is_symlink():raise ValueError('Unsafe library folder: '+str(q))
-        if create:q.mkdir(exist_ok=True)
+        if create:recovery.durable_mkdir(q)
         if not q.is_dir():raise ValueError('Missing library folder: '+str(q))
     return p
 
@@ -117,44 +118,66 @@ def install(repo,names,root=None,pdfjs=None):
         if not pdfjs:raise ValueError('Specify a local PDF.js distribution')
     app,state,cfg,launcher=locations()
     targets=(app,state,cfg.parent,launcher)
-    for p in targets:
-        if p.exists() or p.is_symlink():raise ValueError('Existing installation or occupied path; use normal deploy or inspect first: '+str(p))
-    source=pdfjs_source(pdfjs)
-    if any(source==p or source.is_relative_to(p) or p.is_relative_to(source) for p in targets):raise ValueError('PDF.js source overlaps installation')
-    requested_root=Path(root).expanduser().resolve()
-    if requested_root==source or requested_root.is_relative_to(source):raise ValueError('Library must not be inside PDF.js distribution')
-    root=root_path(root,create=True)
-    payload={name:(repo/'app'/name).read_bytes() for name in names}
-    launcher_data=(repo/'launcher.py').read_bytes()
-    for name,data in [*payload.items(),('launcher.py',launcher_data)]:
-        if name.endswith('.py'):compile(data,name,'exec')
-    made=[]
-    try:
-        for path in (app,state,cfg.parent):
-            path.parent.mkdir(parents=True,exist_ok=True)
-            path.mkdir(mode=0o700);made.append(path)
-        for name,data in payload.items():atomic(app/name,data)
-        (app/'pdfjs').mkdir(mode=0o700)
-        for name in ('build','web','cmaps','standard_fonts','wasm','iccs','image_decoders'):
-            if (source/name).is_dir():shutil.copytree(source/name,app/'pdfjs'/name)
-        for name in ('LICENSE','LICENSE.txt','NOTICE'):
-            if (source/name).is_file():shutil.copy2(source/name,app/'pdfjs'/name)
-        conf={'base':str(root),'port':choose_port(),'instance':secrets.token_urlsafe(24)}
-        atomic(cfg,json_bytes(conf))
-        subprocess.run([sys.executable,str(app/'server.py'),'refresh'],cwd=app,check=True)
-        with contextlib.closing(sqlite3.connect(state/'library.sqlite3')) as c:check_db(c)
-        receipt={'version':(repo/'VERSION').read_text().strip(),'hashes':{n:sha(app/n) for n in names},'launcher_hash':hashlib.sha256(launcher_data).hexdigest(),'repository':str(repo)}
-        atomic(state/'git-deployment.json',json_bytes(receipt))
-        launcher.parent.mkdir(parents=True,exist_ok=True)
-        fd=os.open(launcher,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o700);made.append(launcher)
-        with os.fdopen(fd,'wb') as f:f.write(launcher_data)
-    except BaseException:
-        for path in reversed(made):
-            if path==launcher:path.unlink(missing_ok=True)
-            else:shutil.rmtree(path)
-        raise
+    if len(set(targets))!=len(targets) or any(a!=b and a.is_relative_to(b) for a in targets for b in targets):
+        raise ValueError('Overlapping installation paths')
+    with recovery.move_lock(state):
+        recovery.assert_idle(state)
+        for p in targets:
+            if recovery.present(p) or recovery.present(retired_path(p)):
+                raise ValueError('Existing installation or occupied path; inspect first: '+str(p))
+        source=pdfjs_source(pdfjs)
+        if any(source==p or source.is_relative_to(p) or p.is_relative_to(source) for p in targets):raise ValueError('PDF.js source overlaps installation')
+        requested_root=Path(root).expanduser().resolve()
+        if requested_root==source or requested_root.is_relative_to(source):raise ValueError('Library must not be inside PDF.js distribution')
+        root=root_path(root,create=True)
+        payload={name:(repo/'app'/name).read_bytes() for name in names}
+        launcher_data=(repo/'launcher.py').read_bytes()
+        for name,data in [*payload.items(),('launcher.py',launcher_data)]:
+            if name.endswith('.py'):compile(data,name,'exec')
+        for p in targets:recovery.durable_mkdir(p.parent)
+        token=uuid.uuid4().hex
+        pairs=recovery.move_pairs(app,state,cfg,launcher,'install',token)
+        staged_app,staged_config,staged_state,staged_launcher=[a for a,b in pairs]
+        made=[]
+        try:
+            for path in (staged_app,staged_config,staged_state):
+                path.mkdir(mode=0o700);made.append(path)
+            for name,data in payload.items():atomic(staged_app/name,data)
+            (staged_app/'pdfjs').mkdir(mode=0o700)
+            for name in PDF_DIRS:
+                if (source/name).is_dir():shutil.copytree(source/name,staged_app/'pdfjs'/name)
+            for name in PDF_NOTICES:
+                if (source/name).is_file():shutil.copy2(source/name,staged_app/'pdfjs'/name)
+            conf={'base':str(root),'port':choose_port(),'instance':secrets.token_urlsafe(24)}
+            atomic(staged_config/'config.json',json_bytes(conf))
+            # The subprocess imports only staged code and writes only staged state.
+            code="import server,sys;from pathlib import Path;server.STATE=Path(sys.argv[1]);server.CONFIG=Path(sys.argv[2]);server.DB=server.STATE/'library.sqlite3';server.refresh()"
+            subprocess.run([sys.executable,'-c',code,str(staged_state),str(staged_config/'config.json')],cwd=staged_app,check=True)
+            with contextlib.closing(sqlite3.connect(staged_state/'library.sqlite3')) as c:
+                if c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]:raise ValueError('Staged SQLite checkpoint blocked')
+                if c.execute('PRAGMA journal_mode=DELETE').fetchone()[0]!='delete':raise ValueError('Staged database is not standalone')
+                check_db(c)
+            receipt={'version':(repo/'VERSION').read_text().strip(),'hashes':{n:sha(staged_app/n) for n in names},'launcher_hash':hashlib.sha256(launcher_data).hexdigest(),'repository':str(repo)}
+            atomic(staged_state/'git-deployment.json',json_bytes(receipt))
+            fd=os.open(staged_launcher,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o700);made.append(staged_launcher)
+            with os.fdopen(fd,'wb') as f:f.write(launcher_data);f.flush();os.fsync(f.fileno())
+            for directory in (staged_app,staged_config,staged_state):
+                for current,dirs,files in os.walk(directory,topdown=False):
+                    for name in files:
+                        p=Path(current)/name;recovery.regular(p);recovery.sync_file(p)
+                    recovery.sync_dir(Path(current))
+            recovery.begin_moves(app,state,cfg,launcher,'install',token)
+            recovery.finish_moves(app,state,cfg,launcher)
+        except BaseException:
+            # Once the journal is published, preserve every member for replay.
+            if not recovery.present(recovery.move_marker(state)):
+                for path in reversed(made):
+                    if path==staged_launcher:path.unlink(missing_ok=True)
+                    elif path.exists():shutil.rmtree(path)
+            raise
     print('Installed:',receipt['version'],'\nLibrary:',root,'\nOpen:',launcher)
     print('Optional desktop menu entry: library --desktop')
+
 
 def readonly(path):
     return recovery.ro(path)
@@ -230,6 +253,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.26': {f'6.0.0-rc.{i}' for i in range(1,26)},
             '6.0.0-rc.27': {f'6.0.0-rc.{i}' for i in range(1,27)},
             '6.0.0-rc.28': {f'6.0.0-rc.{i}' for i in range(1,28)},
+            '6.0.0-rc.29': {f'6.0.0-rc.{i}' for i in range(1,29)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
@@ -435,7 +459,8 @@ def retire(app,state,cfg,launcher,restore=False):
     pairs=[(app,retired_path(app)),(launcher,retired_path(launcher))]
     if any(p.is_symlink() for p in (app,state,cfg,cfg.parent,launcher,*[b for _,b in pairs])):
         raise ValueError('Unsafe installation path')
-    with maintenance(app,state,conf):
+    with recovery.move_lock(state), maintenance(app,state,conf):
+        if read_config(cfg)!=conf:raise ValueError('Configuration changed; retry')
         if restore:
             stored_app,stored_launcher=[b for _,b in pairs]
             installed_receipt(stored_app,state,stored_launcher)
@@ -449,20 +474,8 @@ def retire(app,state,cfg,launcher,restore=False):
             if shortcut.is_file() and not shortcut.is_symlink():
                 if shortcut.read_bytes() in desktop_contents(launcher,app):
                     pairs.append((shortcut,retired_path(shortcut)))
-        moves=[(b,a) if restore else (a,b) for a,b in pairs]
-        for a,b in moves:
-            if not a.exists() or a.is_symlink() or b.exists() or b.is_symlink():
-                raise ValueError('Missing source or occupied destination: '+str(a)+' -> '+str(b))
-        done=[]
-        try:
-            for a,b in moves:
-                if b.exists() or b.is_symlink():raise ValueError('Destination occupied: '+str(b))
-                a.rename(b);done.append((a,b))
-        except BaseException:
-            for a,b in reversed(done):
-                if a.exists() or a.is_symlink():raise RuntimeError('Rollback destination occupied; recover manually: '+str(a))
-                b.rename(a)
-            raise
+        recovery.begin_moves(app,state,cfg,launcher,'reactivate' if restore else 'retire',shortcut=len(pairs)==3)
+        recovery.finish_moves(app,state,cfg,launcher)
     print('Libra reactivated' if restore else 'Libra removed from active installation; all data and code preserved.')
     if not restore:
         print('To reactivate: '+str(retired_path(app)/'lifecycle.py')+' --reactivate --yes (run with python3)')

@@ -79,12 +79,16 @@ def open_interface(command, state):
         raise SystemExit('Cannot launch Libra: '+str(exc)) from exc
 
 def assert_idle(state):
+    moves=state.parent/'.libra-moves-pending.json'
+    if moves.exists() or moves.is_symlink():raise SystemExit('Interrupted installation or retirement; run python3 app/recovery.py --recover --yes from trusted RC29+ source')
     journal=state/'pending-transaction'
     if journal.exists() or journal.is_symlink():raise SystemExit('Interrupted Libra transaction; run library --recover --yes')
 
 def main():
     state=xdg('XDG_STATE_HOME','.local/state')/'library'
     if len(sys.argv)>1 and sys.argv[1]=='--recover':
+        moves=state.parent/'.libra-moves-pending.json'
+        if moves.exists() or moves.is_symlink():raise SystemExit('Use python3 app/recovery.py --recover --yes from trusted RC29+ source for lifecycle recovery')
         helper=state/'pending-transaction/recover.py'
         manifest=helper.parent/'manifest.json'
         try:

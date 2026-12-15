@@ -22,6 +22,7 @@ import tempfile
 import uuid
 
 PENDING = 'pending-transaction'
+MOVE_PENDING = '.libra-moves-pending.json'
 APP_NAMES = frozenset(('server.py','indexer.py','reader.html','reader.css','reader.mjs','template-v3.html','styles.css','core.js','views.js','ebook.py','ebook.html','ebook.mjs','annotations.mjs','library_features.py','outline_ai.py','reading_stats.py','reading-stats.mjs','reader-history.mjs','reader-extras.mjs','workspace.html','workspace.mjs','study_tools.py','study-tools.mjs','pdf_ink.py','pdf-ink.mjs','lifecycle.py','maintenance_gui.py','libra.svg','ui.css','recovery.py'))
 BASE_NAMES = frozenset(('server.py','indexer.py','reader.html','reader.css','reader.mjs','template-v3.html','styles.css','core.js','views.js'))
 
@@ -41,6 +42,8 @@ def present(p):
 
 
 def assert_idle(state):
+    if present(state.parent/MOVE_PENDING):
+        raise ValueError('Interrupted installation or retirement; run python3 app/recovery.py --recover --yes from trusted RC29+ source')
     if present(state/PENDING):
         raise ValueError('Interrupted Libra transaction; run library --recover --yes or python3 app/recovery.py --recover --yes from the trusted RC15+ checkout')
 
@@ -51,6 +54,16 @@ def sync_dir(p):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def durable_mkdir(p):
+    if present(p):
+        if p.is_symlink() or not p.is_dir():raise ValueError('Unsafe directory: '+str(p))
+        return
+    durable_mkdir(p.parent)
+    p.mkdir(mode=0o700,exist_ok=True)
+    if p.is_symlink() or not p.is_dir():raise ValueError('Unsafe directory: '+str(p))
+    sync_dir(p.parent)
 
 
 def sync_file(p):
@@ -276,6 +289,7 @@ def data_access(state,db):
         # Explicit staging database, never the live destination.
         yield
         return
+    assert_idle(state)
     state.mkdir(parents=True,exist_ok=True,mode=0o700)
     with (state/'data.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
@@ -324,8 +338,178 @@ def terminate_server(app,pid,timeout=10000):
         os.close(fd)
 
 
+def move_marker(state):
+    return state.parent/MOVE_PENDING
+
+
+@contextlib.contextmanager
+def move_lock(state):
+    durable_mkdir(state.parent)
+    if state.parent.is_symlink():raise ValueError('Unsafe state parent')
+    fd=os.open(state.parent/'.libra-moves.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    with os.fdopen(fd,'rb+') as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):raise ValueError('Unsafe lifecycle lock')
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+
+
+def move_pairs(app,state,cfg,launcher,kind,token,shortcut=False):
+    if kind=='install':
+        if not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{32}',token) or shortcut:
+            raise ValueError('Invalid installation journal')
+        targets=[app,cfg.parent,state,launcher]
+        pairs=[(p.with_name('.libra-stage-'+token+'-'+key),p) for key,p in zip(('app','config','state','launcher'),targets)]
+    elif kind in ('retire','reactivate') and token is None:
+        targets=[app,launcher]
+        if shortcut:targets.append(app.parent/'applications/libra-local.desktop')
+        pairs=[(p,p.with_name(p.name+'.libra-retired')) for p in targets]
+        if kind=='reactivate':pairs=[(b,a) for a,b in pairs]
+    else:raise ValueError('Invalid lifecycle journal kind')
+    paths=[p for pair in pairs for p in pair]
+    if len(set(paths))!=len(paths) or any(a!=b and a.is_relative_to(b) for a in paths for b in paths):
+        raise ValueError('Overlapping lifecycle paths')
+    if kind!='install' and any(a==b or a.is_relative_to(b) or b.is_relative_to(a) for a in paths for b in (state,cfg.parent)):
+        raise ValueError('Lifecycle paths overlap preserved data')
+    for p in paths:
+        if p.parent.is_symlink() or not p.parent.is_dir():
+            raise ValueError('Unsafe lifecycle parent: '+str(p.parent))
+    return pairs
+
+
+def move_identity(p):
+    info=p.lstat()
+    kind='directory' if stat.S_ISDIR(info.st_mode) else 'file' if stat.S_ISREG(info.st_mode) else None
+    if kind is None:raise ValueError('Unsafe lifecycle member: '+str(p))
+    result={'device':info.st_dev,'inode':info.st_ino,'kind':kind}
+    if kind=='file':result['sha256']=sha(p)
+    return result
+
+
+def begin_moves(app,state,cfg,launcher,kind,token=None,shortcut=False):
+    assert_idle(state)
+    pairs=move_pairs(app,state,cfg,launcher,kind,token,shortcut)
+    identities=[]
+    for index,(a,b) in enumerate(pairs):
+        if present(b):raise ValueError('Occupied lifecycle destination: '+str(b))
+        identity=move_identity(a)
+        if identity['kind']!=move_kind(kind,index):raise ValueError('Invalid lifecycle member type')
+        identities.append(identity)
+        sync_dir(a.parent)
+    validate_move_payload(kind,[a for a,b in pairs],state,cfg)
+    manifest={'format':1,'kind':kind,'token':token,'shortcut':shortcut,'identities':identities,
+              'location_digest':location_digest(app,state,cfg,launcher)}
+    atomic(move_marker(state),json.dumps(manifest,sort_keys=True).encode()+b'\n')
+
+
+def move_kind(kind,index):
+    return 'directory' if index==0 or kind=='install' and index<3 else 'file'
+
+
+def validate_move_payload(kind,current,state,cfg):
+    if kind=='install':
+        app,config_dir,db_dir,launcher=current
+        config=config_dir/'config.json'
+    else:
+        app,launcher=current[:2]
+        db_dir=state;config=cfg
+    regular(config)
+    conf=json.loads(config.read_text())
+    if not isinstance(conf,dict) or not isinstance(conf.get('base'),str) or not isinstance(conf.get('instance'),str) or type(conf.get('port')) is not int or not 1<=conf['port']<=65535:
+        raise ValueError('Invalid lifecycle configuration')
+    receipt=db_dir/'git-deployment.json';regular(receipt)
+    record=json.loads(receipt.read_text())
+    hashes=record.get('hashes') if isinstance(record,dict) else None
+    if not isinstance(hashes,dict) or set(hashes)!=APP_NAMES:raise ValueError('Invalid lifecycle receipt')
+    for name,digest in hashes.items():
+        member=app/name;regular(member)
+        if sha(member)!=digest:raise ValueError('Lifecycle source changed: '+name)
+    regular(launcher)
+    if sha(launcher)!=record.get('launcher_hash'):raise ValueError('Lifecycle launcher changed')
+    if kind=='install':
+        for name in ('build/pdf.mjs','build/pdf.worker.mjs'):
+            member=app/'pdfjs'/name;regular(member)
+            if not member.stat().st_size:raise ValueError('Missing PDF.js member')
+        if not any((app/'pdfjs'/name).is_file() and not (app/'pdfjs'/name).is_symlink() and (app/'pdfjs'/name).stat().st_size for name in ('web/pdf_viewer.css','web/viewer.css')):
+            raise ValueError('Missing PDF.js stylesheet')
+        with contextlib.closing(ro(db_dir/'library.sqlite3')) as c:db_check(c)
+
+
+def location_digest(app,state,cfg,launcher):
+    return hashlib.sha256(json.dumps([str(p) for p in (app,state,cfg,launcher)]).encode()).hexdigest()
+
+
+def read_moves(app,state,cfg,launcher):
+    marker=move_marker(state);regular(marker)
+    if marker.stat().st_size>16384:raise ValueError('Oversized lifecycle journal')
+    m=json.loads(marker.read_text())
+    if not isinstance(m,dict) or set(m)!={'format','kind','token','shortcut','identities','location_digest'} or m['format']!=1 or type(m['shortcut']) is not bool or m['location_digest']!=location_digest(app,state,cfg,launcher):
+        raise ValueError('Invalid lifecycle journal or changed XDG locations')
+    pairs=move_pairs(app,state,cfg,launcher,m['kind'],m['token'],m['shortcut'])
+    identities=m['identities']
+    if not isinstance(identities,list) or len(identities)!=len(pairs):raise ValueError('Invalid lifecycle member set')
+    pending=[];members=[]
+    for index,((a,b),expected) in enumerate(zip(pairs,identities)):
+        kind=move_kind(m['kind'],index)
+        fields={'device','inode','kind'}|({'sha256'} if kind=='file' else set())
+        if not isinstance(expected,dict) or set(expected)!=fields or expected['kind']!=kind or any(type(expected[k]) is not int or expected[k]<0 for k in ('device','inode')):
+            raise ValueError('Invalid lifecycle identity')
+        if present(a)==present(b):raise ValueError('Missing or conflicting lifecycle member: '+str(a))
+        current=a if present(a) else b
+        if move_identity(current)!=expected:raise ValueError('Lifecycle member identity changed: '+str(current))
+        members.append(current)
+        if current==a:pending.append((a,b,expected))
+    validate_move_payload(m['kind'],members,state,cfg)
+    return m,pairs,pending
+
+
+def finish_moves(app,state,cfg,launcher):
+    # Validate the entire move set before performing any additional rename.
+    _,pairs,pending=read_moves(app,state,cfg,launcher)
+    for a,b,expected in pending:
+        if present(b) or move_identity(a)!=expected:raise ValueError('Lifecycle paths changed; recovery refused')
+        a.rename(b)
+        sync_dir(b.parent)
+    _,_,remaining=read_moves(app,state,cfg,launcher)
+    if remaining:raise ValueError('Incomplete lifecycle transaction')
+    for a,b in pairs:sync_dir(b.parent)
+    move_marker(state).unlink()
+    sync_dir(state.parent)
+
+
+def recover_moves(app,state,cfg,launcher):
+    m,_,_=read_moves(app,state,cfg,launcher)
+    if present(state/PENDING):raise ValueError('Conflicting data rollback journal')
+    if m['kind']=='install':
+        # No previously installed server exists; the durable external marker
+        # fences current launch and database entry points until publication ends.
+        finish_moves(app,state,cfg,launcher)
+    else:
+        with contextlib.ExitStack() as stack:
+            for name in ('launch.lock','serve.lock'):
+                lock=stack.enter_context((state/name).open('a'))
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            exclusive_data(state,stack)
+            old=json.loads(cfg.read_text())
+            if type(old.get('port')) is not int or not 1<=old['port']<=65535:raise ValueError('Invalid configuration')
+            if any(p.name.isdigit() and (owned_pid(app,int(p.name)) or owned_pid(app.with_name(app.name+'.libra-retired'),int(p.name))) for p in Path('/proc').iterdir()):
+                raise ValueError('Stop Libra before lifecycle recovery')
+            with socket.socket() as sock:
+                sock.settimeout(.5)
+                if sock.connect_ex(('127.0.0.1',old['port']))==0:raise ValueError('Libra port is occupied')
+            finish_moves(app,state,cfg,launcher)
+    print('Interrupted lifecycle operation completed; library books preserved.')
+
+
 def recover():
     app,state,cfg,launcher=locations()
+    with move_lock(state):
+        if present(move_marker(state)):
+            recover_moves(app,state,cfg,launcher)
+            return
+        recover_data(app,state,cfg,launcher)
+
+
+def recover_data(app,state,cfg,launcher):
     with contextlib.ExitStack() as stack:
         launch=stack.enter_context((state/'launch.lock').open('a'))
         fcntl.flock(launch,fcntl.LOCK_EX)
