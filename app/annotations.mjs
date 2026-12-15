@@ -20,6 +20,7 @@ function locate(root,a){
  const i=text.indexOf(a.quote);if(i<0||text.indexOf(a.quote,i+1)>=0)return null;
  return rangeAt(root,i,i+a.quote.length);
 }
+function dateTime(v){return v?new Date(v).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):''}
 function palette(selected,change){
  const p=el('div','','annotation-colors');
  for(const [key,color] of Object.entries(COLORS)){
@@ -29,11 +30,11 @@ function palette(selected,change){
 }
 export function annotations(api){
  const menu=el('div','','annotation-menu');menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label','Выделенный текст');document.body.append(menu);
- let items=[],loaded=false,busy=false,active=null,lastColor='yellow',drawPanel=null,frame=0,painted=[],editor=null;
+ let items=[],markNotes=[],loaded=false,busy=false,active=null,lastColor='yellow',drawPanel=null,frame=0,painted=[],editor=null;
  let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
  function error(e){api.message(e instanceof Error?e.message:String(e))}
  async function load(){
-   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;loaded=true;document.body.dataset.annotationsReady='true';refresh();return true}
+   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;markNotes=data.bookmarkNotes||[];loaded=true;document.body.dataset.annotationsReady='true';refresh();return true}
    catch(e){error(e);return false}
  }
  function refresh(){
@@ -68,7 +69,9 @@ export function annotations(api){
  function positionMenu(range){
    const b=range.getBoundingClientRect();menu.hidden=false;
    const width=menu.offsetWidth,height=menu.offsetHeight;
-   menu.style.left=Math.max(8,Math.min(innerWidth-width-8,b.left+(b.width-width)/2))+'px';
+   const left=document.documentElement.dataset.panelSide==='left';
+   const preferred=left?b.left:b.right-width;
+   menu.style.left=Math.max(8,Math.min(innerWidth-width-8,preferred))+'px';
    menu.style.top=Math.max(8,Math.min(innerHeight-height-8,b.bottom+8+height<=innerHeight?b.bottom+8:b.top-height-8))+'px';
  }
  function showSelection(){
@@ -129,33 +132,35 @@ export function annotations(api){
    }
    error('Фрагмент не найден в текущей версии книги');
  }
- function notebook(){
+ async function notebook(){
    const p=api.openPanel();if(!p)return;
-   if(!loaded){p.append(el('p','Блокнот загружается…'));load().then(ok=>{if(ok&&p.isConnected){api.closePanel();notebook()}else if(p.isConnected)p.textContent='Не удалось загрузить блокнот. Откройте его повторно.'});return}
+   const loading=el('p','Блокнот загружается…');p.append(loading);const ok=await load();if(!loading.isConnected||p.closest('[hidden]'))return;loading.remove();if(!ok){p.append(el('p','Не удалось загрузить блокнот.'));return}
    const head=el('div','','notebook-head');const q=el('input','','searchbox');q.type='search';q.placeholder='Поиск по блокноту';q.setAttribute('aria-label','Поиск по блокноту');
    let selectedColor='';
    const colors=el('div','','notebook-color-filter');colors.setAttribute('aria-label','Фильтр по цвету');
    const all=btn('Все',()=>{selectedColor='';draw()},'notebook-all-colors');all.title='Все цвета';all.dataset.color='';
    colors.append(all,palette('',c=>{selectedColor=c;draw()}));
    const tabs=el('div','','notebook-tabs'),list=el('div','','notebook-list');head.append(q,colors,tabs);p.append(head,list);
-   let tab='quote';if(!items.some(x=>x.kind==='quote')&&items.some(x=>x.kind==='note'))tab='note';
+   let tab='quote';if(!items.some(x=>x.kind==='quote'))tab=items.some(x=>x.kind==='note')?'note':api.marks().length?'marks':'quote';
    function draw(){
      if(!list.isConnected){drawPanel=null;return}
      tabs.replaceChildren();list.replaceChildren();
      for(const [k,t,count] of [['quote','Цитаты',items.filter(a=>a.kind==='quote').length],['note','Заметки',items.filter(a=>a.kind==='note').length],['marks','Закладки',api.marks().length]]){
-       const b=btn(t+' '+count,()=>{tab=k;draw()});b.setAttribute('aria-pressed',String(tab===k));tabs.append(b);
+       const b=btn(t+' '+count,()=>{tab=k;if(k==='marks')selectedColor='';draw()});b.setAttribute('aria-pressed',String(tab===k));tabs.append(b);
      }
      colors.querySelectorAll('button').forEach(b=>{b.disabled=tab==='marks';b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor))});const query=q.value.trim().toLocaleLowerCase();
      if(tab==='marks'){
        for(const mark of api.marks()){
-         const label=api.markLabel(mark);if(!label.toLocaleLowerCase().includes(query))continue;
-         const card=el('div','','notebook-card');card.append(btn(label,()=>{api.closePanel();api.goMark(mark)},'notebook-open'),btn('Удалить',async()=>{try{await api.removeMark(mark);draw()}catch(e){error(e)}},'notebook-action'));list.append(card);
+         const label=api.markLabel(mark),unit=mark.page??mark.chapter,note=markNotes.find(n=>n.unit===unit)?.note||'';if(!(label+' '+note).toLocaleLowerCase().includes(query))continue;
+         const card=el('div','','notebook-card');card.append(btn(label,()=>{api.closePanel();api.goMark(mark)},'notebook-open'));if(note)card.append(el('p',note,'notebook-note'));
+         const footer=el('div','','notebook-footer');footer.append(el('span',dateTime(mark.created)));
+         footer.append(btn(note?'Изменить запись':'Добавить запись',()=>{if(card.querySelector('textarea'))return;const form=el('div','','bookmark-note-form'),input=el('textarea');input.value=note;input.maxLength=10000;input.setAttribute('aria-label','Запись к закладке');const save=btn('Сохранить',async()=>{save.disabled=cancel.disabled=true;busy=true;try{const result=await api.post('/api/bookmark-note',{path:api.path,unit,note:input.value});markNotes=result.bookmarkNotes;draw()}catch(e){error(e);save.disabled=cancel.disabled=false}finally{busy=false}},'notebook-action'),cancel=btn('Отмена',()=>form.remove(),'notebook-action');form.append(input,save,cancel);card.append(form);input.focus()},'notebook-action'),btn('Удалить',async()=>{try{await api.removeMark(mark);markNotes=markNotes.filter(n=>n.unit!==unit);draw()}catch(e){error(e)}},'notebook-action'));card.append(footer);list.append(card);
        }
      }else for(const a of items){
        if(a.kind!==tab||selectedColor&&selectedColor!==a.color||!(a.quote+' '+a.note+' '+api.label(a.unit)).toLocaleLowerCase().includes(query))continue;
        const card=el('div','','notebook-card');const text=btn(a.quote,()=>jump(a),'notebook-open annotation-quote');text.style.borderLeftColor=COLORS[a.color];card.append(text);
        if(a.note)card.append(el('p',a.note,'notebook-note'));
-       const footer=el('div','','notebook-footer');footer.append(el('span',api.label(a.unit)+' · '+new Date(a.updated).toLocaleDateString('ru-RU')));
+       const footer=el('div','','notebook-footer');footer.append(el('span',api.label(a.unit)+' · '+dateTime(a.updated)));
        footer.append(btn('Изменить',()=>edit(a),'notebook-action'),btn('Удалить',async()=>{try{await save(a,'remove')}catch(e){error(e)}},'notebook-action'));
        card.append(footer);list.append(card);
      }
