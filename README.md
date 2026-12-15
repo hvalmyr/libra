@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.1.5**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.1.6**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -86,3 +86,6 @@ For PDFs without a native outline, open the outline panel and generate a local o
 
 ## Interface refinements (5.1.5)
 Rest weeks use green borders rather than replacing month shading. Calendar mode controls and inline metadata fields use a single visual contour. Book notes are automatically saved after typing and flushed when the drawer closes; favorites appear in a collapsible dashboard section.
+
+## Printed contents (5.1.6)
+For a PDF without a native outline, select physical PDF pages containing the printed table of contents (ranges or comma-separated numbers), or mark the current page in the reader appearance menu. The local parser reconstructs aligned page-number columns, Roman/Arabic numbers, wrapped headings and indentation; optional OCR is used when no rows are detected. Review the separate printed-to-PDF page anchors (or PDF page labels), then correct titles, destinations and levels before saving. Existing generated outlines are retained until confirmation. Limits: 40 selected pages and 20 new OCR pages per run. Complex layouts and inaccurate OCR may require manual edits. No source file is modified.

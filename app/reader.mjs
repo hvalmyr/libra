@@ -172,26 +172,115 @@ function cleanOutlineCandidates(entries){
  const pages=new Map();for(const e of entries){const k=e.title.toLocaleLowerCase();if(!pages.has(k))pages.set(k,new Set());pages.get(k).add(e.page)}
  const seen=new Set();return entries.filter(e=>{const key=e.title.toLocaleLowerCase(),id=e.page+'|'+key;if(seen.has(id)||pages.get(key).size>2)return false;seen.add(id);return true}).slice(0,1000)
 }
-let generatedEntries=null,outlineBusy=false,outlineRun=0;
+
+function printedPage(value){
+ const s=String(value||'').trim();
+ if(/^[1-9]\d{0,5}$/.test(s))return {kind:'arabic',n:Number(s),label:s};
+ const r=s.toUpperCase();if(!r||!/^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/.test(r))return null;
+ const m={I:1,V:5,X:10,L:50,C:100,D:500,M:1000};let n=0;
+ for(let i=0;i<r.length;i++)n+=m[r[i]]<(m[r[i+1]]||0)?-m[r[i]]:m[r[i]];
+ return {kind:'roman',n,label:r};
+}
+function contentsPageTokens(items,viewport){
+ const w=viewport.width,h=viewport.height;if(!(w>0&&h>0))return [];
+ const point=(x,y)=>viewport.convertToViewportPoint?viewport.convertToViewportPoint(x,y):[x,h-y];
+ return items.slice(0,20000).flatMap(i=>{
+  if(!i.str?.trim()||!Array.isArray(i.transform)||i.transform.length!==6||!i.transform.every(Number.isFinite))return [];
+  const t=i.transform,[x,y]=point(t[4],t[5]),size=Math.hypot(t[2],t[3]),width=Math.abs(Number(i.width)||0);
+  const [right,ry]=point(t[4]+width,t[5]);if(Math.abs(ry-y)>Math.max(3,size)||size<=0)return [];
+  return [{text:i.str.trim(),x:Math.min(x,right)/w,right:Math.max(x,right)/w,y:y/h,h:size/h}];
+ });
+}
+function contentsOCRTokens(words){
+ return words.slice(0,10000).filter(w=>typeof w.text==='string'&&w.text.trim()&&[w.x,w.y,w.w,w.h].every(Number.isFinite)&&w.h>0).map(w=>({text:w.text.trim(),x:w.x,right:w.x+w.w,y:w.y+w.h*.8,h:w.h}));
+}
+function contentsRows(tokens){
+ const rows=[];
+ for(const t of tokens.filter(t=>[t.x,t.right,t.y,t.h].every(Number.isFinite)&&t.h>0).sort((a,b)=>a.y-b.y||a.x-b.x)){
+  let row=rows.at(-1);
+  if(!row||Math.abs(t.y-row.y)>Math.max(.002,Math.min(t.h,row.h)*.42)){row={y:t.y,h:t.h,parts:[]};rows.push(row)}
+  row.parts.push(t);row.h=Math.max(row.h,t.h);
+ }
+ return rows.map(r=>({...r,parts:r.parts.sort((a,b)=>a.x-b.x)}));
+}
+function contentsEntries(tokens){
+ const rows=contentsRows(tokens),candidates=[];
+ for(const row of rows)for(const t of row.parts){
+  const standalone=printedPage(t.text),tail=t.text.match(/^(.+?)(?:\.{2,}|\s+)([1-9]\d{0,5}|[IVXLCDMivxlcdm]+)$/u);
+  if(standalone)candidates.push({row,t,label:standalone.label,right:t.right,x:t.x,combined:false});
+  else if(tail&&printedPage(tail[2])&&/\p{L}/u.test(tail[1])){
+   const x=t.right-(t.right-t.x)*tail[2].length/Math.max(1,t.text.length);
+   candidates.push({row,t,label:printedPage(tail[2]).label,right:t.right,x,combined:true,title:tail[1].replace(/[.\s…]+$/u,'').trim()});
+  }
+ }
+ // Right-aligned page-number columns must recur on distinct lines.
+ const clusters=[];
+ for(const c of candidates.filter(c=>c.right>.18).sort((a,b)=>a.right-b.right)){
+  let g=clusters.at(-1);if(!g||Math.abs(c.right-g.right)>.022){g={right:c.right,items:[]};clusters.push(g)}g.items.push(c);g.right=g.items.reduce((s,v)=>s+v.right,0)/g.items.length;
+ }
+ const columns=clusters.filter(g=>new Set(g.items.filter(c=>c.combined||c.row.parts.some(t=>t!==c.t&&t.right<c.x-.012&&/\p{L}/u.test(t.text))).map(c=>c.row)).size>=2);
+ // A sparse single-page contents can still be parsed when the number is visibly separated.
+ if(!columns.length){const one=clusters.filter(g=>g.items.some(c=>c.combined||c.row.parts.some(t=>t!==c.t&&t.right<c.x-.04&&/\p{L}/u.test(t.text)))).sort((a,b)=>b.right-a.right)[0];if(one)columns.push(one)}
+ const result=[];
+ for(let col=0;col<columns.length;col++){
+  const g=columns[col],left=col?columns[col-1].right+.018:0,right=g.right+.025,local=[];let pending=null;
+  for(const row of rows){
+   const parts=row.parts.filter(t=>t.x>=left-.004&&t.right<=right+.01),match=g.items.find(c=>c.row===row&&parts.includes(c.t));
+   if(!parts.length)continue;
+   const titleParts=match?parts.filter(t=>t!==match.t&&t.x<match.x):parts;
+   let title=titleParts.map(t=>t.text).join(' ').replace(/[.\s…]+$/u,'').trim();
+   if(match?.combined)title=(title+' '+match.title).trim();
+   const x=titleParts[0]?.x??match?.t.x??parts[0].x;
+   if(/^(?:оглавление|содержание|contents|table of contents)$/iu.test(title)||!/\p{L}/u.test(title)){pending=null;continue}
+   if(!match){
+    if(/^(?:часть|part|book|том)\s+/iu.test(title)){local.push({title,printed:'',x,group:true});pending=null}
+    else pending={title,x,y:row.y,h:row.h};
+    continue;
+   }
+   if(!match.combined&&!titleParts.some(t=>t.right<match.x-.006)){pending=null;continue}
+   if(pending&&row.y-pending.y<Math.max(.035,2.4*Math.max(row.h,pending.h))&&pending.x<=x+.035&&pending.title.length+title.length<250){
+    title=pending.title+' '+title;local.push({title:title.slice(0,250),printed:match.label,x:pending.x});pending=null;
+   }else{local.push({title:title.slice(0,250),printed:match.label,x});pending=null}
+  }
+  const base=Math.min(...local.map(e=>e.x));let group=false;
+  for(const e of local){if(e.group){group=true;result.push({title:e.title,printed:'',level:0});continue}const delta=e.x-base;result.push({title:e.title,printed:e.printed,level:Math.min(3,Math.max(group?1:0,delta>.055?2:delta>.018?1:0))})}
+ }
+ const seen=new Set();return result.filter(e=>{const key=e.title+'|'+e.printed;if(seen.has(key))return false;seen.add(key);return true}).slice(0,1000);
+}
+function parseContentsPages(value,max){
+ const pages=new Set();for(const part of String(value).split(/[,;\s]+/).filter(Boolean)){
+  const m=part.match(/^(\d+)(?:[-–—](\d+))?$/);if(!m)throw Error('Укажи номера PDF через запятую или диапазон, например 18-19, 21.');
+  const a=Number(m[1]),b=Number(m[2]||m[1]);if(a<1||b<a||b>max||b-a>=40)throw Error('Некорректный диапазон страниц (до 40 за запуск).');
+  for(let n=a;n<=b;n++){pages.add(n);if(pages.size>40)throw Error('До 40 страниц за запуск.')}
+ }if(!pages.size)throw Error('Укажи страницы оглавления.');return [...pages].sort((a,b)=>a-b);
+}
+function mapPrintedPage(label,labels,arabic,roman,max){
+ const p=printedPage(label);if(!p)return null;
+ const anchor=p.kind==='roman'?roman:arabic;
+ if(anchor!==null){const n=anchor+p.n-1;return n>=1&&n<=max?n:null}
+ const matches=[];if(Array.isArray(labels))labels.forEach((v,i)=>{const a=printedPage(v);if(a&&a.kind===p.kind&&a.n===p.n)matches.push(i+1)});
+ return matches.length===1?matches[0]:null;
+}
+
+let generatedEntries=null,outlineBusy=false,outlineRun=0,markedContents=new Set(),hasNativeOutline=false;
 const outlineRequest=(action,entries)=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries})},false);
 function outlineButton(label,fn,cls='outline-tool'){const b=el('button',label,cls);b.type='button';b.onclick=fn;return b}
 function displayGeneratedOutline(message=''){
  const list=$('toc');list.replaceChildren();tocEntries.length=0;chapters=[];
  const head=el('div','','generated-outline-tools');
  head.append(el('p',message||(generatedEntries===null?'В документе нет встроенного оглавления.':'Автоматическое оглавление · проверь названия разделов'),'empty'));
- const ocr=el('input');ocr.type='checkbox';const label=el('label','');label.append(ocr,document.createTextNode(' Распознать страницы без текста (до 20 за запуск)'));
- const generate=outlineButton(generatedEntries===null?'Сгенерировать оглавление':'Сгенерировать заново',()=>generateOutline(ocr.checked));
- head.append(generate,label);
- if(generatedEntries===null)head.append(outlineButton('Создать вручную',editGeneratedOutline));
- if(generatedEntries!==null){head.append(outlineButton('Редактировать',editGeneratedOutline),outlineButton('Удалить',async()=>{if(!confirm('Удалить созданное оглавление?'))return;try{await outlineRequest('remove');generatedEntries=null;displayGeneratedOutline()}catch(e){statusText(e.message)}}))}
+ const generate=outlineButton(generatedEntries===null?'Сгенерировать оглавление':'Сгенерировать заново',showContentsSetup);
+ head.append(generate);
+ if(generatedEntries===null)head.append(outlineButton('Создать вручную',()=>editGeneratedOutline()));
+ if(generatedEntries!==null){head.append(outlineButton('Редактировать',()=>editGeneratedOutline()),outlineButton('Удалить',async()=>{if(!confirm('Удалить созданное оглавление?'))return;try{await outlineRequest('remove');generatedEntries=null;displayGeneratedOutline()}catch(e){statusText(e.message)}}))}
  list.append(head);
  for(const item of generatedEntries||[]){
   const node=el('div','','toc-node'),line=el('div','','toc-line'),b=el('button','','toc-link'),num=el('span',String(item.page),'toc-number');
-  b.append(el('span',item.title,'toc-label'),num);b.onclick=()=>{render(item.page,readingAction());closeOutline()};line.append(b);node.append(line);list.append(node);tocEntries.push({item,node,b,num,page:item.page});chapters.push(item)
+  b.style.paddingLeft=(6+Math.min(3,item.level||0)*13)+'px';if(item.printed){num.textContent=item.printed;b.title='Страница PDF '+item.page}b.append(el('span',item.title,'toc-label'),num);b.onclick=()=>{render(item.page,readingAction());closeOutline()};line.append(b);node.append(line);list.append(node);tocEntries.push({item,node,b,num,page:item.page});chapters.push(item)
  }updateChapter(current);highlightToc(current)
 }
 async function generateOutline(useOCR){
- if(outlineBusy)return;if(generatedEntries!==null&&!confirm('Заменить текущее оглавление?'))return;
+ if(outlineBusy)return;
  outlineBusy=true;const run=++outlineRun,list=$('toc');list.replaceChildren();const status=el('p','Подготовка…','empty'),stop=outlineButton('Остановить',()=>{outlineRun++},'outline-tool');list.append(status,stop);
  const candidates=[];let scanned=0,missing=0,failed=0,recognized=0;
  try{
@@ -213,17 +302,72 @@ async function generateOutline(useOCR){
   if(run!==outlineRun){displayGeneratedOutline('Генерация остановлена. Прежнее оглавление сохранено.');return}
   const entries=cleanOutlineCandidates(candidates),report='Проверено '+scanned+' из '+doc.numPages+' · без текста: '+missing+' · ошибок: '+failed;
   if(!entries.length){displayGeneratedOutline('Заголовки не найдены. '+report);return}
-  const saved=await outlineRequest('put',entries);generatedEntries=saved.entries;displayGeneratedOutline('Найдено разделов: '+entries.length+' · '+report)
+  editGeneratedOutline(entries,'Найдено разделов: '+entries.length+' · '+report+' · Проверь результат перед сохранением.')
  }catch(e){displayGeneratedOutline('Не удалось создать оглавление: '+e.message)}finally{outlineBusy=false}
 }
-function editGeneratedOutline(){
- if(outlineBusy)return;const list=$('toc'),draft=(generatedEntries||[]).map(e=>({...e}));list.replaceChildren();
+function editGeneratedOutline(preview=null,message=''){
+ if(outlineBusy&&preview===null)return;const list=$('toc'),draft=(preview||generatedEntries||[]).map(e=>({...e}));list.replaceChildren();
  const rows=el('div','','generated-outline-edit'),status=el('p','','empty'),actions=el('div','','generated-outline-tools');
- function add(e){const row=el('div','','generated-outline-row'),title=el('input'),page=el('input');title.value=e.title;title.maxLength=250;title.setAttribute('aria-label','Название раздела');page.type='number';page.min='1';page.max=String(doc.numPages);page.step='1';page.value=String(e.page);page.setAttribute('aria-label','Страница раздела');row.append(title,page,outlineButton('×',()=>row.remove()));rows.append(row)}
+ function add(e){
+  const row=el('div','','generated-outline-row'),title=el('input'),page=el('input'),level=el('select');title.value=e.title;title.maxLength=250;title.setAttribute('aria-label','Название раздела');page.type='number';page.min='1';page.max=String(doc.numPages);page.step='1';page.value=e.page==null?'':String(e.page);page.placeholder=e.printed||'PDF';page.setAttribute('aria-label','Страница PDF');
+  for(let n=0;n<4;n++){const option=el('option',String(n+1));option.value=String(n);level.append(option)}level.value=String(e.level||0);level.setAttribute('aria-label','Уровень раздела');
+  row.dataset.printed=e.printed||'';row.append(title,page,level,outlineButton('×',()=>row.remove()));if(e.printed)row.append(el('span','Печатная: '+e.printed,'outline-printed'));rows.append(row)
+ }
  draft.forEach(add);
- const save=outlineButton('Сохранить',async()=>{if(outlineBusy)return;outlineBusy=true;save.disabled=true;try{const entries=[...rows.children].map(r=>({title:r.children[0].value.trim(),page:Number(r.children[1].value)}));generatedEntries=(await outlineRequest('put',entries)).entries;displayGeneratedOutline()}catch(e){status.textContent=e.message}finally{outlineBusy=false;save.disabled=false}});
- actions.append(outlineButton('+ Раздел',()=>{if(rows.children.length<1000)add({title:'',page:current})}),save,outlineButton('Отмена',()=>{if(!outlineBusy)displayGeneratedOutline()}));list.append(actions,rows,status)
+ const save=outlineButton('Сохранить',async()=>{if(outlineBusy)return;outlineBusy=true;save.disabled=true;try{const entries=[...rows.children].map(r=>({title:r.children[0].value.trim(),page:Number(r.children[1].value),level:Number(r.children[2].value),...(r.dataset.printed?{printed:r.dataset.printed}:{})}));generatedEntries=(await outlineRequest('put',entries)).entries;displayGeneratedOutline()}catch(e){status.textContent=e.message}finally{outlineBusy=false;save.disabled=false}});
+ actions.append(outlineButton('+ Раздел',()=>{if(rows.children.length<1000)add({title:'',page:current})}),save,outlineButton('Отмена',()=>{if(!outlineBusy)displayGeneratedOutline()}));if(message)list.append(el('p',message,'empty'));list.append(actions,el('p','Название · страница PDF · уровень','empty'),rows,status)
 }
+
+function showContentsSetup(){
+ if(outlineBusy)return;const list=$('toc');list.replaceChildren();
+ const box=el('div','','generated-outline-tools'),range=el('input'),ocr=el('input'),feedback=el('p','','empty'),method=el('select');
+ for(const [value,text] of [['pages','Распознать страницы оглавления'],['auto','Найти заголовки во всём документе'],['manual','Создать вручную']]){const o=el('option',text);o.value=value;method.append(o)}method.setAttribute('aria-label','Способ генерации');
+ range.value=[...markedContents].sort((a,b)=>a-b).join(', ')||String(current);range.placeholder='18-19, 21';range.setAttribute('aria-label','Страницы оглавления PDF');
+ const fields=el('div','','generated-outline-tools');fields.append(el('label','Номера страниц PDF (не печатные номера)'),range);
+ const mark=outlineButton('Добавить текущую страницу ('+current+')',()=>{try{const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set([...pages,current]);range.value=[...markedContents].sort((a,b)=>a-b).join(', ');feedback.textContent=''}catch(e){feedback.textContent=e.message}});
+ fields.append(mark);ocr.type='checkbox';ocr.checked=true;const label=el('label','');label.append(ocr,document.createTextNode(' Использовать OCR, если текст не распознан'));
+ box.append(method,fields,label,outlineButton('Распознать и проверить',()=>{
+  try{if(method.value==='manual'){editGeneratedOutline([]);return}if(method.value==='auto'){generateOutline(ocr.checked);return}const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set(pages);recognizeContentsPages(pages,ocr.checked)}catch(e){feedback.textContent=e.message}
+ }),outlineButton('Отмена',()=>displayGeneratedOutline()),feedback);
+ method.onchange=()=>{fields.hidden=method.value!=='pages';label.hidden=method.value==='manual'};list.append(box);
+}
+async function recognizeContentsPages(pages,useOCR){
+ if(outlineBusy)return;outlineBusy=true;const run=++outlineRun,list=$('toc'),status=el('p','Подготовка…','empty');list.replaceChildren(status,outlineButton('Остановить',()=>{outlineRun++}));const all=[];let failed=0,recognized=0;
+ try{
+  for(const n of pages){if(run!==outlineRun)break;
+   try{const p=await doc.getPage(n);let entries=[];
+    try{const content=await p.getTextContent();entries=contentsEntries(contentsPageTokens(content.items||[],p.getViewport({scale:1})))}catch{}
+    // A corrupt text layer can be worse than an empty one: retry with OCR when no rows were found.
+    if(!entries.length){
+     let r=await post('/api/ocr-page',{path,page:n,action:'cached'});
+     if(!r.result&&useOCR&&recognized<20){recognized++;r=await post('/api/ocr-page',{path,page:n,action:'recognize',language:ocrLanguage})}
+     if(r.result)entries=contentsEntries(contentsOCRTokens(r.result.words||[]))
+    }
+    if(!entries.length)failed++;else all.push(...entries);
+   }catch{failed++}
+   status.textContent='Проверено '+n+' · найдено разделов: '+all.length;
+  }
+  if(run!==outlineRun){displayGeneratedOutline('Распознавание остановлено. Прежнее оглавление сохранено.');return}
+  if(!all.length){displayGeneratedOutline('Не удалось распознать строки оглавления. Проверь номера страниц или создай вручную.');return}
+  let labels=null;try{labels=await doc.getPageLabels()}catch{}
+  showContentsMapping(all.slice(0,1000),labels,'Распознано разделов: '+all.length+(failed?' · страниц без результата: '+failed:''));
+ }catch(e){displayGeneratedOutline('Не удалось распознать оглавление: '+e.message)}finally{outlineBusy=false}
+}
+function showContentsMapping(entries,labels,message){
+ const list=$('toc'),box=el('div','','generated-outline-tools'),arabic=el('input'),roman=el('input'),summary=el('p','','empty');
+ list.replaceChildren();box.append(el('p',message,'empty'),el('p','Укажи физический номер страницы PDF, на которой в книге напечатаны 1 и I. Если PDF содержит корректные метки страниц, поля можно оставить пустыми.','empty'));
+ for(const [input,text] of [[arabic,'Страница PDF для печатной 1'],[roman,'Страница PDF для печатной I']]){
+  input.type='number';input.min='1';input.max=String(doc.numPages);input.step='1';input.setAttribute('aria-label',text);const label=el('label',text);label.append(input);box.append(label)
+ }
+ function anchor(input){const s=input.value.trim();if(!s)return null;const n=Number(s);if(!Number.isInteger(n)||n<1||n>doc.numPages)throw Error('Неверная страница PDF');return n}
+ function mapped(){const a=anchor(arabic),r=anchor(roman),out=entries.map(e=>({...e,page:mapPrintedPage(e.printed,labels,a,r,doc.numPages)}));
+  for(let i=0;i<out.length;i++)if(!out[i].printed)out[i].page=out.slice(i+1).find(e=>e.page!=null)?.page??null;return out
+ }
+ function update(){try{const out=mapped();summary.textContent='Сопоставлено '+out.filter(e=>e.page!==null).length+' из '+out.length+'. Остальные страницы укажи при проверке.'}catch(e){summary.textContent=e.message}}
+ arabic.oninput=roman.oninput=update;update();
+ box.append(summary,outlineButton('Проверить разделы',()=>{try{editGeneratedOutline(mapped(),'Проверь названия, физические страницы и уровни. Пустые страницы нужно заполнить перед сохранением.')}catch(e){summary.textContent=e.message}}),outlineButton('Отмена',()=>displayGeneratedOutline()));list.append(box)
+}
+
 async function loadGeneratedOutline(){
  try{generatedEntries=(await outlineRequest('get')).entries;displayGeneratedOutline()}catch(e){displayGeneratedOutline('Не удалось загрузить оглавление: '+e.message)}
 }
@@ -256,7 +400,7 @@ async function init(){buttons(false);$('external').disabled=true;try{
  const loading=pdfjs.getDocument({url:'/reader/document'+qs,cMapUrl:'/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdfjs/standard_fonts/',wasmUrl:'/pdfjs/wasm/',iccUrl:'/pdfjs/iccs/',disableAutoFetch:true,disableStream:true,rangeChunkSize:65536,isEvalSupported:false,enableHWA:false,enableWebGPU:false,disableWorkerRendering:true});
  loading.onPassword=(update,reason)=>{const password=prompt(reason===2?'Неверный пароль. Повтори ввод:':'Пароль PDF:');if(password===null){loading.destroy();return}update(password)};
  doc=await loading.promise;$('page').max=doc.numPages;if(doc.numPages>5000)mode='single';$('mode').value=mode;const target=new URL(location.href).searchParams,at=target.get('at');await render(clamp(at!==null&&/^\d+$/.test(at)?Number(at):info.page||1),'position',true,true);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));
- try{const outline=await doc.getOutline();if(outline?.length){tocNodes(outline,$('toc'));indexChapters(outline)}else await loadGeneratedOutline()}catch{await loadGeneratedOutline()}
+ try{const outline=await doc.getOutline();if(outline?.length){hasNativeOutline=true;tocNodes(outline,$('toc'));indexChapters(outline)}else await loadGeneratedOutline()}catch{await loadGeneratedOutline()}
  }catch(e){$('message').textContent='Не удалось открыть PDF: '+e.message;statusText('Можно открыть файл во внешнем приложении.');showControls(true)}}
 
 
@@ -320,7 +464,7 @@ async function navigate(rel){if(annotationUI.blocked()){statusText('Заверш
 async function quick(){const p=pop('quick','Быстрый доступ',true);if(!p)return;$('identity').setAttribute('aria-expanded','true');const q=el('input','','searchbox');q.placeholder='Название или автор';q.setAttribute('aria-label','Найти книгу');const list=el('div','','quick-list');p.append(q,list);q.focus({preventScroll:true});try{const r=await fetch('/reader/catalog');if(!r.ok)throw Error('Каталог недоступен');const books=await r.json();if(panel!=='quick'||!p.contains(q))return;function draw(){list.replaceChildren();const words=q.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);const matches=words.length?books.filter(b=>words.every(w=>(b.title+' '+b.author+' '+b.path).toLocaleLowerCase().includes(w))).slice(0,50):books.filter(b=>b.page||Number.isInteger(b.chapter)||b.path===path).slice(0,8);if(!words.length)list.append(el('p','Недавние','quick-caption'));for(const b of matches){const button=el('button','','result'+(b.path===path?' active':''));const m=el('span','','meta');m.append(el('strong',b.title));if(b.author)m.append(el('small',b.author));button.append(m);if(b.page)button.append(el('span','стр. '+b.page,'mini'));else if(Number.isInteger(b.chapter))button.append(el('span','разд. '+(b.chapter+1),'mini'));button.onclick=()=>b.path===path?closePopup():navigate(b.path);list.append(button)}if(!matches.length)list.append(el('p',words.length?'Ничего не найдено':'Начните вводить название или автора.'))}q.oninput=draw;q.onkeydown=e=>{if(e.key==='Enter')list.querySelector('button')?.click()};draw()}catch(e){if(p.contains(list))list.textContent=e.message}}
 function statusMenu(){if(!ready||!info.tracked)return;const p=pop('status','Статус');if(!p)return;$('statusToggle').setAttribute('aria-expanded','true');const list=el('div','','status-list');list.setAttribute('role','menu');for(const [key,label] of Object.entries(statusNames)){const b=el('button',label,'status-option');b.insertAdjacentHTML('afterbegin',icon(statusIcons[key]));b.dataset.status=key;b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',String(info.status===label));b.onclick=()=>{persist('status:'+key);closePopup();$('statusToggle').focus({preventScroll:true})};list.append(b)}p.append(list);list.querySelector('[aria-checked=true]')?.focus({preventScroll:true})}
 function choice(p,label,options,active,fn){p.append(el('p',label));const d=el('div','','choice');for(const [v,t] of options){const b=el('button',t);b.setAttribute('aria-pressed',String(v===active));b.onclick=()=>{fn(v);d.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))};d.append(b)}p.append(d)}
-function appearance(){const p=pop('appearance','Вид чтения');if(!p)return;choice(p,'Тема',[['white','Белая'],['light','Бумага'],['dark','Чернила'],['black','Чёрная']],document.documentElement.dataset.theme,v=>{changeTheme(v);if(v==='white'||v==='black'){const tone=v==='black'?'night':'original';document.documentElement.dataset.pageTone=tone;try{localStorage.setItem('libra-page-tone',tone)}catch{}const choices=p.querySelectorAll('.choice')[1];choices?.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===(tone==='night'?2:0))))}});choice(p,'Страницы PDF',[['original','Оригинал'],['sepia','Сепия'],['night','Ночь']],document.documentElement.dataset.pageTone||'original',v=>{document.documentElement.dataset.pageTone=v;try{localStorage.setItem('libra-page-tone',v)}catch{}});if(doc){choice(p,'Режим',[['continuous','Прокрутка'],['single','Страница'],['spread','Разворот']],mode,setMode);const d=el('div','','option');d.append(el('span','Масштаб'));const z=$('zoom').cloneNode(true);z.removeAttribute('id');z.value=zoom;z.onchange=()=>{zoom=z.value;syncZoom();render(current,'position',false,true)};d.append(z);p.append(d);decorateSelect(z,icon('down'))}choice(p,'Язык OCR',[['rus+eng','Рус + Eng'],['eng','English'],['spa+eng','Esp + Eng'],['fra+eng','Fr + Eng']],ocrLanguage,v=>{ocrLanguage=v;try{localStorage.setItem('libra-ocr-language',v)}catch{}});p.append(row('Распознать страницу (OCR)','Локально, без изменения PDF',recognizeCurrent,false,'search'));choice(p,'Сторона панелей',[['left','Слева'],['right','Справа']],panelSide,setPanelSide);p.append(row('Полноэкранный режим','',()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>{});closePopup()},false,'fullscreen'),row('Внешний просмотрщик','',()=>$('external').click(),false,'external'))}
+function appearance(){const p=pop('appearance','Вид чтения');if(!p)return;choice(p,'Тема',[['white','Белая'],['light','Бумага'],['dark','Чернила'],['black','Чёрная']],document.documentElement.dataset.theme,v=>{changeTheme(v);if(v==='white'||v==='black'){const tone=v==='black'?'night':'original';document.documentElement.dataset.pageTone=tone;try{localStorage.setItem('libra-page-tone',tone)}catch{}const choices=p.querySelectorAll('.choice')[1];choices?.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===(tone==='night'?2:0))))}});choice(p,'Страницы PDF',[['original','Оригинал'],['sepia','Сепия'],['night','Ночь']],document.documentElement.dataset.pageTone||'original',v=>{document.documentElement.dataset.pageTone=v;try{localStorage.setItem('libra-page-tone',v)}catch{}});if(doc){choice(p,'Режим',[['continuous','Прокрутка'],['single','Страница'],['spread','Разворот']],mode,setMode);const d=el('div','','option');d.append(el('span','Масштаб'));const z=$('zoom').cloneNode(true);z.removeAttribute('id');z.value=zoom;z.onchange=()=>{zoom=z.value;syncZoom();render(current,'position',false,true)};d.append(z);p.append(d);decorateSelect(z,icon('down'))}if(!hasNativeOutline&&doc)p.append(row('Отметить как страницу оглавления',markedContents.has(current)?'Уже отмечена':'Добавить текущую страницу',()=>{markedContents.add(current);openTab('toc');showContentsSetup()},false,'search'));choice(p,'Язык OCR',[['rus+eng','Рус + Eng'],['eng','English'],['spa+eng','Esp + Eng'],['fra+eng','Fr + Eng']],ocrLanguage,v=>{ocrLanguage=v;try{localStorage.setItem('libra-ocr-language',v)}catch{}});p.append(row('Распознать страницу (OCR)','Локально, без изменения PDF',recognizeCurrent,false,'search'));choice(p,'Сторона панелей',[['left','Слева'],['right','Справа']],panelSide,setPanelSide);p.append(row('Полноэкранный режим','',()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>{});closePopup()},false,'fullscreen'),row('Внешний просмотрщик','',()=>$('external').click(),false,'external'))}
 function turn(d){if(!ready)return;const n=clamp((rendering?requested:current)+d*(mode==='spread'?2:1));if(n===(rendering?requested:current))return;render(n,readingAction())}
 function updateChapter(n){let c=null;for(const x of chapters){if(x.page>n)break;c=x}const label=c?.title||'PDF';$('chapter').textContent=label;$('chapter').title=c?.title||'Оглавление';$('menuChapterTitle').textContent=label;$('menuChapter').title=c?.title||'Оглавление';const next=chapters.find(x=>x.page>n);const remaining=Math.max(0,(next?next.page-1:doc.numPages)-Math.min(doc.numPages,n+(mode==='spread'?1:0)));$('menuRemaining').textContent='ещё '+remaining+' стр.';highlightToc(n)}
 async function indexChapters(items){const a=[];for(const x of tocEntries){try{const dest=x.item.dest,d=typeof dest==='string'?await doc.getDestination(dest):dest;if(!d)continue;const ref=d[0],ix=Number.isInteger(ref)?ref:await doc.getPageIndex(ref);if(ix>=0&&ix<doc.numPages){x.page=ix+1;x.num.textContent=String(x.page);a.push({page:x.page,title:x.item.title||'Раздел'})}}catch{}}chapters=a.sort((a,b)=>a.page-b.page);updateChapter(current);highlightToc(current)}

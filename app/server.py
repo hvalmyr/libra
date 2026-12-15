@@ -633,10 +633,17 @@ def generated_outline(obj):
         if not isinstance(entries,list) or len(entries)>1000:raise ValueError('Максимум 1000 разделов')
         clean=[]
         for e in entries:
-            if not isinstance(e,dict) or set(e)!={'title','page'} or type(e['page']) is not int or not 1<=e['page']<=pages or not isinstance(e['title'],str) or not 1<=len(e['title'].strip())<=250:raise ValueError('Некорректный раздел')
+            if not isinstance(e,dict) or not {'title','page'}<=set(e)<={'title','page','printed','level'} or type(e['page']) is not int or not 1<=e['page']<=pages or not isinstance(e['title'],str) or not 1<=len(e['title'].strip())<=250:raise ValueError('Некорректный раздел')
             title=' '.join(e['title'].split())
             if not title:raise ValueError('Пустой заголовок')
-            clean.append({'title':title,'page':e['page']})
+            item={'title':title,'page':e['page']}
+            if 'level' in e:
+                if type(e['level']) is not int or not 0<=e['level']<=3:raise ValueError('Некорректный уровень раздела')
+                item['level']=e['level']
+            if 'printed' in e:
+                if not isinstance(e['printed'],str) or not re.fullmatch(r'(?:[1-9][0-9]{0,5}|[IVXLCDM]{1,15})',e['printed']):raise ValueError('Некорректный печатный номер')
+                item['printed']=e['printed']
+            clean.append(item)
         clean.sort(key=lambda e:e['page'])
     with connect() as c:
         if action!='get':c.execute('BEGIN IMMEDIATE')
@@ -744,7 +751,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.5','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.6','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
