@@ -103,7 +103,7 @@ async function init(){buttons(false);$('external').disabled=true;try{
  pdfjs=await import('/pdfjs/build/pdf.mjs');pdfjs.GlobalWorkerOptions.workerSrc='/pdfjs/build/pdf.worker.mjs';
  const loading=pdfjs.getDocument({url:'/reader/document'+qs,cMapUrl:'/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdfjs/standard_fonts/',wasmUrl:'/pdfjs/wasm/',iccUrl:'/pdfjs/iccs/',disableAutoFetch:true,disableStream:true,rangeChunkSize:65536,isEvalSupported:false,enableHWA:false,enableWebGPU:false,disableWorkerRendering:true});
  loading.onPassword=(update,reason)=>{const password=prompt(reason===2?'Неверный пароль. Повтори ввод:':'Пароль PDF:');if(password===null){loading.destroy();return}update(password)};
- doc=await loading.promise;$('page').max=doc.numPages;if(doc.numPages>5000)mode='single';$('mode').value=mode;await render(clamp(info.page||1),'position',true,true);annotationUI.load();
+ doc=await loading.promise;$('page').max=doc.numPages;if(doc.numPages>5000)mode='single';$('mode').value=mode;const target=new URL(location.href).searchParams,at=target.get('at');await render(clamp(at!==null&&/^\d+$/.test(at)?Number(at):info.page||1),'position',true,true);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));
  try{const outline=await doc.getOutline();if(outline?.length){tocNodes(outline,$('toc'));indexChapters(outline)}else $('toc').textContent='В документе нет встроенного оглавления.'}catch{$('toc').textContent='Оглавление недоступно.'}
  }catch(e){$('message').textContent='Не удалось открыть PDF: '+e.message;statusText('Можно открыть файл во внешнем приложении.');showControls(true)}}
 
