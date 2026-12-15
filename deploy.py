@@ -4,7 +4,7 @@ import datetime, fcntl, hashlib, json, os, shutil, signal, sqlite3, subprocess, 
 from pathlib import Path
 REPO = Path(__file__).resolve().parent
 BASE_NAMES = ('server.py','indexer.py','reader.html','reader.css','reader.mjs','template-v3.html','styles.css','core.js','views.js')
-NEW_NAMES = ('ebook.py','ebook.html','ebook.mjs')
+NEW_NAMES = ('ebook.py','ebook.html','ebook.mjs','annotations.mjs')
 NAMES = BASE_NAMES+NEW_NAMES
 def xdg(key, fallback):
     p = Path(os.environ.get(key) or Path.home()/fallback)
