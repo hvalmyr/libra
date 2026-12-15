@@ -663,4 +663,71 @@ $('globalSearchForm').onsubmit=async e=>{
  statusLine.textContent=(limited?'Показано '+count:'Найдено '+count)+(errors?' · Не все области доступны':'')+((scope==='all'||scope==='text')?' · Текст: только проиндексированные книги.':'');
 };
 
-syncDateFields();setMode(restoreSection());
+// Course overview is derived from the existing folder index, progress, plans and notebook.
+const courseStorage='libra-last-course-v1';
+let activeCourseId='',courseTab='content',courseQuery='',courseGeneration=0;
+function restoreCourse(){
+ try{const id=localStorage.getItem(courseStorage);if(catalogById.get(id)?.kind==='Course'){activeCourseId=id;return true}}catch{}
+ return false
+}
+function openCourse(r){if(r?.kind!=='Course')return;if(activeCourseId!==r.id){courseTab='content';courseQuery=''}activeCourseId=r.id;try{localStorage.setItem(courseStorage,r.id)}catch{}setMode('course-detail')}
+function courseFiles(r){return filesystem.filter(f=>!f.folder&&f.path.startsWith(r.path+'/')).sort((a,b)=>a.path.localeCompare(b.path,'ru',{numeric:true}))}
+function courseTasks(r){const rows=[];for(const p of planList())for(const t of p.tasks){const material=catalogById.get(t.material);if(t.material===r.id||material?.path.startsWith(r.path+'/'))rows.push({p,t})}return rows}
+function courseTaskFile(r,t){if(t.material===r.id)return t.lesson&&t.lesson.startsWith(r.path+'/')&&!fileByPath.get(t.lesson)?.folder&&fileByPath.has(t.lesson)?t.lesson:null;const material=catalogById.get(t.material);return material?.path.startsWith(r.path+'/')?material.path:null}
+function courseAddTask(r,file,planId){
+ const p=planList().find(p=>p.id===planId);if(!p||!fileByPath.has(file.path)||file.folder||!file.path.startsWith(r.path+'/'))return;
+ editTask(p,null);$('taskName').value=('Изучить: '+file.name).slice(0,300);chooseMaterial(r.id);lessonChoices(file.path)
+}
+function renderCourse(){
+ const out=$('items'),r=catalogById.get(activeCourseId);if(r?.kind!=='Course'){setMode('courses');return}
+ const run=++courseGeneration,current=()=>mode==='course-detail'&&activeCourseId===r.id&&run===courseGeneration;
+ const files=courseFiles(r),tasks=courseTasks(r),done=tasks.filter(x=>x.t.done).length,byFile=new Map();for(const x of tasks){const path=courseTaskFile(r,x.t);if(path){if(!byFile.has(path))byFile.set(path,[]);byFile.get(path).push(x)}}
+ $('heading').textContent=r.title;$('summary').textContent=[r.category,r.subject,files.length+' файлов'].filter(Boolean).join(' · ');
+ out.className='course-overview';out.replaceChildren();
+ const back=btn('Все курсы',()=>setMode('courses'),'textbutton');out.append(back);
+ const hero=el('section','course-hero'),info=el('div','course-hero-info'),actions=el('div','plan-title-row');
+ info.append(el('div','meta','Прогресс курса · вручную'),progressBar(r),el('div','meta','Этапы обучения: '+done+' из '+tasks.length+' завершено'));
+ if(detail(r).note)info.append(el('p','course-note-preview',detail(r).note));
+ const pending=tasks.filter(x=>!x.t.done&&!scheduleRepeat(x.t)&&courseTaskFile(r,x.t)).sort((a,b)=>(a.t.due||'9999-12-31').localeCompare(b.t.due||'9999-12-31'))[0];
+ if(pending)actions.append(btn('Продолжить: '+pending.t.title,()=>openTaskMaterial(pending.t),'primary'));
+ else if(files.length)actions.append(btn('Открыть первый материал',()=>openPath(files[0].path),'primary'));
+ actions.append(btn('Подробности',()=>openDetail(r),'textbutton'),btn('Папка курса',()=>enterFolder(r.path),'textbutton'));
+ info.append(actions);hero.append(makeCover(r),info);out.append(hero);
+ const tabs=el('div','planner-top');for(const [v,label] of [['content','Содержание'],['plans','Планы и задания'],['notes','Блокнот']]){const b=btn(label,()=>{courseTab=v;render()},'tab');b.setAttribute('aria-pressed',String(courseTab===v));tabs.append(b)}out.append(tabs);
+ const body=el('section','course-body');out.append(body);
+ if(courseTab==='plans'){
+  body.append(el('h2','','Связанные этапы'));
+  const unique=[...new Map(tasks.map(x=>[x.p.id,x.p])).values()];
+  for(const p of unique){body.append(planCard(p));for(const {t} of tasks.filter(x=>x.p.id===p.id)){const row=el('div','schedule-row'),check=el('input'),info=el('div','schedule-info');check.type='checkbox';check.checked=t.done;check.setAttribute('aria-label',(scheduleRepeat(t)?'Завершить серию ':'Выполнить ')+t.title);check.onchange=()=>setTaskDone(p,t,check.checked);info.append(btn(t.title,()=>editTask(p,t),'textbutton name'),el('p','meta',[t.due?dueLabel(t.due):'Без даты',t.minutes?t.minutes+' мин':'',scheduleRepeat(t)?'Серия · '+(t.completedDates||[]).length+' отмечено':''].filter(Boolean).join(' · ')));if(catalogById.has(t.material))info.append(btn('Открыть материал',()=>openTaskMaterial(t),'task-link'));row.append(check,info);body.append(row)}}
+  if(!tasks.length)body.append(el('p','empty','В планах пока нет заданий для этого курса. Добавьте материал из содержания.'));
+  body.append(btn('+ Новый план',()=>{editPlan(null);$('planName').value=('Курс: '+r.title).slice(0,200)},'primary'));return
+ }
+ if(courseTab==='notes'){
+  const feedback=el('p','meta','Загрузка записей…');body.append(feedback);
+  api('/api/notebook',{}).then(({entries})=>{
+   if(!current())return;const notes=entries.filter(a=>a.path.startsWith(r.path+'/'));feedback.textContent=notes.length+' записей в материалах курса';
+   for(const a of notes.slice(0,100)){const card=el('article','global-note');card.append(btn(a.title,()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset),'textbutton name'),el('p','meta',(isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit)));if(a.quote)card.append(el('p','global-note-body',a.quote));if(a.note)card.append(el('p','global-note-body',a.note));body.append(card)}
+   if(notes.length>100)body.append(el('p','meta','Первые 100 записей. Остальные доступны в общем блокноте.'));
+   body.append(btn('Открыть общий блокнот',()=>setMode('notebook'),'textbutton'))
+  }).catch(e=>{if(current())feedback.textContent=e.message});return
+ }
+ const tools=el('div','feature-toolbar'),q=textInput('Поиск по материалам курса',courseQuery,300);q.type='search';q.placeholder='Название урока или файла';
+ const plans=planList(),planSelect=selectField('План для задания',plans.map(p=>[p.id,p.title]),currentPlan()?.id||plans[0]?.id||'');
+ tools.append(q);if(plans.length)tools.append(field('Добавлять задания в',planSelect));else tools.append(btn('Создать план',()=>{editPlan(null);$('planName').value=('Курс: '+r.title).slice(0,200)},'textbutton'));
+ body.append(tools);const list=el('div','course-materials');body.append(list);
+ function draw(){
+  list.replaceChildren();let group=null;const needle=normalize(q.value.trim());let count=0;
+  for(const file of files){const relative=file.path.slice(r.path.length+1);if(!normalize(relative).includes(needle))continue;count++;
+   const folder=parentPath(relative)||'Материалы курса';if(folder!==group){group=folder;list.append(el('h3','course-group',folder))}
+   const row=el('article','course-material'),title=el('div','info'),rec=catalogByPath.get(file.path),linked=byFile.get(file.path)||[];
+   title.append(btn(rec?.title||file.name,()=>openPath(file.path),'textbutton name'),el('p','meta',[file.name.split('.').pop()?.toUpperCase(),linked.length?'Этапы: '+linked.filter(x=>x.t.done).length+'/'+linked.length:'Нет связанных этапов'].filter(Boolean).join(' · ')));
+   if(rec)title.append(progressBar(rec));
+   const add=btn('Добавить этап',()=>courseAddTask(r,file,planSelect.value),'textbutton');add.disabled=!plans.length;
+   row.append(title,add);list.append(row)
+  }
+  if(!count)list.append(el('p','empty',files.length?'Нет совпадений.':'В курсе пока нет файлов.'))
+ }
+ q.oninput=()=>{courseQuery=q.value;draw()};draw()
+}
+const courseLink=new URLSearchParams(location.search).get('course'),linkedCourse=catalogById.get(courseLink);
+syncDateFields();if(courseLink){const url=new URL(location.href);url.searchParams.delete('course');history.replaceState(null,'',url.pathname+url.search+url.hash)}if(linkedCourse?.kind==='Course')openCourse(linkedCourse);else setMode(restoreSection());
