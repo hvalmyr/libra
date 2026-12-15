@@ -133,3 +133,8 @@ html[data-theme=dark],html[data-theme=black]{--note-opacity:35%}
 .popup[data-panel=notebook]{display:flex;flex-direction:column;overflow:hidden}
 .popup[data-panel=notebook] .pophead{flex:none}
 .ebook-panel-body:has(.notebook-list){display:flex;flex-direction:column;overflow:hidden}
+
+.notebook-head{grid-template-columns:1fr}
+.notebook-color-filter{display:flex;align-items:center;gap:8px;max-width:none;border:0!important}
+.notebook-all-colors{font-size:11px;padding:4px 7px;border:1px solid transparent;border-radius:4px}
+.notebook-all-colors:focus-visible{outline:none;border-color:var(--accent)}
