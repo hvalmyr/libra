@@ -29,7 +29,7 @@ try{
  await fs.cp(path.join(root,'app'),app,{recursive:true});
  await fs.mkdir(path.join(library,'Books'),{recursive:true});await fs.mkdir(path.join(library,'Courses'));
  const paragraph='<p>'+('A long test paragraph with selectable text and stable layout. '.repeat(24))+'</p>';
- const fb2='<FictionBook><description><title-info><book-title>Browser fixture</book-title></title-info></description><body><section><title><p>Chapter one</p></title>'+paragraph.repeat(18)+'</section><section><title><p>Chapter two</p></title><p>Second section.</p></section></body></FictionBook>';
+ const fb2='<FictionBook><description><title-info><book-title>Browser fixture</book-title></title-info></description><body><section><title><p>Chapter one</p></title><p><a href="#n">Read note</a></p>'+paragraph.repeat(18)+'</section><section id="n"><title><p>Chapter two</p></title><p>Second section.</p></section></body></FictionBook>';
  await fs.writeFile(path.join(library,'Books','long.fb2'),fb2);
  await fs.writeFile(path.join(library,'Books','sample.pdf'),'%PDF-1.4 fixture');
  await fs.mkdir(path.join(app,'pdfjs','build'),{recursive:true});await fs.mkdir(path.join(app,'pdfjs','web'));
@@ -38,7 +38,7 @@ try{
  await fs.writeFile(path.join(app,'pdfjs','build','pdf.mjs'),`
 export const GlobalWorkerOptions={};
 export class TextLayer{constructor(opts){this.container=opts.container}async render(){this.container.textContent='Selectable PDF fixture'}cancel(){}}
-const page={userUnit:1,getViewport({scale}){return {width:600*scale,height:800*scale}},streamTextContent(){return {}},render({canvas}){const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,canvas.width,canvas.height);return {promise:Promise.resolve(),cancel(){}}}};
+const page={userUnit:1,getViewport({scale}){return {width:600*scale,height:800*scale,convertToViewportRectangle:r=>r.map(x=>x*scale)}},getAnnotations:async()=>[{subtype:'Link',dest:[2,{name:'Fit'}],rect:[40,40,120,60]}],streamTextContent(){return {}},render({canvas}){const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,canvas.width,canvas.height);return {promise:Promise.resolve(),cancel(){}}}};
 const doc={numPages:12,getPage:async()=>page,getOutline:async()=>[]};
 export function getDocument(){return {promise:Promise.resolve(doc)}}
 `);
@@ -139,6 +139,14 @@ http.serve_forever()`],{env,cwd:app});
  await click('markBtn');
  await expect("document.getElementById('markBtn').getAttribute('aria-pressed')==='true'",'bookmark');
  await waitFor(async()=>{const b=await state(ebookState);return b.bookmarks.length===1&&b.position.offset>0},'persisted reflow position');
+ await evaluate("document.getElementById('stage').scrollTop=1600");
+ await expect("document.getElementById('markBtn').getAttribute('aria-pressed')==='false'",'new location in same chapter');
+ await click('markBtn');
+ await waitFor(async()=> (await state(ebookState)).bookmarks.length===2,'two bookmarks in one chapter');
+ await evaluate("document.querySelector('#text a').click()");
+ await expect("document.getElementById('text').textContent.includes('Second section.')",'internal FB2 footnote');
+ await evaluate("document.querySelector('.book-return-link').click()");
+ await expect("document.getElementById('text').dataset.annotationUnit==='0'",'return from footnote');
  // Select a real FB2 text range, save a quote, then verify the same anchor after reflow.
  await expect("document.body.dataset.annotationsReady==='true' && CSS.highlights.has('libra-quote-yellow')",'annotation loaded');
  await evaluate(`(()=>{const n=document.querySelector('#text p').firstChild;const r=new Range();r.setStart(n,0);r.setEnd(n,Math.min(12,n.length));const s=getSelection();s.removeAllRanges();s.addRange(r);document.getElementById('stage').dispatchEvent(new PointerEvent('pointerup',{button:0,bubbles:true}));})()`);
@@ -194,6 +202,19 @@ http.serve_forever()`],{env,cwd:app});
  await expect("document.getElementById('zoomFit').textContent.endsWith('%')",'direct PDF zoom');
  await waitFor(async()=> /^\d+$/.test((await state(pdfState)).zoom),'PDF zoom persisted');
  await expect("CSS.highlights.get('libra-quote-yellow').size===1",'PDF quote restored after zoom');
+ await click('appearance');
+ await evaluate("[...document.querySelectorAll('#popup button')].find(x=>x.textContent==='Разворот').click()");
+ await expect("document.querySelectorAll('#sheet .textLayer').length===2",'spread ready');
+ await evaluate("document.querySelector('#popup .pophead button').click()");
+ await evaluate("(()=>{const roots=document.querySelectorAll('#sheet .textLayer'),a=roots[0].firstChild,b=roots[1].firstChild,r=new Range();r.setStart(a,14);r.setEnd(b,10);const s=getSelection();s.removeAllRanges();s.addRange(r);document.getElementById('stage').dispatchEvent(new PointerEvent('pointerup',{button:0,bubbles:true}))})()");
+ await expect("!document.querySelector('.annotation-menu').hidden",'cross-page selection');
+ await evaluate("document.querySelector('.annotation-menu [data-color=coral]').click()");
+ await waitFor(async()=> (await state('/annotations/state?path=Books%2Fsample.pdf')).annotations.some(a=>a.segments?.length===2),'one cross-page annotation saved');
+ await expect("CSS.highlights.get('libra-quote-coral').size===2",'both pages highlighted');
+ await click('appearance');
+ await evaluate("[...document.querySelectorAll('#popup button')].find(x=>x.textContent==='Страница').click()");
+ await expect("document.querySelectorAll('#sheet .textLayer').length===1",'single page restored');
+ await evaluate("document.querySelector('#popup .pophead button').click()");
  await click('zoomMinus');
  await expect("document.getElementById('zoomFit').textContent.endsWith('%')",'PDF zoom down');
  await click('zoomFit');
@@ -210,6 +231,10 @@ http.serve_forever()`],{env,cwd:app});
  await evaluate("(()=>{const x=document.getElementById('menuProgress');x.value='7';x.dispatchEvent(new Event('input',{bubbles:true}));x.dispatchEvent(new Event('change',{bubbles:true}))})()");
  await waitFor(async()=> (await state(pdfState)).page===7,'expanded slider seeks and persists PDF page');
  await expect("document.getElementById('menuPosition').textContent==='7 из 12 стр.'",'expanded page position');
+ await evaluate("document.querySelector('#sheet .pdf-internal-link').click()");
+ await waitFor(async()=> (await state(pdfState)).page===3,'PDF internal destination');
+ await evaluate("document.querySelector('.book-return-link').click()");
+ await waitFor(async()=> (await state(pdfState)).page===7,'return from PDF internal link');
  await click('library');
  await expect("location.pathname==='/' && document.getElementById('nav').childElementCount>0",'return before discovery');
  async function section(label){await evaluate("document.querySelector('#nav button[aria-label='+JSON.stringify("+JSON.stringify(label)+")+']').click()")}
@@ -251,6 +276,14 @@ http.serve_forever()`],{env,cwd:app});
  await evaluate("[...document.querySelectorAll('.global-note button')].find(x=>x.textContent==='Добавить запись').click()");
  await evaluate("(()=>{const f=document.querySelector('.bookmark-note-form');f.querySelector('textarea').value='Bookmark comment';f.querySelector('button').click()})()");
  await expect("[...document.querySelectorAll('.global-note')].some(x=>x.textContent.includes('Bookmark comment'))",'bookmark comment saved');
+ const downloads=path.join(tmp,'downloads');await fs.mkdir(downloads);
+ await cdp('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+ await evaluate("[...document.querySelectorAll('#items button')].find(x=>x.textContent==='Экспорт Markdown').click()");
+ const markdown=await waitFor(async()=>fs.readFile(path.join(downloads,'libra-notebook.md'),'utf8'),'Markdown export');
+ assert(markdown.includes('Bookmark comment')&&markdown.includes('Test note'),'export contains all kinds despite active filter');
+ await evaluate("[...document.querySelectorAll('#items button')].find(x=>x.textContent==='JSON').click()");
+ const exported=await waitFor(async()=>JSON.parse(await fs.readFile(path.join(downloads,'libra-notebook.json'),'utf8')),'JSON export');
+ assert(exported.entries.some(x=>x.segments?.length===2)&&exported.entries.some(x=>x.note==='Bookmark comment'),'JSON preserves segments and bookmark comments');
  await evaluate("[...document.querySelectorAll('.feature-filters button')].find(x=>x.textContent.startsWith('Заметки')).click()");
  await evaluate("[...document.querySelectorAll('.global-note')].find(x=>x.textContent.includes('Test note')).querySelector('.global-quote').click()");
  await expect("location.pathname==='/ebook' && document.getElementById('text').dataset.annotationUnit==='0' && CSS.highlights.get('libra-note-mint')?.size===1",'global notebook opens exact annotation');
