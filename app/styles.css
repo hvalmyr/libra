@@ -349,3 +349,16 @@ svg{width:15px;height:15px}
 .course-material .textbutton{white-space:normal;text-align:left}
 .course-material .progressrow{max-width:260px}
 @media(max-width:650px){.course-hero{gap:10px}.course-hero>.cover{width:60px;min-width:60px;height:80px}.course-material{align-items:flex-start}}
+
+/* Bulk operations leave ordinary cards unchanged until selection is requested. */
+.bulk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;margin-bottom:12px;border-bottom:1px solid var(--line);font-size:12px}
+.bulk-bar [role=status]{flex:1}
+.bulk-check{width:20px;height:20px;accent-color:var(--accent);margin:4px}
+.bulk-editor{width:min(560px,calc(100vw - 24px))}
+.bulk-form{display:grid;gap:12px}
+.bulk-field{display:grid;grid-template-columns:145px minmax(0,1fr);align-items:center;gap:8px}
+.bulk-field label,.bulk-form fieldset label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.bulk-form fieldset{border:1px solid var(--line);border-radius:var(--ui-control-radius);padding:10px}
+.bulk-form fieldset label{justify-content:flex-start;padding:4px}
+.bulk-preview ul{max-height:160px;overflow:auto;overflow-wrap:anywhere;font-size:12px;padding-left:22px}
+@media(max-width:500px){.bulk-field{grid-template-columns:1fr}}

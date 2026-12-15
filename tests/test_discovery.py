@@ -35,6 +35,39 @@ with server.connect() as c:
     assert patched['title']=='Моя книга' and patched['tags']==['Алгебра','теория']
     assert patched['collections']==[group] and patched['customCover']
     assert patched['publisher']=='Local press'
+# All chosen items are changed together; the source files and other metadata are untouched.
+with server.connect() as c:
+    course_id=c.execute("SELECT id FROM items WHERE path=?",('Courses/Art/Course',)).fetchone()[0]
+    other=f.enrich(c,json.loads(f.record(c,course_id)['payload']))
+    batch={'items':[{'id':ident,'expected':{'language':''}},{'id':course_id,'expected':{'language':other.get('language','') or ''}}],'metadata':{'language':'ru'},'addTags':['Алгебра','Общее'],'addCollections':[group]}
+    c.execute('BEGIN IMMEDIATE')
+    records=f.bulk_metadata_change(c,batch)['records']
+    assert all(r['language']=='ru' and 'Общее' in r['tags'] and group in r['collections'] for r in records)
+    assert records[0]['title']=='Моя книга' and records[0]['publisher']=='Local press' and records[0]['customCover']
+    assert records[0]['tags']==['Алгебра','теория','Общее']
+with server.connect() as c:
+    before=[f.overrides(c,i) for i in (ident,course_id)]
+try:
+    with server.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        f.bulk_metadata_change(c,{**batch,'items':[{'id':ident,'expected':{'language':'ru'}},{'id':course_id,'expected':{'language':'stale'}}],'metadata':{'language':'en'}})
+except ValueError:pass
+else:raise AssertionError('stale batch accepted')
+with server.connect() as c:
+    assert before==[f.overrides(c,i) for i in (ident,course_id)]
+    from unittest.mock import patch
+    original=f.metadata_change
+    def fail_second(conn,request):
+        if request['id']==course_id:raise ValueError('injected failure')
+        return original(conn,request)
+try:
+    with server.connect() as c,patch.object(f,'metadata_change',side_effect=fail_second):
+        c.execute('BEGIN IMMEDIATE')
+        f.bulk_metadata_change(c,{**batch,'items':[{'id':i,'expected':{'language':'ru'}} for i in (ident,course_id)],'metadata':{'language':'en'}})
+except ValueError:pass
+else:raise AssertionError('partial batch accepted')
+with server.connect() as c:
+    assert before==[f.overrides(c,i) for i in (ident,course_id)]
 assert p.read_text()==source
 assert server.cover_for(ident)[1]=='image/png'
 assert server.ebook_state('Books/book.fb2')['title']=='Моя книга'

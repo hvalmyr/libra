@@ -737,8 +737,57 @@ function renderCourse(){
  }
  q.oninput=()=>{courseQuery=q.value;draw()};draw()
 }
+function updateBulkBar(){
+ const available=libraryModes.includes(mode);
+ $('bulkToggle').hidden=!available;$('bulkToggle').setAttribute('aria-pressed',String(bulkMode));$('bulkToggle').textContent=bulkMode?'Завершить выбор':'Выбрать';
+ $('bulkBar').hidden=!available||!bulkMode;if(!available||!bulkMode)return;
+ const rows=filtered(),visible=rows.filter(r=>bulkSelected.has(r.id)).length;
+ $('bulkCount').textContent='Выбрано: '+bulkSelected.size+(visible!==bulkSelected.size?' · в текущем фильтре: '+visible:'');
+ $('bulkAll').disabled=rows.length===0||new Set([...bulkSelected,...rows.map(r=>r.id)]).size>200;
+ $('bulkClear').disabled=!bulkSelected.size;$('bulkEdit').disabled=!bulkSelected.size||bulkBusy;
+ for(const check of $('items').querySelectorAll('[data-bulk-id]'))check.checked=bulkSelected.has(check.dataset.bulkId);
+}
+$('bulkToggle').onclick=()=>{bulkMode=!bulkMode;bulkSelected.clear();render()};
+$('bulkAll').onclick=()=>{const ids=new Set([...bulkSelected,...filtered().map(r=>r.id)]);if(ids.size>200)return;for(const id of ids)bulkSelected.add(id);updateBulkBar()};
+$('bulkClear').onclick=()=>{bulkSelected.clear();updateBulkBar()};
+$('bulkEdit').onclick=async()=>{
+ if(bulkBusy||!bulkSelected.size)return;
+ bulkBusy=true;updateBulkBar();await metadataQueue;
+ const rows=[...bulkSelected].map(id=>catalogById.get(id)).filter(Boolean);
+ if(!rows.length){bulkBusy=false;updateBulkBar();return}
+ const dialog=el('dialog','bulk-editor');dialog.setAttribute('aria-label','Массовое редактирование метаданных');
+ const form=el('form','bulk-form'),heading=el('h2','','Изменить '+rows.length+' материалов'),preview=el('details','bulk-preview'),summary=el('summary','','Выбранные материалы ('+rows.length+')'),list=el('ul');
+ for(const r of rows)list.append(el('li','',r.title+' · '+r.path));preview.append(summary,list);form.append(heading,preview,el('p','meta','Изменятся только отмеченные поля. Теги и коллекции добавляются к существующим.'));
+ const fields=new Map();
+ for(const [key,label,max] of [['author','Автор',500],['year','Год издания',32],['publisher','Издательство',300],['language','Язык',80]]){
+  const check=el('input'),input=textInput(label,'',max);check.type='checkbox';check.setAttribute('aria-label','Изменить '+label);input.disabled=true;
+  const values=new Set(rows.map(r=>r[key]||''));if(values.size===1)input.value=values.values().next().value;
+  check.onchange=()=>{input.disabled=!check.checked;if(check.checked)input.focus()};
+  const line=el('div','bulk-field');line.append(field(label,check),input);form.append(line);fields.set(key,{check,input});
+ }
+ const tags=textInput('Добавить теги','',2500);form.append(field('Добавить теги через запятую',tags));
+ const members=[];if(groups.length){const fs=el('fieldset');fs.append(el('legend','','Добавить в коллекции'));for(const g of groups){const check=el('input');check.type='checkbox';members.push([g.id,check]);fs.append(field(g.name,check))}form.append(fs)}
+ const feedback=errorLine();feedback.setAttribute('role','status');
+ const apply=control('Применить','primary'),cancel=control('Отмена'),actions=el('div','feature-toolbar');apply.type='submit';actions.append(apply,cancel);form.append(feedback,actions);dialog.append(form);document.body.append(dialog);let saving=false;
+ function close(){dialog.close();dialog.remove();bulkBusy=false;updateBulkBar();$('bulkEdit').focus({preventScroll:true})}
+ cancel.onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();if(!saving)close()});
+ form.onsubmit=async e=>{
+  e.preventDefault();if(saving)return;
+  const metadata={};for(const [key,{check,input}] of fields)if(check.checked)metadata[key]=input.value.trim();
+  const addTags=tags.value.split(',').map(t=>t.trim()).filter(Boolean),addCollections=members.filter(([,c])=>c.checked).map(([id])=>id);
+  if(!Object.keys(metadata).length&&!addTags.length&&!addCollections.length){feedback.textContent='Выберите хотя бы одно изменение.';return}
+  const items=rows.map(r=>({id:r.id,expected:Object.fromEntries(Object.keys(metadata).map(k=>[k,r[k]||'']))}));
+  saving=true;const controls=[...form.querySelectorAll('button,input')].filter(n=>!n.disabled);for(const n of controls)n.disabled=true;
+  try{
+   const result=await api('/api/metadata-bulk',{items,metadata,addTags,addCollections});
+   for(const rec of result.records){const r=catalogById.get(rec.id);if(r)Object.assign(r,rec)}groups=result.groups;
+   bulkSelected.clear();bulkMode=false;close();render();notice('Метаданные сохранены: '+result.records.length);$('bulkToggle').focus({preventScroll:true})
+  }catch(e){feedback.textContent=e.message;saving=false;for(const n of controls)n.disabled=false}
+ };
+ dialog.showModal();
+};
 const incoming=new URLSearchParams(location.search),courseLink=incoming.get('course'),linkedCourse=catalogById.get(courseLink),planLink=incoming.get('planReading'),linkedBook=catalogByPath.get(planLink);
 syncDateFields();
 if(courseLink!==null||planLink!==null){const url=new URL(location.href);url.searchParams.delete('course');url.searchParams.delete('planReading');history.replaceState(null,'',url.pathname+url.search+url.hash)}
 if(planLink!==null){if(canPlanReading(linkedBook))startReadingPlan(linkedBook);else{setMode('all');notice('Материал отсутствует в каталоге или неизвестно количество страниц PDF.')}}
-else if(linkedCourse?.kind==='Course')openCourse(linkedCourse);else setMode(restoreSection());
+else if(linkedCourse?.kind==='Course')openCourse(linkedCourse);else{setMode(restoreSection());restoreCatalogUi()}catalogUiReady=true;rememberCatalogUi();

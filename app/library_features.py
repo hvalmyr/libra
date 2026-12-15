@@ -103,6 +103,41 @@ def metadata_change(c,obj):
     c.executemany("INSERT INTO collection_members VALUES(?,?)",[(g,ident) for g in members])
     return {"record":enrich(c,original),"groups":groups(c)}
 
+def bulk_metadata_change(c,obj):
+    """Atomic caller transaction; optimistic checks apply only to fields being changed."""
+    if set(obj)!={"items","metadata","addTags","addCollections"}:raise ValueError("Некорректный пакет")
+    items,values,tags,members=(obj[k] for k in ("items","metadata","addTags","addCollections"))
+    if not isinstance(items,list) or not 1<=len(items)<=200:raise ValueError("Выберите от 1 до 200 материалов")
+    allowed={"author":500,"year":32,"publisher":300,"language":80}
+    if not isinstance(values,dict) or set(values)-set(allowed):raise ValueError("Неизвестное поле")
+    values={k:clean_text(v,allowed[k]) for k,v in values.items()}
+    if not isinstance(tags,list) or len(tags)>30:raise ValueError("Максимум 30 тегов")
+    tags=[clean_text(t,80) for t in tags]
+    tags=[t for t in tags if t]
+    if not isinstance(members,list) or len(members)>100 or any(not isinstance(x,str) for x in members):raise ValueError("Некорректные коллекции")
+    if not (values or tags or members):raise ValueError("Нет изменений")
+    if not set(members).issubset({r[0] for r in c.execute("SELECT id FROM collections")}):raise ValueError("Коллекция не найдена")
+    seen=set();patches=[]
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={"id","expected"}:raise ValueError("Некорректный материал")
+        ident=item["id"];row=record(c,ident)
+        if ident in seen:raise ValueError("Повтор материала")
+        seen.add(ident)
+        current=enrich(c,json.loads(row["payload"]))
+        expected=item["expected"]
+        if not isinstance(expected,dict) or expected!={k:current.get(k,"") or "" for k in values}:
+            raise ValueError("Метаданные изменились. Обновите библиотеку и повторите выбор.")
+        patch={"id":ident,"patch":True,"metadata":dict(values)}
+        if tags:
+            combined={}
+            for t in current.get("tags",[])+tags:combined.setdefault(norm(t),t)
+            if len(combined)>30:raise ValueError("У материала будет более 30 тегов")
+            patch["metadata"]["tags"]=list(combined.values())
+        if members:patch["collections"]=sorted(set(current["collections"])|set(members))
+        patches.append(patch)
+    records=[metadata_change(c,p)["record"] for p in patches]
+    return {"records":records,"groups":groups(c)}
+
 def collection_change(c,obj):
     action=obj.get("action");ident=obj.get("id")
     if action not in ("create","rename","delete"):raise ValueError("Некорректное действие")
