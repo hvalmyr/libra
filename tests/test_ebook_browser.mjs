@@ -39,7 +39,7 @@ try{
 export const GlobalWorkerOptions={};
 export class TextLayer{constructor(opts){this.container=opts.container}async render(){this.container.textContent='Selectable PDF fixture'}cancel(){}}
 const page={userUnit:1,getViewport({scale}){return {width:600*scale,height:800*scale,convertToViewportRectangle:r=>r.map(x=>x*scale)}},getAnnotations:async()=>[{subtype:'Link',dest:[2,{name:'Fit'}],rect:[40,40,120,60]}],streamTextContent(){return {}},render({canvas}){const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,canvas.width,canvas.height);return {promise:Promise.resolve(),cancel(){}}}};
-const doc={numPages:12,getPage:async()=>page,getOutline:async()=>[]};
+const doc={numPages:12,getPage:async n=>({...page,getTextContent:async()=>({items:[{str:n===1?'Chapter 1 Introduction':n===7?'Chapter 2 Results':'Regular body line',transform:[1,0,0,n===1||n===7?20:11,20,700],width:200,hasEOL:true},{str:'This is a body sentence with enough text to establish the normal size.',transform:[1,0,0,11,20,650],width:400,hasEOL:true}]})}),getOutline:async()=>[]};
 export function getDocument(){return {promise:Promise.resolve(doc)}}
 `);
  const env={...process.env,PYTHONPATH:app,XDG_STATE_HOME:path.join(tmp,'state'),XDG_CONFIG_HOME:path.join(tmp,'config'),LIBRA_TEST_ROOT:library,LIBRA_TEST_PORT:path.join(tmp,'port')};
@@ -191,6 +191,14 @@ http.serve_forever()`],{env,cwd:app});
  await expect("location.pathname==='/' && document.getElementById('nav').childElementCount>0",'return after annotation jump');
  await go('/reader?path=Books%2Fsample.pdf');
  await expect("document.querySelector('.pdf-page canvas')!==null && !document.getElementById('zoomPlus').disabled",'PDF fixture');
+ await click('chapter');
+ await expect("[...document.querySelectorAll('#toc button')].some(b=>b.textContent==='Сгенерировать оглавление')",'generate outline action');
+ await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сгенерировать оглавление').click()");
+ await expect("document.querySelectorAll('#toc .toc-link').length===2",'generated PDF outline');
+ await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Редактировать').click()");
+ await evaluate("document.querySelector('.generated-outline-row input').value='Edited chapter';[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сохранить').click()");
+ await expect("document.querySelector('#toc .toc-label')?.textContent==='Edited chapter'",'editable generated outline');
+ await click('closeOutline');
  await show();
  await expect("document.body.dataset.annotationsReady==='true' && CSS.highlights.has('libra-quote-yellow')",'PDF annotation loaded');
  await evaluate(`(()=>{const n=document.querySelector('.textLayer').firstChild;const r=new Range();r.setStart(n,0);r.setEnd(n,10);const s=getSelection();s.removeAllRanges();s.addRange(r);document.getElementById('stage').dispatchEvent(new PointerEvent('pointerup',{button:0,bubbles:true}));})()`);

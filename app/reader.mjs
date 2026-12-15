@@ -137,6 +137,95 @@ stage.addEventListener('scroll',()=>{if(mode!=='continuous'||!ready||rendering)r
 function setMode(m){if(m==='continuous'&&doc.numPages>5000){statusText('Для PDF более 5000 страниц доступен постраничный режим.');$('mode').value=mode;return}mode=m;$('mode').value=m;try{localStorage.setItem('libra-reader-mode',m)}catch{}render(current,'position',true,true)}
 async function gotoDest(dest){try{const d=typeof dest==='string'?await doc.getDestination(dest):dest;if(!d)return;const ref=d[0];const ix=Number.isInteger(ref)?ref:await doc.getPageIndex(ref);await render(ix+1,readingAction())}catch(e){statusText(e.message)}}
 const tocEntries=[];
+// Pure, bounded heading extraction. PDF coordinates are in document units, not screen pixels.
+function outlineLines(items){
+ const lines=[];let line=null;
+ for(const i of items.slice(0,20000)){
+  const text=String(i.str||'').trim(),t=i.transform;
+  if(!text||!Array.isArray(t)||t.length!==6||!t.every(Number.isFinite))continue;
+  const size=Math.hypot(t[2],t[3])||Math.abs(i.height||0),x=t[4],y=t[5];
+  if(!Number.isFinite(size)||size<=0||Math.abs(t[1])>size*.2)continue;
+  if(!line||Math.abs(line.y-y)>Math.max(1,size*.25)||x<line.x-2||Math.abs(size-line.size)>Math.max(1,line.size*.2)||x-line.right>size*3){
+   line={title:text,size,x,y,right:x+(Number(i.width)||0),bold:/bold|black|demi|heavy/i.test(i.fontName||'')};lines.push(line)
+  }else{line.title+=' '+text;line.right=x+(Number(i.width)||0);line.bold||=/bold|black|demi|heavy/i.test(i.fontName||'')}
+  if(i.hasEOL)line=null
+ }return lines
+}
+function ocrOutlineLines(words){
+ const sorted=words.slice(0,10000).sort((a,b)=>a.y-b.y||a.x-b.x),rows=[];
+ for(const w of sorted){if(!w.text||!Number.isFinite(w.h)||w.h<=0)continue;let r=rows.at(-1);
+  if(!r||Math.abs(w.y-r.y)>Math.max(.003,r.size*.45)){r={y:w.y,size:w.h,parts:[]};rows.push(r)}r.parts.push(w)}
+ return rows.map(r=>({title:r.parts.sort((a,b)=>a.x-b.x).map(w=>w.text).join(' '),size:r.size,bold:false}))
+}
+function outlineCandidates(lines,page){
+ const weight=new Map();for(const l of lines){const size=Math.round(l.size*1000)/1000;weight.set(size,(weight.get(size)||0)+Math.min(300,l.title.length))}
+ const body=[...weight].sort((a,b)=>b[1]-a[1])[0]?.[0]||0;
+ return lines.filter(l=>{
+  const t=l.title.trim();if(t.length<3||t.length>160||! /\p{L}/u.test(t)||/\.{3,}|\s\d+\s*$/.test(t)&&/\.{2,}/.test(t))return false;
+  const numbered=/^(?:глава|часть|раздел|лекция|chapter|part|section|lecture)\s+(?:\d+|[ivxlcdm]+|[а-яa-z])(?:[\s.:—–-]|$)/iu.test(t)||/^(?:§\s*)?\d+(?:\.\d+){1,4}\.?\s+\p{L}/u.test(t);
+  const named=/^(?:введение|предисловие|заключение|послесловие|приложение(?:\s+[а-яa-z0-9]+)?|introduction|preface|conclusion|appendix(?:\s+[a-z0-9]+)?)$/iu.test(t);
+  const big=body>0&&l.size>=body*1.22;
+  return numbered||named||((big||l.bold&&l.size>=body*1.08)&&!/[.!?;]$/.test(t)&&t.split(/\s+/).length<=16)
+ }).slice(0,40).map(l=>({title:l.title.trim().replace(/\s+/g,' '),page}))
+}
+function cleanOutlineCandidates(entries){
+ const pages=new Map();for(const e of entries){const k=e.title.toLocaleLowerCase();if(!pages.has(k))pages.set(k,new Set());pages.get(k).add(e.page)}
+ const seen=new Set();return entries.filter(e=>{const key=e.title.toLocaleLowerCase(),id=e.page+'|'+key;if(seen.has(id)||pages.get(key).size>2)return false;seen.add(id);return true}).slice(0,1000)
+}
+let generatedEntries=null,outlineBusy=false,outlineRun=0;
+const outlineRequest=(action,entries)=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries})});
+function outlineButton(label,fn,cls='outline-tool'){const b=el('button',label,cls);b.type='button';b.onclick=fn;return b}
+function displayGeneratedOutline(message=''){
+ const list=$('toc');list.replaceChildren();tocEntries.length=0;chapters=[];
+ const head=el('div','','generated-outline-tools');
+ head.append(el('p',message||(generatedEntries===null?'В документе нет встроенного оглавления.':'Автоматическое оглавление · проверь названия разделов'),'empty'));
+ const ocr=el('input');ocr.type='checkbox';const label=el('label','');label.append(ocr,document.createTextNode(' Распознать страницы без текста (до 20 за запуск)'));
+ const generate=outlineButton(generatedEntries===null?'Сгенерировать оглавление':'Сгенерировать заново',()=>generateOutline(ocr.checked));
+ head.append(generate,label);
+ if(generatedEntries!==null){head.append(outlineButton('Редактировать',editGeneratedOutline),outlineButton('Удалить',async()=>{if(!confirm('Удалить созданное оглавление?'))return;try{await outlineRequest('remove');generatedEntries=null;displayGeneratedOutline()}catch(e){statusText(e.message)}}))}
+ list.append(head);
+ for(const item of generatedEntries||[]){
+  const node=el('div','','toc-node'),line=el('div','','toc-line'),b=el('button','','toc-link'),num=el('span',String(item.page),'toc-number');
+  b.append(el('span',item.title,'toc-label'),num);b.onclick=()=>{render(item.page,readingAction());closeOutline()};line.append(b);node.append(line);list.append(node);tocEntries.push({item,node,b,num,page:item.page});chapters.push(item)
+ }updateChapter(current);highlightToc(current)
+}
+async function generateOutline(useOCR){
+ if(outlineBusy)return;if(generatedEntries!==null&&!confirm('Заменить текущее оглавление?'))return;
+ outlineBusy=true;const run=++outlineRun,list=$('toc');list.replaceChildren();const status=el('p','Подготовка…','empty'),stop=outlineButton('Остановить',()=>{outlineRun++},'outline-tool');list.append(status,stop);
+ const candidates=[];let scanned=0,missing=0,failed=0,recognized=0;
+ try{
+  for(let n=1;n<=Math.min(doc.numPages,5000);n++){
+   if(run!==outlineRun)break;
+   try{
+    const p=await doc.getPage(n),c=await p.getTextContent();let lines=outlineLines(c.items||[]);
+    if(!lines.length){
+     let r=await post('/api/ocr-page',{path,page:n,action:'cached'});
+     if(!r.result&&useOCR&&recognized<20){recognized++;r=await post('/api/ocr-page',{path,page:n,action:'recognize',language:ocrLanguage})}
+     if(r.result)lines=ocrOutlineLines(r.result.words||[])
+    }
+    if(lines.length)candidates.push(...outlineCandidates(lines,n));else missing++;
+   }catch{failed++}
+   scanned=n;status.textContent='Проверено '+n+' из '+doc.numPages+' · найдено заголовков: '+candidates.length;
+   if(candidates.length>20000)break;
+   if(n%4===0)await new Promise(r=>setTimeout(r,0))
+  }
+  if(run!==outlineRun){displayGeneratedOutline('Генерация остановлена. Прежнее оглавление сохранено.');return}
+  const entries=cleanOutlineCandidates(candidates),report='Проверено '+scanned+' из '+doc.numPages+' · без текста: '+missing+' · ошибок: '+failed;
+  if(!entries.length){displayGeneratedOutline('Заголовки не найдены. '+report);return}
+  const saved=await outlineRequest('put',entries);generatedEntries=saved.entries;displayGeneratedOutline('Найдено разделов: '+entries.length+' · '+report)
+ }catch(e){displayGeneratedOutline('Не удалось создать оглавление: '+e.message)}finally{outlineBusy=false}
+}
+function editGeneratedOutline(){
+ if(outlineBusy)return;const list=$('toc'),draft=(generatedEntries||[]).map(e=>({...e}));list.replaceChildren();
+ const rows=el('div','','generated-outline-edit'),status=el('p','','empty'),actions=el('div','','generated-outline-tools');
+ function add(e){const row=el('div','','generated-outline-row'),title=el('input'),page=el('input');title.value=e.title;title.maxLength=250;title.setAttribute('aria-label','Название раздела');page.type='number';page.min='1';page.max=String(doc.numPages);page.step='1';page.value=String(e.page);page.setAttribute('aria-label','Страница раздела');row.append(title,page,outlineButton('×',()=>row.remove()));rows.append(row)}
+ draft.forEach(add);
+ const save=outlineButton('Сохранить',async()=>{if(outlineBusy)return;outlineBusy=true;save.disabled=true;try{const entries=[...rows.children].map(r=>({title:r.children[0].value.trim(),page:Number(r.children[1].value)}));generatedEntries=(await outlineRequest('put',entries)).entries;displayGeneratedOutline()}catch(e){status.textContent=e.message}finally{outlineBusy=false;save.disabled=false}});
+ actions.append(outlineButton('+ Раздел',()=>{if(rows.children.length<1000)add({title:'',page:current})}),save,outlineButton('Отмена',()=>{if(!outlineBusy)displayGeneratedOutline()}));list.append(actions,rows,status)
+}
+async function loadGeneratedOutline(){
+ try{generatedEntries=(await outlineRequest('get')).entries;displayGeneratedOutline()}catch(e){displayGeneratedOutline('Не удалось загрузить оглавление: '+e.message)}
+}
 function tocNodes(items,parent,depth=0){if(depth>20)return;for(const item of items||[]){const node=el('div','','toc-node');const line=el('div','','toc-line');const nested=!!item.items?.length;const children=el('div','','toc-children');children.hidden=true;if(nested){const toggle=el('button','','toc-toggle');toggle.innerHTML=icon('right');toggle.setAttribute('aria-label','Раскрыть подразделы: '+(item.title||'Раздел'));toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{children.hidden=!children.hidden;toggle.setAttribute('aria-expanded',String(!children.hidden));toggle.innerHTML=icon(children.hidden?'right':'down')};line.append(toggle)}else line.append(el('span','','toc-spacer'));const b=el('button','','toc-link');b.append(el('span',item.title||'Раздел','toc-label'));const num=el('span','','toc-number');b.append(num);b.disabled=!item.dest;if(item.dest){b.onclick=async()=>{await gotoDest(item.dest);closeOutline()};tocEntries.push({item,node,b,num})}line.append(b);node.append(line);if(nested){tocNodes(item.items,children,depth+1);node.append(children)}parent.append(node)}}
 function highlightToc(n){let active=null;for(const x of tocEntries){if(x.page!=null&&x.page<=n&&(!active||x.page>=active.page))active=x}for(const x of tocEntries){if(x===active)x.b.setAttribute('aria-current','location');else x.b.removeAttribute('aria-current')}return active}
 function revealToc(){const active=highlightToc(current);if(!active)return;let p=active.node.parentElement;while(p&&p.id!=='toc'){if(p.classList.contains('toc-children')&&p.hidden)p.parentElement.querySelector('.toc-toggle')?.click();p=p.parentElement}const sc=$('toc'),a=active.b.getBoundingClientRect(),b=sc.getBoundingClientRect();if(a.top<b.top)sc.scrollTop+=a.top-b.top;else if(a.bottom>b.bottom)sc.scrollTop+=a.bottom-b.bottom}
@@ -166,7 +255,7 @@ async function init(){buttons(false);$('external').disabled=true;try{
  const loading=pdfjs.getDocument({url:'/reader/document'+qs,cMapUrl:'/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdfjs/standard_fonts/',wasmUrl:'/pdfjs/wasm/',iccUrl:'/pdfjs/iccs/',disableAutoFetch:true,disableStream:true,rangeChunkSize:65536,isEvalSupported:false,enableHWA:false,enableWebGPU:false,disableWorkerRendering:true});
  loading.onPassword=(update,reason)=>{const password=prompt(reason===2?'Неверный пароль. Повтори ввод:':'Пароль PDF:');if(password===null){loading.destroy();return}update(password)};
  doc=await loading.promise;$('page').max=doc.numPages;if(doc.numPages>5000)mode='single';$('mode').value=mode;const target=new URL(location.href).searchParams,at=target.get('at');await render(clamp(at!==null&&/^\d+$/.test(at)?Number(at):info.page||1),'position',true,true);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));
- try{const outline=await doc.getOutline();if(outline?.length){tocNodes(outline,$('toc'));indexChapters(outline)}else $('toc').textContent='В документе нет встроенного оглавления.'}catch{$('toc').textContent='Оглавление недоступно.'}
+ try{const outline=await doc.getOutline();if(outline?.length){tocNodes(outline,$('toc'));indexChapters(outline)}else await loadGeneratedOutline()}catch{await loadGeneratedOutline()}
  }catch(e){$('message').textContent='Не удалось открыть PDF: '+e.message;statusText('Можно открыть файл во внешнем приложении.');showControls(true)}}
 
 
