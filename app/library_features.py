@@ -135,8 +135,12 @@ def notebook(c):
             key=("ebook-path:" if ebook_path(rel) else "path:")+rel
             items[key]={"path":rel,"title":rel.rsplit("/",1)[-1],"author":""}
     result=[]
+    segments={(r["book"],r["id"]):json.loads(r["segments"]) for r in c.execute("SELECT * FROM annotation_segments")}
     for row in c.execute("SELECT * FROM annotations ORDER BY updated DESC LIMIT 10000"):
-        if row["book"] in items:result.append({**items[row["book"]],**dict(row)})
+        if row["book"] in items:
+            entry={**items[row["book"]],**dict(row)}
+            if (row["book"],row["id"]) in segments:entry["segments"]=segments[row["book"],row["id"]]
+            result.append(entry)
     notes={(r["book"],r["unit"]):dict(r) for r in c.execute("SELECT * FROM bookmark_notes")}
     for row in c.execute("SELECT * FROM reader_bookmarks ORDER BY created DESC LIMIT 10000"):
         if row["id"] in items:result.append({**items[row["id"]],"kind":"mark","unit":row["page"],"updated":row["created"],"offset":0,"note":notes.get((row["id"],row["page"]),{}).get("note","")})
