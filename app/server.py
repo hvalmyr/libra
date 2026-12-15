@@ -222,6 +222,23 @@ def store(obj):
         c.execute("UPDATE settings SET value=? WHERE key='preferences'",(encode(prefs),))
         c.execute("UPDATE settings SET value=? WHERE key='revision'",(str(rev+1),))
     return {'revision':rev+1}
+def card_update(obj):
+    if not isinstance(obj,dict): raise ValueError('Invalid card')
+    ident,field,value=(obj.get(k) for k in ('id','field','value'))
+    if not isinstance(ident,str) or len(ident)>100 or field not in ('favorite','status'): raise ValueError('Invalid card')
+    if (field=='favorite' and type(value) is not bool) or (field=='status' and value not in STATUSES): raise ValueError('Invalid card value')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if not c.execute('SELECT 1 FROM items WHERE id=? AND present=1',(ident,)).fetchone(): raise ValueError('Unknown material')
+        row=c.execute('SELECT status,detail FROM progress WHERE id=?',(ident,)).fetchone()
+        status=row['status'] if row else None
+        detail=json.loads(row['detail']) if row else {}
+        if field=='favorite': detail['favorite']=value
+        else: status=value
+        rev=int(c.execute("SELECT value FROM settings WHERE key='revision'").fetchone()[0])
+        c.execute('INSERT INTO progress VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,detail=excluded.detail',(ident,status,encode(detail)))
+        c.execute("UPDATE settings SET value=? WHERE key='revision'",(str(rev+1),))
+    return {'status':status,'detail':detail,'previousRevision':rev,'revision':rev+1}
 class Conflict(Exception): pass
 TOKEN=secrets.token_urlsafe(32)
 # Reader routes for Libra 4.1. All documents must be indexed and inside Books/Courses.
@@ -364,7 +381,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.3.3','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.3.4','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
@@ -396,6 +413,7 @@ class Handler(BaseHTTPRequestHandler):
             obj=json.loads(self.rfile.read(n))
             if self.path=='/api/reader-bookmark': return self.reply(200,reader_bookmark(obj))
             if self.path=='/api/reader-position': return self.reply(200,reader_save(obj))
+            if self.path=='/api/card-update': return self.reply(200,card_update(obj))
             if self.path=='/api/save': return self.reply(200,store(obj))
             if self.path=='/api/open':
                 rel=obj.get('path')
