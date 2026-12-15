@@ -74,3 +74,25 @@ with server.connect() as c:
     assert len(f.index_status(c)['pending'])==1
 """
             subprocess.run([sys.executable,'-c',code],env=env,check=True)
+
+    def test_real_pdf_text_extraction(self):
+        import shutil
+        if not shutil.which('pdftotext'):
+            self.skipTest('Poppler not installed')
+        with tempfile.TemporaryDirectory() as tmp:
+            p=pathlib.Path(tmp)/'fixture.pdf'
+            content=b'BT /F1 14 Tf 40 700 Td (Linear algebra fixture) Tj ET'
+            objs=[b'<< /Type /Catalog /Pages 2 0 R >>',
+                  b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+                  b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+                  b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+                  b'<< /Length '+str(len(content)).encode()+b' >>\nstream\n'+content+b'\nendstream']
+            pdf=bytearray(b'%PDF-1.4\n');offsets=[0]
+            for i,obj in enumerate(objs,1):
+                offsets.append(len(pdf));pdf+=str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n'
+            xref=len(pdf);pdf+=b'xref\n0 6\n0000000000 65535 f \n'
+            for off in offsets[1:]:pdf+=f'{off:010d} 00000 n \n'.encode()
+            pdf+=b'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+str(xref).encode()+b'\n%%EOF\n'
+            p.write_bytes(pdf)
+            env={**os.environ,'PYTHONPATH':str(ROOT/'app'),'PDF_FIXTURE':str(p)}
+            subprocess.run([sys.executable,'-c',"import library_features as f,os; rows,limited=f.pdf_text(os.environ['PDF_FIXTURE']); assert not limited and len(rows)==1 and rows[0][0]==1 and 'Linear algebra fixture' in rows[0][1], rows"],env=env,check=True)
