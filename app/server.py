@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+import argparse, csv, hashlib, json, os, secrets, sqlite3, subprocess, sys, time, uuid, shutil, tempfile, threading, re, datetime, zipfile, posixpath
+from urllib.parse import parse_qs, unquote
+from xml.etree import ElementTree as ET
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+from contextlib import contextmanager
+from indexer import scan, scan_folders
+
+def xdg(k, fallback):
+    p=Path(os.environ.get(k,'') or Path.home()/fallback)
+    return p if p.is_absolute() else Path.home()/fallback
+APP=Path(__file__).resolve().parent
+STATE=xdg('XDG_STATE_HOME','.local/state')/'library'
+CONFIG=xdg('XDG_CONFIG_HOME','.config')/'library'/'config.json'
+DB=STATE/'library.sqlite3'
+STATUSES=['Не начато','В процессе','Завершено','Отложено']
+
+def config(): return json.loads(CONFIG.read_text())
+def base(): return Path(config()['base']).resolve()
+def port(): return int(config().get('port',18764))
+def encode(x): return json.dumps(x,ensure_ascii=False,separators=(',',':'))
+def safe(x): return encode(x).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
+@contextmanager
+def connect():
+    STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
+    with sqlite3.connect(DB,timeout=30) as c:
+        c.row_factory=sqlite3.Row
+        c.execute('PRAGMA journal_mode=WAL')
+        c.executescript('''CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,path TEXT NOT NULL,legacy TEXT NOT NULL,hash TEXT,mtime INTEGER,size INTEGER,payload TEXT NOT NULL,present INTEGER NOT NULL DEFAULT 1);
+        CREATE INDEX IF NOT EXISTS item_path ON items(path); CREATE INDEX IF NOT EXISTS item_hash ON items(hash);
+        CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY,payload TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS progress(id TEXT PRIMARY KEY,status TEXT,detail TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS reader_bookmarks(id TEXT NOT NULL,page INTEGER NOT NULL,label TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,page));
+        CREATE TABLE IF NOT EXISTS reader_positions(id TEXT PRIMARY KEY,page INTEGER NOT NULL,zoom TEXT NOT NULL,updated INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
+        yield c
+
+def digest(p):
+    h=hashlib.sha256()
+    with p.open('rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024),b''): h.update(chunk)
+    return h.hexdigest()
+
+def refresh():
+    root=base()
+    if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'): raise RuntimeError('Disk D not mounted')
+    for n in ('Books','Courses'):
+        if not (root/n).is_dir() or (root/n).is_symlink(): raise RuntimeError('Missing library root: '+n)
+    entries=scan(root,APP/'library-rename-plan.tsv'); folders=scan_folders(root)
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        prior=[dict(r) for r in c.execute('SELECT * FROM items')]
+        bypath={r['path']:r for r in prior if r['present']}; used=set(); prepared=[]
+        currentpaths={r['path'] for r in entries}
+        for r in entries:
+            p=root/r['path']; st=p.stat(); old=bypath.get(r['path']); h=None
+            if r['kind']!='Course':
+                h=old['hash'] if old and old['legacy']==r['id'] and old['mtime']==st.st_mtime_ns and old['size']==st.st_size and old['hash'] else digest(p)
+                after=p.stat()
+                if (st.st_size,st.st_mtime_ns,st.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino): raise RuntimeError('File changed during scan: '+str(p))
+            same=old and ((h is not None and h==old['hash']) or (h is None and old['legacy']==r['id']))
+            if same: ident=old['id'];used.add(ident)
+            else: ident=None
+            prepared.append((r,st,h,ident))
+        # Only match a moved item when both old and new candidates are unique.
+        unmatched=list(prepared)
+        for i,(r,st,h,ident) in enumerate(prepared):
+            if ident: continue
+            candidates=[o for o in prior if o['id'] not in used and o['path'] not in currentpaths and ((h is not None and o['hash']==h) or (h is None and o['hash'] is None and o['legacy']==r['id']))]
+            matches=sum(1 for q,_,hh,ii in unmatched if not ii and ((h is not None and hh==h) or (h is None and hh is None and q['id']==r['id'])))
+            if len(candidates)==1 and matches==1: ident=candidates[0]['id'];used.add(ident)
+            else: ident=str(uuid.uuid4())
+            prepared[i]=(r,st,h,ident)
+        c.execute('UPDATE items SET present=0')
+        for r,st,h,ident in prepared:
+            oldrow=next((x for x in prior if x['id']==ident),None)
+            if oldrow and h and oldrow['hash']==h and c.execute('SELECT 1 FROM reader_positions WHERE id=?',(ident,)).fetchone():
+                actual=json.loads(oldrow['payload']).get('pages')
+                if actual:r['pages']=actual
+            legacy=r['id']; r['legacy']=legacy; r['id']=ident; r['url']='/open-placeholder'
+            c.execute('INSERT INTO items VALUES(?,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET path=excluded.path,legacy=excluded.legacy,hash=excluded.hash,mtime=excluded.mtime,size=excluded.size,payload=excluded.payload,present=1',(ident,r['path'],legacy,h,st.st_mtime_ns,st.st_size,encode(r)))
+        c.execute('DELETE FROM folders')
+        for r in folders:
+            r['url']='/open-placeholder'; c.execute('INSERT INTO folders VALUES(?,?)',(r['path'],encode(r)))
+    print(f'Indexed {len(entries)} catalog items, {len(folders)} filesystem objects.',flush=True)
+
+def load(c):
+    data=[json.loads(r[0]) for r in c.execute('SELECT payload FROM items WHERE present=1 ORDER BY path')]
+    positions={r['id']:r['page'] for r in c.execute('SELECT id,page FROM reader_positions')}
+    for r in data:
+        if r['id'] in positions: r['readerPage']=positions[r['id']]
+    fs=[json.loads(r[0]) for r in c.execute('SELECT payload FROM folders ORDER BY path')]
+    # Use URL solely as an encoded path selector, never as direct filesystem access.
+    from urllib.parse import quote
+    for r in data+fs: r['url']='/open-placeholder?path='+quote(r['path'],safe='')
+    rows=list(c.execute('SELECT * FROM progress'))
+    state={'statuses':{r['id']:r['status'] for r in rows if r['status'] in STATUSES},'details':{r['id']:json.loads(r['detail']) for r in rows},'preferences':json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0]),'revision':int(c.execute("SELECT value FROM settings WHERE key='revision'").fetchone()[0])}
+    return data,fs,state
+
+def clean_preferences(pp, items):
+    out={k:v for k,v in pp.items() if (k=='view' and v in ('list','grid','table')) or (k=='theme' and v in ('white','light','dark','black')) or (k=='sidebarHidden' and type(v) is bool)}
+    cats=pp.get('collapsedCategories',[])
+    if isinstance(cats,list): out['collapsedCategories']=list(dict.fromkeys(x[:200] for x in cats[:500] if isinstance(x,str)))
+    def string(v,n):
+        if not isinstance(v,str) or len(v)>n: raise ValueError('Invalid planner text')
+        return v
+    def ident(v):
+        if not isinstance(v,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}',v): raise ValueError('Invalid planner identifier')
+        return v
+    def date(v):
+        if v=='': return v
+        if not isinstance(v,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',v): raise ValueError('Invalid planner date')
+        datetime.date.fromisoformat(v); return v
+    plans=pp.get('plans',[])
+    if not isinstance(plans,list) or len(plans)>100: raise ValueError('Invalid plans (maximum 100)')
+    result=[]; ids=set(); total=0
+    for p in plans:
+        if not isinstance(p,dict): raise ValueError('Invalid plan')
+        pid=ident(p.get('id')); title=string(p.get('title'),200).strip()
+        if not title or pid in ids: raise ValueError('Empty or duplicate plan')
+        ids.add(pid); tasks=p.get('tasks',[])
+        if not isinstance(tasks,list) or len(tasks)>300: raise ValueError('Invalid tasks (maximum 300 per plan)')
+        total+=len(tasks)
+        if total>3000: raise ValueError('Too many tasks')
+        clean=[]; tids=set()
+        for t in tasks:
+            if not isinstance(t,dict): raise ValueError('Invalid task')
+            tid=ident(t.get('id')); title2=string(t.get('title'),300).strip(); material=string(t.get('material',''),80)
+            if not title2 or tid in tids or type(t.get('done')) is not bool: raise ValueError('Invalid task')
+            tids.add(tid)
+            clean.append(dict(id=tid,title=title2,material=material,due=date(t.get('due','')),done=t['done']))
+        result.append(dict(id=pid,title=title,goal=string(p.get('goal',''),2000),due=date(p.get('due','')),tasks=clean))
+    out['plans']=result
+    return out
+
+COVER_CACHE=xdg('XDG_CACHE_HOME','.cache')/'library'/'covers-v1'
+COVER_SLOTS=threading.BoundedSemaphore(3)
+def epub_cover(p):
+    # Only use a raster cover explicitly declared by the publication.
+    with zipfile.ZipFile(p) as z:
+        def read(name,limit):
+            i=z.getinfo(name)
+            if i.file_size>limit: raise ValueError('Oversize EPUB entry')
+            return z.read(i)
+        container=ET.fromstring(read('META-INF/container.xml',65536))
+        opf=next(x.attrib['full-path'] for x in container.iter() if x.tag.split('}')[-1]=='rootfile')
+        package=ET.fromstring(read(opf,2*1024*1024)); cid=None; manifest=[]
+        for x in package.iter():
+            tag=x.tag.split('}')[-1]
+            if tag=='meta' and x.get('name')=='cover': cid=x.get('content')
+            if tag=='item': manifest.append(x)
+        item=next((x for x in manifest if 'cover-image' in x.get('properties','').split() or (cid and x.get('id')==cid)),None)
+        if item is None: return None
+        name=posixpath.normpath(posixpath.join(posixpath.dirname(opf),unquote(item.get('href',''))))
+        if name.startswith(('../','/')): return None
+        b=read(name,4*1024*1024)
+        if b.startswith(b'\xff\xd8\xff'): return b,'image/jpeg'
+        if b.startswith(b'\x89PNG\r\n\x1a\n'): return b,'image/png'
+    return None
+
+def cover_for(ident):
+    if not re.fullmatch(r'[a-f0-9-]{36}',ident): return None
+    with connect() as c: row=c.execute('SELECT path,hash,size,mtime FROM items WHERE id=? AND present=1',(ident,)).fetchone()
+    if not row or not row['hash'] or not re.fullmatch(r'[0-9a-f]{64}',row['hash']): return None
+    root=base(); p=root/row['path']; ext=p.suffix.lower()
+    if ext not in ('.pdf','.epub') or p.resolve()!=p or not p.is_file() or not any(p.is_relative_to(root/n) for n in ('Books','Courses')): return None
+    if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'): return None
+    st=p.stat()
+    if (st.st_size,st.st_mtime_ns)!=(row['size'],row['mtime']): return None
+    COVER_CACHE.mkdir(parents=True,exist_ok=True,mode=0o700)
+    key=row['hash']; jpg=COVER_CACHE/(key+'.jpg'); png=COVER_CACHE/(key+'.png')
+    for dest,typ in [(jpg,'image/jpeg'),(png,'image/png')]:
+        if dest.is_file() and not dest.is_symlink(): return dest.read_bytes(),typ
+    with COVER_SLOTS:
+        # Recheck after waiting for another renderer.
+        for dest,typ in [(jpg,'image/jpeg'),(png,'image/png')]:
+            if dest.is_file() and not dest.is_symlink(): return dest.read_bytes(),typ
+        if ext=='.pdf':
+            tool=shutil.which('pdftoppm')
+            if not tool: return None
+            with tempfile.TemporaryDirectory(dir=COVER_CACHE) as td:
+                prefix=Path(td)/'cover'
+                proc=subprocess.run([tool,'-f','1','-l','1','-scale-to','360','-jpeg','-singlefile',str(p),str(prefix)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+                if proc.returncode or not prefix.with_suffix('.jpg').is_file(): return None
+                result=prefix.with_suffix('.jpg').read_bytes(),'image/jpeg'
+        else: result=epub_cover(p)
+        if not result: return None
+        b,typ=result
+        after=p.stat()
+        if (st.st_size,st.st_mtime_ns,st.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino): return None
+        dest=jpg if typ=='image/jpeg' else png
+        with tempfile.NamedTemporaryFile(dir=COVER_CACHE,delete=False) as f: f.write(b); tmp=Path(f.name)
+        try: os.replace(tmp,dest)
+        finally: tmp.unlink(missing_ok=True)
+        return result
+
+def store(obj):
+    if not isinstance(obj,dict): raise ValueError('Invalid data')
+    ss,dd,pp=[obj.get(k,{}) for k in ('statuses','details','preferences')]
+    if any(not isinstance(x,dict) for x in (ss,dd,pp)): raise ValueError('Invalid progress')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        rev=int(c.execute("SELECT value FROM settings WHERE key='revision'").fetchone()[0])
+        if obj.get('revision')!=rev: raise Conflict('Progress changed in another tab. Export unsaved data, then reload.')
+        items={r['id']:json.loads(r['payload']) for r in c.execute('SELECT id,payload FROM items')}
+        for ident in set(ss)|set(dd):
+            if ident not in items: continue
+            s=ss.get(ident); d=dd.get(ident,{})
+            if s is not None and s not in STATUSES: raise ValueError('Invalid status')
+            if not isinstance(d,dict): raise ValueError('Invalid detail')
+            clean={}
+            for k,lim in [('note',10000),('nextAction',500),('targetDate',10)]:
+                if isinstance(d.get(k),str): clean[k]=d[k][:lim]
+            for k,lim in [('page',int(items[ident].get('pages') or 0) if str(items[ident].get('pages','')).isdigit() else 0),('percent',100),('opened',int(time.time()*1000)+60000)]:
+                if type(d.get(k)) is int and 0<=d[k]<=lim: clean[k]=d[k]
+            if type(d.get('favorite')) is bool: clean['favorite']=d['favorite']
+            c.execute('INSERT INTO progress VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,detail=excluded.detail',(ident,s,encode(clean)))
+        prefs=clean_preferences(pp,items)
+        c.execute("UPDATE settings SET value=? WHERE key='preferences'",(encode(prefs),))
+        c.execute("UPDATE settings SET value=? WHERE key='revision'",(str(rev+1),))
+    return {'revision':rev+1}
+class Conflict(Exception): pass
+TOKEN=secrets.token_urlsafe(32)
+# Reader routes for Libra 4.1. All documents must be indexed and inside Books/Courses.
+import mimetypes
+from urllib.parse import quote
+
+READER_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; frame-src chrome-extension: moz-extension:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+
+def reader_file(rel):
+    if not isinstance(rel,str) or len(rel)>4096: raise ValueError('Некорректный путь')
+    with connect() as c:
+        f=c.execute('SELECT payload FROM folders WHERE path=?',(rel,)).fetchone()
+        row=c.execute('SELECT id,payload,mtime,size FROM items WHERE path=? AND present=1',(rel,)).fetchone()
+    root=base(); p=root/rel
+    if not f or p.suffix.lower()!='.pdf' or p.resolve()!=p or not p.is_file() or not any(p.is_relative_to(root/n) for n in ('Books','Courses')): raise ValueError('PDF отсутствует в индексе или недоступен. Обнови каталог.')
+    if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'): raise ValueError('Диск D не подключён')
+    if row:
+        st=p.stat()
+        if st.st_size!=row['size'] or st.st_mtime_ns!=row['mtime']: raise ValueError('PDF изменился. Обнови каталог.')
+    return p,dict(row) if row else None
+
+def reader_state(rel):
+    p,row=reader_file(rel); key=row['id'] if row else 'path:'+rel
+    with connect() as c:
+        r=c.execute('SELECT page,zoom FROM reader_positions WHERE id=?',(key,)).fetchone()
+        d=c.execute('SELECT status,detail FROM progress WHERE id=?',(key,)).fetchone() if row else None
+        prefs=json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
+        bookmarks=[dict(x) for x in c.execute('SELECT page,label,created FROM reader_bookmarks WHERE id=? ORDER BY page',(key,))]
+    detail=json.loads(d['detail']) if d else {}
+    rec=json.loads(row['payload']) if row else {}
+    return dict(path=rel,title=rec.get('title',p.stem),author=rec.get('author',''),page=r['page'] if r else max(1,detail.get('page',1)),zoom=r['zoom'] if r else 'width',theme=prefs.get('theme','light'),status=d['status'] if d and d['status'] in STATUSES else STATUSES[0],tracked=bool(row),bookmarks=bookmarks,token=TOKEN)
+
+def reader_save(obj):
+    if not isinstance(obj,dict): raise ValueError('Invalid data')
+    rel=obj.get('path'); p,row=reader_file(rel); key=row['id'] if row else 'path:'+rel
+    page,pages,zoom,action=[obj.get(k) for k in ('page','pages','zoom','action')]
+    if type(page) is not int or type(pages) is not int or not 1<=page<=pages<=100000 or zoom not in ('width','page','75','100','125','150','200') or action not in ('position','read','complete','start','status:unread','status:reading','status:done','status:paused'): raise ValueError('Invalid reader state')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        c.execute('INSERT INTO reader_positions VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET page=excluded.page,zoom=excluded.zoom,updated=excluded.updated',(key,page,zoom,int(time.time()*1000)))
+        status=STATUSES[0]
+        if row:
+            actual=c.execute('SELECT path,payload,mtime,size FROM items WHERE id=? AND present=1',(key,)).fetchone()
+            if not actual or actual['path']!=rel or actual['mtime']!=row['mtime'] or actual['size']!=row['size']: raise ValueError('PDF изменился. Обнови каталог.')
+            r=c.execute('SELECT status,detail FROM progress WHERE id=?',(key,)).fetchone()
+            d=json.loads(r['detail']) if r else {}; status=r['status'] if r and r['status'] in STATUSES else STATUSES[0]
+            d['opened']=int(time.time()*1000)
+            if action.startswith('status:'):
+                status=STATUSES[('unread','reading','done','paused').index(action.split(':')[1])];d.pop('percent',None)
+                if status==STATUSES[0]:d['page']=0
+                elif status==STATUSES[2]:d['page']=pages
+                elif status==STATUSES[1]:d['page']=page
+            elif action=='start' or (action=='read' and status==STATUSES[1]):
+                status=STATUSES[1]; d['page']=max(0,min(pages,page)); d.pop('percent',None)
+            elif action=='complete': status=STATUSES[2];d['page']=pages;d.pop('percent',None)
+            payload=json.loads(actual['payload']);payload['pages']=pages
+            c.execute('UPDATE items SET payload=? WHERE id=?',(encode(payload),key))
+            c.execute('INSERT INTO progress VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,detail=excluded.detail',(key,status,encode(d)))
+            c.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
+    return {'ok':True,'status':status}
+
+def reader_bookmark(obj):
+    if not isinstance(obj,dict): raise ValueError('Invalid bookmark')
+    rel=obj.get('path'); _,row=reader_file(rel); key=row['id'] if row else 'path:'+rel
+    page,pages,label,action=(obj.get(k) for k in ('page','pages','label','action'))
+    if type(page) is not int or type(pages) is not int or not 1<=page<=pages<=100000 or action not in ('put','remove') or not isinstance(label,str) or len(label)>200: raise ValueError('Invalid bookmark')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if row:
+            actual=c.execute('SELECT path,mtime,size FROM items WHERE id=? AND present=1',(key,)).fetchone()
+            if not actual or (actual['path'],actual['mtime'],actual['size'])!=(rel,row['mtime'],row['size']): raise ValueError('PDF изменился. Обнови каталог.')
+        if action=='remove':c.execute('DELETE FROM reader_bookmarks WHERE id=? AND page=?',(key,page))
+        else:
+            if c.execute('SELECT count(*) FROM reader_bookmarks WHERE id=?',(key,)).fetchone()[0]>=1000 and not c.execute('SELECT 1 FROM reader_bookmarks WHERE id=? AND page=?',(key,page)).fetchone():raise ValueError('Максимум 1000 закладок на документ')
+            c.execute('INSERT INTO reader_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,page) DO UPDATE SET label=excluded.label',(key,page,label.strip(),int(time.time()*1000)))
+        return {'bookmarks':[dict(x) for x in c.execute('SELECT page,label,created FROM reader_bookmarks WHERE id=? ORDER BY page',(key,))]}
+
+def reader_range(value,size):
+    if value is None: return 0,size-1,200
+    m=re.fullmatch(r'bytes=(\d{0,20})-(\d{0,20})',value)
+    if not m or not size or not (m[1] or m[2]): raise ValueError('Invalid range')
+    if not m[1]:
+        n=int(m[2]);
+        if n<1: raise ValueError('Invalid range')
+        return max(0,size-n),size-1,206
+    start=int(m[1]);end=min(int(m[2]),size-1) if m[2] else size-1
+    if start>=size or start>end: raise ValueError('Invalid range')
+    return start,end,206
+
+def serve_document(self,rel,head=False):
+    try:
+        p,_=reader_file(rel)
+        f=os.fdopen(os.open(p,os.O_RDONLY|os.O_NOFOLLOW),'rb')
+    except (ValueError,OSError): return self.reply(404,{'error':'PDF not found'})
+    with f:
+        size=os.fstat(f.fileno()).st_size
+        try: start,end,code=reader_range(self.headers.get('Range'),size)
+        except ValueError:
+            self.send_response(416);self.send_header('Content-Range',f'bytes */{size}');self.send_header('Content-Length','0');self.end_headers();return
+        self.send_response(code);self.send_header('Content-Type','application/octet-stream');self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(p.name,safe=''));self.send_header('Accept-Ranges','bytes');self.send_header('Content-Length',str(max(0,end-start+1)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cross-Origin-Resource-Policy','same-origin')
+        if code==206:self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+        self.end_headers()
+        if head:return
+        f.seek(start);remaining=end-start+1
+        try:
+            while remaining>0:
+                chunk=f.read(min(256*1024,remaining))
+                if not chunk:break
+                self.wfile.write(chunk);remaining-=len(chunk)
+        except (BrokenPipeError,ConnectionResetError):pass
+
+def reader_get(self,head=False):
+    u=urlparse(self.path); path=u.path; rel=parse_qs(u.query).get('path',[''])[0]
+    if not (path in ('/reader','/reader/state','/reader/document','/reader.css','/reader.mjs') or path.startswith('/pdfjs/')):return False
+    if self.headers.get('Sec-Fetch-Site')=='cross-site':self.reply(403,{'error':'Forbidden'});return True
+    if path=='/reader/document':serve_document(self,rel,head);return True
+    if head:self.reply(405,{'error':'HEAD not supported'});return True
+    if path=='/reader/state':
+        try:self.reply(200,reader_state(rel))
+        except (ValueError,OSError):self.reply(404,{'error':'PDF не найден'})
+        return True
+    if path=='/reader':
+        try:reader_file(rel)
+        except (ValueError,OSError):self.reply(404,{'error':'PDF не найден'});return True
+        self.reply(200,(APP/'reader.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP);return True
+    if path in ('/reader.css','/reader.mjs'):
+        self.reply(200,(APP/path[1:]).read_bytes(),'text/css' if path.endswith('.css') else 'text/javascript');return True
+    root=APP/'pdfjs'; p=root/unquote(path[len('/pdfjs/'):]); allowed={'build','web','cmaps','standard_fonts','wasm','iccs','image_decoders'}
+    if not p.is_relative_to(root) or p.resolve()!=p or not p.is_file() or p.relative_to(root).parts[0] not in allowed:self.reply(404,{'error':'Asset not found'});return True
+    typ={'.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.bcmap':'application/octet-stream'}.get(p.suffix,mimetypes.guess_type(p.name)[0] or 'application/octet-stream')
+    # No vendor HTML pages or arbitrary executable content are exposed.
+    if p.suffix.lower() in ('.html','.htm'):self.reply(404,{'error':'Asset not found'});return True
+    self.reply(200,p.read_bytes(),typ,csp=READER_CSP);return True
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*a): pass
+    def reply(self,status,body,typ='application/json; charset=utf-8',csp=None):
+        if not isinstance(body,bytes): body=encode(body).encode()
+        self.send_response(status);self.send_header('Content-Type',typ);self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',csp or "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");self.end_headers();self.wfile.write(body)
+    def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
+    def do_GET(self):
+        if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.3.2','instance':config()['instance']})
+        if self.path=='/reader/catalog':
+            with connect() as c:
+                data=[]
+                for r in c.execute("SELECT i.path,i.payload,r.page,r.updated FROM items i LEFT JOIN reader_positions r ON i.id=r.id WHERE i.present=1 AND lower(i.path) LIKE '%.pdf' ORDER BY coalesce(r.updated,0) DESC,i.path"):
+                    d=json.loads(r['payload']);data.append(dict(path=r['path'],title=d.get('title',Path(r['path']).stem),author=d.get('author',''),page=r['page']))
+            return self.reply(200,data)
+        if reader_get(self): return
+        if self.path.startswith('/cover/'):
+            try: result=cover_for(self.path.removeprefix('/cover/'))
+            except (OSError,ValueError,KeyError,StopIteration,zipfile.BadZipFile,ET.ParseError,subprocess.TimeoutExpired): result=None
+            if result: return self.reply(200,result[0],result[1])
+            return self.reply(404,{'error':'No cover'})
+        if self.path!='/': return self.reply(404,{'error':'Not found'})
+        with connect() as c: data,fs,state=load(c)
+        tpl=(APP/'template-v3.html').read_text(encoding='utf-8')
+        assets={'__STYLES__':'styles.css','__CORE__':'core.js','__VIEWS__':'views.js'}
+        tpl=re.sub('|'.join(assets),lambda m:(APP/assets[m.group()]).read_text(encoding='utf-8'),tpl)
+        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN)}
+        html=re.sub('|'.join(mapping),lambda m:mapping[m.group()],tpl)
+        self.reply(200,html.encode(),'text/html; charset=utf-8')
+    def do_HEAD(self):
+        if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
+        if not reader_get(self,True): self.send_response(404);self.end_headers()
+    def do_POST(self):
+        if not self.allowed() or self.headers.get('Origin')!=f'http://127.0.0.1:{port()}' or not secrets.compare_digest(self.headers.get('X-Library-Token',''),TOKEN): return self.reply(403,{'error':'Forbidden'})
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=8*1024*1024 or self.headers.get_content_type()!='application/json': raise ValueError('Invalid body')
+            obj=json.loads(self.rfile.read(n))
+            if self.path=='/api/reader-bookmark': return self.reply(200,reader_bookmark(obj))
+            if self.path=='/api/reader-position': return self.reply(200,reader_save(obj))
+            if self.path=='/api/save': return self.reply(200,store(obj))
+            if self.path=='/api/open':
+                rel=obj.get('path')
+                if not isinstance(rel,str): raise ValueError('Invalid path')
+                with connect() as c: row=c.execute('SELECT payload FROM folders WHERE path=?',(rel,)).fetchone()
+                if not row: raise ValueError('Not indexed')
+                root=base(); p=root/rel
+                if p.resolve()!=p or not p.exists() or not any(p.is_relative_to(root/n) for n in ('Books','Courses')): raise ValueError('File missing or unsafe. Refresh the index.')
+                # Never execute unknown files via the shell; use the desktop MIME handler.
+                subprocess.Popen(['xdg-open',str(p)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+                return self.reply(200,{'ok':True})
+            return self.reply(404,{'error':'Not found'})
+        except Conflict as e: self.reply(409,{'error':str(e)})
+        except (ValueError,TypeError,AttributeError,OSError) as e: self.reply(400,{'error':str(e)})
+        except Exception as e: self.reply(500,{'error':str(e)})
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('action',choices=['refresh','serve']);a=p.parse_args()
+    if a.action=='refresh': refresh()
+    else:
+        with connect(): pass
+        ThreadingHTTPServer(('127.0.0.1',port()),Handler).serve_forever()
+if __name__=='__main__': main()
