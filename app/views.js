@@ -13,7 +13,7 @@ function branch(label,key,count,build,defaultOpen=false,iconName='folder'){
 function treeNode(){return {dirs:new Map(),rows:[],count:0}}
 function makeCatalogTree(rows){const root=treeNode();for(const r of rows){let n=root;n.count++;const parts=r.path.split('/');const groups=parts.slice(['books','courses'].includes(mode)?1:0,-1);for(const g of groups){if(!n.dirs.has(g))n.dirs.set(g,treeNode());n=n.dirs.get(g);n.count++}n.rows.push(r)}return root}
 function showCatalogNode(out,n,key,search){for(const [name,child] of [...n.dirs].sort((a,b)=>a[0].localeCompare(b[0],undefined,{numeric:true}))){const path=key+'/'+name;out.append(branch(name,path,child.count,b=>showCatalogNode(b,child,path,search),search))}if(n.rows.length){const leaf=el('div','items'+(view==='grid'?' gridview':''));for(const r of n.rows)leaf.append(catalogRow(r));out.append(leaf)}}
-function renderCatalogTree(out,rows){const search=!!$('q').value.trim()||!!$('statusFilter').value;showCatalogNode(out,makeCatalogTree(rows),'catalog:'+mode+':'+category+':'+subject,search)}
+function renderCatalogTree(out,rows){const search=!!$('q').value.trim()||!!$('statusFilter').value||favoritesOnly;showCatalogNode(out,makeCatalogTree(rows),'catalog:'+mode+':'+category+':'+subject,search)}
 function renderFileTree(out,path){out.className='tree';out.replaceChildren();const tokens=normalize($('q').value).trim().split(/\s+/).filter(Boolean),search=tokens.length>0,match=r=>tokens.every(t=>normalize(r.name).includes(t));const visible=new Map();function check(p){if(visible.has(p))return visible.get(p);const r=fileByPath.get(p);const v=(!search||!!r&&match(r))||(children.get(p)||[]).some(x=>check(x.path));visible.set(p,v);return v}
  const sorted=p=>[...(children.get(p)||[])].filter(r=>check(r.path)).sort((a,b)=>Number(b.folder)-Number(a.folder)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
  function addLevel(dest,p){const rows=sorted(p);if(!rows.length){dest.append(el('div','empty',search?'Ничего не найдено':'Папка пуста'));return}const leaf=el('div','items'+(view==='grid'?' gridview':''));for(const r of rows){if(r.folder){const rec=catalogByPath.get(r.path);const d=branch(r.name,'folder:'+r.path,r.count,b=>{if(rec)b.append(progressBar(rec));addLevel(b,r.path)},search);const tools=el('span','folder-actions');const action=(label,i,fn)=>{const x=btn(label,e=>{e.preventDefault();e.stopPropagation();fn()},'iconbtn',i);x.title=label;return x};tools.append(action('Перейти в папку','folderopen',()=>enterFolder(r.path)),action('Открыть в файловом менеджере','external',()=>openPath(r.path)));if(rec)tools.append(action('Подробности курса','more',()=>openDetail(rec)));d.firstElementChild.append(tools);dest.append(d)}else leaf.append(fileRow(r))}if(leaf.childElementCount)dest.append(leaf)}
@@ -26,7 +26,13 @@ function dashSection(out,title,count,build){
  sec.append(h,body);build(body);sec.addEventListener('toggle',()=>{try{localStorage.setItem(key,sec.open?'open':'closed')}catch{}});out.append(sec);return sec
 }
 function dashboardRow(r,active){const a=el('article','dashrow'),d=detail(r),info=el('div','info'),name=btn(r.title,()=>openMaterial(r),'textbutton name');info.append(name,el('div','meta',[r.kind==='Course'?'Курс':'Книга',r.author,d.nextAction].filter(Boolean).join(' · ')));info.append(progressBar(r));if(!active&&d.opened)info.append(el('div','meta',new Date(d.opened).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));a.append(makeCover(r),info,cardActions(r));return clickableCard(a,()=>openMaterial(r))}
-function renderDashboard(){$('heading').textContent='Дашборд';const books=data.filter(r=>r.kind!=='Course').length;$('summary').textContent=`${books} ${plural(books,['книга','книги','книг'])} · ${data.length-books} ${plural(data.length-books,['курс','курса','курсов'])}`;const out=$('items');out.className='dashboard';out.replaceChildren();const active=data.filter(r=>status(r)===statuses[1]).sort((a,b)=>(detail(a).targetDate||'9999').localeCompare(detail(b).targetDate||'9999')||(detail(b).opened||0)-(detail(a).opened||0));const planned=data.filter(r=>!active.includes(r)&&status(r)!==statuses[2]&&(detail(r).nextAction||detail(r).targetDate));const excluded=new Set([...active,...planned].map(r=>r.id));dashSection(out,'Продолжить',active.length,s=>{if(!active.length)s.append(el('p','empty','Выбери материал и начни обучение через подробности.'));else active.forEach(r=>s.append(dashboardRow(r,true)))});const due=scheduleEntries(today(),true).filter(x=>x.deadline?!x.p.tasks.length||planPct(x.p)<100:!occurrenceDone(x.t,x.day));dashSection(out,'На сегодня',due.length,s=>{if(!due.length)s.append(el('p','empty','Нет занятий и просроченных задач.'));else due.forEach(x=>s.append(scheduleRow(x)));s.append(btn('Открыть календарь',()=>{plannerView='calendar';calendarDay=today();calendarMonth=calendarDay.slice(0,7);setMode('planner')},'textbutton accent'))});const plans=planList().filter(p=>!p.tasks.length||planPct(p)<100);dashSection(out,'Планы обучения',plans.length,s=>{for(const p of plans)s.append(planCard(p));s.append(btn(plans.length?'Все планы':'+ Создать план',()=>plans.length?setMode('planner'):editPlan(null),'textbutton accent'))});if(planned.length)dashSection(out,'Запланировано',planned.length,s=>planned.forEach(r=>s.append(dashboardRow(r,false))));const learning=studyStatistics(planList(),prefs.studyMinutes||{},cycleShift(today(),-6),today()).total;dashSection(out,'Обучение · 7 дней',learning.done,s=>{s.append(el('p','meta','Выполнено '+learning.done+' из '+learning.planned+' · фактическое время: '+(learning.loggedDays?studyTime(learning.actual):'нет записей')),btn('Статистика обучения',()=>{plannerView='stats';setMode('planner')},'textbutton accent'))});const favorites=data.filter(fav).sort((a,b)=>a.title.localeCompare(b.title,'ru',{numeric:true}));dashSection(out,'Избранное',favorites.length,s=>{if(!favorites.length)s.append(el('p','empty','Добавь книги или курсы в избранное.'));else favorites.forEach(r=>s.append(dashboardRow(r,true)))});const recent=data.filter(r=>detail(r).opened&&!excluded.has(r.id)).sort((a,b)=>detail(b).opened-detail(a).opened).slice(0,8);if(recent.length)dashSection(out,'Недавно открытые',recent.length,s=>recent.forEach(r=>s.append(dashboardRow(r,false))))}
+// Limit initial home sections without losing access to any material.
+function dashboardPreview(host,rows,make,limit=5){
+ let shown=0;const more=btn('Показать ещё',()=>append(), 'textbutton accent dashboard-more');
+ function append(){const wasFocused=document.activeElement===more,end=Math.min(rows.length,shown+limit);let first=null;for(;shown<end;shown++){const node=make(rows[shown]);first??=node;host.insertBefore(node,more)}more.textContent='Показать ещё ('+(rows.length-shown)+')';more.setAttribute('aria-label',more.textContent);more.hidden=shown>=rows.length;if(wasFocused)first?.querySelector('button,a,input')?.focus({preventScroll:true})}
+ host.append(more);append()
+}
+function renderDashboard(){$('heading').textContent='Главная';const books=data.filter(r=>r.kind!=='Course').length;$('summary').textContent=`${books} ${plural(books,['книга','книги','книг'])} · ${data.length-books} ${plural(data.length-books,['курс','курса','курсов'])}`;const out=$('items');out.className='dashboard';out.replaceChildren();const active=data.filter(r=>status(r)===statuses[1]).sort((a,b)=>(detail(a).targetDate||'9999').localeCompare(detail(b).targetDate||'9999')||(detail(b).opened||0)-(detail(a).opened||0));const planned=data.filter(r=>!active.includes(r)&&status(r)!==statuses[2]&&(detail(r).nextAction||detail(r).targetDate));const excluded=new Set([...active,...planned].map(r=>r.id));dashSection(out,'Продолжить',active.length,s=>{if(!active.length)s.append(el('p','empty','Выбери материал и начни обучение через подробности.'));else dashboardPreview(s,active,r=>dashboardRow(r,true))});const due=scheduleEntries(today(),true).filter(x=>x.deadline?!x.p.tasks.length||planPct(x.p)<100:!occurrenceDone(x.t,x.day));dashSection(out,'На сегодня',due.length,s=>{if(!due.length)s.append(el('p','empty','Нет занятий и просроченных задач.'));else dashboardPreview(s,due,scheduleRow);s.append(btn('Открыть календарь',()=>{plannerView='calendar';calendarDay=today();calendarMonth=calendarDay.slice(0,7);setMode('planner')},'textbutton accent'))});const plans=planList().filter(p=>!p.tasks.length||planPct(p)<100);dashSection(out,'Планы обучения',plans.length,s=>{dashboardPreview(s,plans,planCard);s.append(btn(plans.length?'Все планы':'+ Создать план',()=>plans.length?setMode('planner'):editPlan(null),'textbutton accent'))});if(planned.length)dashSection(out,'Запланировано',planned.length,s=>dashboardPreview(s,planned,r=>dashboardRow(r,false)));const learning=studyStatistics(planList(),prefs.studyMinutes||{},cycleShift(today(),-6),today()).total;dashSection(out,'Обучение · 7 дней',learning.done,s=>{s.append(el('p','meta','Выполнено '+learning.done+' из '+learning.planned+' · фактическое время: '+(learning.loggedDays?studyTime(learning.actual):'нет записей')),btn('Статистика обучения',()=>{plannerView='stats';setMode('planner')},'textbutton accent'))});const favorites=data.filter(fav).sort((a,b)=>a.title.localeCompare(b.title,'ru',{numeric:true}));dashSection(out,'Избранное',favorites.length,s=>{if(!favorites.length)s.append(el('p','empty','Добавь книги или курсы в избранное.'));else dashboardPreview(s,favorites,r=>dashboardRow(r,true))});const recent=data.filter(r=>detail(r).opened&&!excluded.has(r.id)).sort((a,b)=>detail(b).opened-detail(a).opened).slice(0,8);if(recent.length)dashSection(out,'Недавно открытые',recent.length,s=>recent.forEach(r=>s.append(dashboardRow(r,false))))}
 let plannerView='calendar',calendarDay=today(),calendarMonth=calendarDay.slice(0,7);
 function localDay(d){return [String(d.getFullYear()).padStart(4,'0'),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function calendarDate(s){return new Date(s+'T12:00:00')}
@@ -515,5 +521,56 @@ function renderTextSearch(out,current){
  for(const a of r.hits){const card=el('article','search-hit'),b=control(a.title,'textbutton name');b.onclick=()=>featureOpen(a.path,a.unit);card.append(b,el('div','meta',[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · ')),el('p','',a.snippet));results.append(card)}}catch(e){if(current()&&run===request)feedback.textContent=e.message}}
  search.onclick=find;q.onkeydown=e=>{if(e.key==='Enter')find()};info().catch(e=>{if(current())feedback.textContent=e.message});
 }
+
+
+let globalSearchGeneration=0;
+function openGlobalSearch(){
+ const dialog=$('globalSearchDialog'),q=$('globalSearchQuery');
+ if(!dialog.open)dialog.showModal();
+ q.focus();q.select()
+}
+$('globalSearchClose').onclick=()=>$('globalSearchDialog').close();
+$('globalSearchDialog').addEventListener('close',()=>{globalSearchGeneration++;$('globalSearchStatus').textContent='Введите запрос. Поиск выполняется локально.';$('globalSearchResults').replaceChildren()});
+$('globalSearchQuery').addEventListener('input',()=>{globalSearchGeneration++;$('globalSearchResults').replaceChildren();$('globalSearchStatus').textContent='Нажмите Enter для поиска.'});
+$('globalSearchScope').addEventListener('change',()=>{if($('globalSearchQuery').value.trim())$('globalSearchForm').requestSubmit()});
+$('globalSearchForm').onsubmit=async e=>{
+ e.preventDefault();
+ const q=$('globalSearchQuery').value.trim(),scope=$('globalSearchScope').value,dialog=$('globalSearchDialog'),out=$('globalSearchResults'),statusLine=$('globalSearchStatus'),run=++globalSearchGeneration;
+ const current=()=>dialog.open&&run===globalSearchGeneration;
+ out.replaceChildren();
+ if(!q){statusLine.textContent='Введите запрос.';return}
+ if(q.length<2&&(scope==='all'||scope==='text')){statusLine.textContent='Для поиска по тексту введите хотя бы два символа.';return}
+ statusLine.textContent='Поиск…';
+ let count=0,limited=false,errors=0;
+ const slots=new Map();for(const [key,title] of [['materials','Книги и курсы'],['notes','Блокнот'],['text','Текст книг · текущий индекс']])if(scope==='all'||scope===key){const section=el('section','global-search-group');section.append(el('h3','',title),el('p','meta','Поиск…'));slots.set(key,section);out.append(section)}
+ function addSection(key,title,items,make,more=false){
+  if(!current())return;const section=slots.get(key),heading=el('h3','',title+' · '+items.length+(more?'+':''));section.replaceChildren(heading);
+  for(const item of items)section.append(make(item));
+  if(!items.length)section.append(el('p','meta','Нет совпадений.'));
+  if(more)section.append(el('p','meta','Показана часть результатов. Уточните запрос.'));
+  count+=items.length;limited=limited||more
+ }
+ function result(title,sub,excerpt,fn){
+  const button=btn(title,()=>{dialog.close();fn()},'global-search-hit');button.replaceChildren(el('strong','',title));
+  if(sub)button.append(el('span','meta',sub));
+  if(excerpt)button.append(el('span','global-search-excerpt',excerpt));
+  return button
+ }
+ function failure(key,title,error){if(!current())return;errors++;slots.get(key).replaceChildren(el('h3','',title),el('p','meta','Не удалось выполнить поиск: '+error.message))}
+ const jobs=[];
+ if(scope==='all'||scope==='materials'){
+  const tokens=normalize(q).split(/\s+/).filter(Boolean),rows=data.filter(r=>materialMatches(r,tokens)).sort((a,b)=>a.title.localeCompare(b.title,'ru'));
+  addSection('materials','Книги и курсы',rows.slice(0,30),r=>result(r.title,[r.kind==='Course'?'Курс':'Книга',r.author,r.category].filter(Boolean).join(' · '),'',()=>openMaterial(r)),rows.length>30)
+ }
+ if(scope==='all'||scope==='notes')jobs.push(api('/api/notebook',{}).then(({entries})=>{
+  const tokens=normalize(q).split(/\s+/).filter(Boolean),rows=entries.filter(a=>tokens.every(t=>normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(t)));
+  addSection('notes','Блокнот',rows.slice(0,30),a=>result(a.title,[{note:'Заметка',quote:'Цитата',mark:'Закладка'}[a.kind],isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),[a.quote,a.note].filter(Boolean).join(' — ').slice(0,220),()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset)),rows.length>30)
+ }).catch(error=>failure('notes','Блокнот',error)));
+ if(scope==='all'||scope==='text')jobs.push(api('/api/text-search',{query:q}).then(r=>{
+  addSection('text','Текст книг · текущий индекс',r.hits.slice(0,30),a=>result(a.title,[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),a.snippet,()=>featureOpen(a.path,a.unit)),r.more||r.hits.length>30)
+ }).catch(error=>failure('text','Текст книг',error)));
+ await Promise.all(jobs);if(!current())return;
+ statusLine.textContent=(limited?'Показано '+count:'Найдено '+count)+(errors?' · Не все области доступны':'')+((scope==='all'||scope==='text')?' · Текст: только проиндексированные книги.':'');
+};
 
 syncDateFields();setMode(restoreSection());

@@ -77,3 +77,7 @@ Shared interface tokens are loaded in both catalog and reader without a new runt
 ## RC12 keyboard and panel accessibility
 
 RC11 passed source/browser, real release-bundle and virtual desktop jobs (Actions run 49606758178). RC12 adds explicit focus entry/return for reader panels, including the shared toolbar across frames; F2 opens annotation actions for an existing selection, with arrow and Home/End navigation. Escape respects open native dialogs. Catalog table exposes row/column semantics without changing its layout. Browser assertions cover the new behavior; prior backup compatibility extends through RC11. This does not certify screen-reader operation, keyboard text selection in all PDF documents, or WCAG conformance. All stable publication gates apply to the exact candidate.
+
+## RC13 information architecture
+
+RC12 passed all three CI jobs (49607562971). RC13 groups folders, collections and indexed text discovery inside Library; the four main sections are Home, Library, Notebook and Learning. Ctrl+K and a visible search trigger open a non-destructive local search dialog for material metadata, notebook entries and indexed text. Requests are generation-guarded; results are capped and index scope is disclosed. Favorites can be combined with status, and home lists have progressive disclosure. Tests cover navigation, scope, result retrieval and preservation of the current view. Prior backup compatibility extends through RC12. Physical desktop, assistive-technology and stable release gates remain outstanding.

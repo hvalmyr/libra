@@ -296,3 +296,22 @@ svg{width:15px;height:15px}
 @media(max-width:720px){.study-log-form{grid-template-columns:1fr 1fr}.study-bar-row{grid-template-columns:76px minmax(30px,1fr) 100px}.study-metrics{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}}
 
 .data-settings{display:grid;gap:12px;margin:18px 0;padding-top:14px;border-top:1px solid var(--line);min-width:0}.data-settings h3{font-size:14px}.data-location{display:grid;gap:5px;min-width:0}.data-root{font-family:monospace;font-size:12px;overflow-wrap:anywhere;line-height:1.5}.data-location button{justify-self:start}.data-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.data-actions button{text-align:left;overflow-wrap:anywhere}.data-settings .notice:empty{display:none}.settingsbuttons>.meta{flex-basis:100%}@media(max-width:500px){.data-actions{grid-template-columns:1fr}}
+
+/* RC13: global discovery without replacing the current section. */
+.global-search-trigger{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;margin-left:auto;flex:none;color:var(--text);border-color:var(--line)}
+.global-search-trigger kbd{font-size:11px;color:var(--muted)}
+#libraryTabs{flex-wrap:wrap;row-gap:4px}
+.favorite-filter{display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap}
+.favorite-filter[aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:var(--active)}
+#globalSearchDialog{width:min(720px,calc(100vw - 24px));max-height:85dvh}
+.global-search-form{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin:12px 0}
+.global-search-form input,.global-search-form select{min-width:0;width:100%}
+.global-search-results{display:grid;gap:16px;margin-top:12px}
+.global-search-group{display:grid;gap:5px;min-width:0}
+.global-search-group h3{margin:4px 0;font-weight:600}
+.global-search-hit{width:100%;display:grid;gap:3px;text-align:left;background:transparent;border:1px solid transparent;overflow-wrap:anywhere;white-space:normal;padding:8px}
+.global-search-hit strong{font-weight:550}
+.global-search-excerpt{font-size:13px;color:var(--text)}
+.dashboard-more{justify-self:start;margin-top:4px}
+@media(max-width:650px){.global-search-trigger kbd{display:none}.global-search-form{grid-template-columns:minmax(0,1fr) auto}.global-search-form input{grid-column:1/-1}.favorite-filter span:not(:first-child){display:none}}
+@media(prefers-reduced-motion:reduce){.sidebar,.shell,.global-search-hit{transition:none!important}}
