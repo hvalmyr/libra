@@ -166,7 +166,9 @@ def unpack(source,dst,expected_version):
         meta=z.getinfo('manifest.json');data=z.getinfo('library.sqlite3')
         if meta.file_size>16384 or data.file_size<=0 or data.file_size>MAX_DB or any(i.compress_type!=zipfile.ZIP_STORED for i in infos):raise ValueError('Unsupported archive size or compression')
         manifest=json.loads(z.read(meta))
-        if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version')!=expected_version:raise ValueError('Backup must use the same Libra version')
+        compatible={expected_version}
+        if expected_version=='6.0.0-rc.2':compatible.add('6.0.0-rc.1')
+        if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
         if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')
         with z.open(data) as src,dst.open('xb') as out:shutil.copyfileobj(src,out,1024*1024)
         if sha(dst)!=manifest.get('sha256'):raise ValueError('Backup checksum mismatch')

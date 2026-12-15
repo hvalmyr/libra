@@ -13,3 +13,8 @@ backups/
 *.log
 Books/
 Courses/
+
+/dist/
+*.libra.zip
+libra-*.tar.gz
+/vendor/pdfjs/

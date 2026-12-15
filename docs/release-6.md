@@ -5,13 +5,13 @@ Target: Linux desktop, local browser UI, localhost only. Not a published stable 
 ## Release gates
 
 - [ ] Clean installation with a real official PDF.js generic distribution on a fresh Linux user account.
-- [ ] First-run terminal wizard, existing and empty library root, desktop menu launch.
+- [ ] First-run graphical and terminal wizard, existing and empty library root, desktop menu launch. (Headless install tests exist.)
 - [ ] Upgrade a real 5.4.1 installation and verify all existing reading data.
 - [ ] Verify backup/export and restore/import on a second machine with preserved book paths, changed inode and verified matching content hash.
 - [ ] Verify relocation, missing books, file replacement, course identity limitations, restore failure and server-stop behavior.
 - [ ] Full CI; real PDF.js, Chromium, OCR, annotations, workspace, study tools and Yomitan smoke test.
 - [ ] Select project license with owner approval; review third-party notices and PDF.js distribution requirements.
-- [ ] Decide supported Python/browser/distro versions and installer packaging. Currently source installation with user-supplied PDF.js; no bundled executable.
+- [ ] Validate supported Python/browser/distro versions and offline archive installer with real PDF.js and Tk. Local bundle builder exists; no bundled native executable or public distribution yet.
 - [ ] Document browser-local settings, private archive storage, backup retention and recovery.
 - [ ] Inspect repository history for personal paths, credentials, personal metadata and unpublished content before making it public.
 - [ ] Owner approves public visibility, version tag, and release publication.

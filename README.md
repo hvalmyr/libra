@@ -2,13 +2,13 @@
 
 Local-first personal library for Linux. Python standard-library server, SQLite, browser interface, local PDF.js reader and learning planner.
 
-## Clean installation — 6.0.0-rc.1
+## Clean installation — 6.0.0-rc.2
 
 Linux, Python 3, Chromium-compatible browser, xdg-utils, and a locally unpacked official generic PDF.js distribution. Libra does not download dependencies automatically.
 
     python3 deploy.py --install
 
-The terminal setup wizard asks for the library root and PDF.js directory. The root contains Books/ and Courses/; missing directories are created, existing materials are untouched. For a noninteractive install:
+The terminal setup wizard asks for the library root and PDF.js directory. A graphical alternative is `python3 setup_gui.py` (requires system Python Tk and a desktop session). It uses the same installation checks, lets users select folders, optionally creates a desktop shortcut, and opens Libra on completion. The root contains Books/ and Courses/; missing directories are created, existing materials are untouched. For a noninteractive install:
 
     python3 deploy.py --install --library-root ~/Library --pdfjs-dir /path/to/pdfjs
     ~/.local/bin/library
@@ -31,7 +31,15 @@ Close all reader/browser tabs before destructive maintenance:
     library --relocate /path/to/library
     library
 
-Restore/import replaces all user data rather than merging; version and schema must match. It validates the archive and reindexes a staged database against the selected root, creates an automatic pre-restore backup, and rolls back on reported errors. Only trusted, self-created archives should be imported; the checksum is not an authenticity signature. Existing books are never moved by Libra. Relocation assumes Books and Courses have already been copied or moved to the new root; signature-bound records are rebound only for identical indexed file hashes and exact previous indexed signatures. Folder-only file identities, stale file signatures and course directory identities may not transfer automatically. The pre-restore archive has a separate local config sidecar for recovery. A process or power interruption between database replacement and config write may require manually restoring this backup and its library root. Browser-local appearance settings and open tabs are not backed up. See docs/release-6.md for release gates.
+Restore/import replaces all user data rather than merging; version must be supported and schema must match (RC2 accepts RC1 archives). It validates the archive and reindexes a staged database against the selected root, creates an automatic pre-restore backup, and rolls back on reported errors. Only trusted, self-created archives should be imported; the checksum is not an authenticity signature. Existing books are never moved by Libra. Relocation assumes Books and Courses have already been copied or moved to the new root; signature-bound records are rebound only for identical indexed file hashes and exact previous indexed signatures. Folder-only file identities, stale file signatures and course directory identities may not transfer automatically. The pre-restore archive has a separate local config sidecar for recovery. A process or power interruption between database replacement and config write may require manually restoring this backup and its library root. Browser-local appearance settings and open tabs are not backed up. See docs/release-6.md for release gates.
+
+## Offline release bundle
+
+From the trusted source checkout, build a local Linux archive with an official unpacked PDF.js distribution and its license notice:
+
+    python3 tools/build_bundle.py --pdfjs-dir /path/to/pdfjs --output ~/libra-linux.tar.gz
+
+Unpack the archive and run `install.sh` (or `python3 setup_gui.py`). PDF.js is included, so the end user selects only the library location. Python, Tk for graphical setup, a browser and xdg-utils are system prerequisites; the bundle does not install system packages. The terminal fallback is `python3 deploy.py --install --library-root ~/Library --pdfjs-dir vendor/pdfjs`. On a file manager that permits executable scripts, install.sh can be opened directly. This is a local release archive, not a distro package or native binary; do not distribute until licensing is approved. No personal data or Git metadata is copied. The manifest contains hashes, not a digital signature. Bundle installations update manually with deploy.py from a trusted new extracted release; library --update requires a Git checkout. An existing installation can use the regular deploy path without replacing PDF.js.
 
 ## Existing installation
 

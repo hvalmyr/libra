@@ -14,7 +14,7 @@ def update(state):
     except (OSError, ValueError, KeyError, TypeError):
         raise SystemExit("Run python3 deploy.py from your Libra checkout first.")
     if not repo.is_absolute() or not (repo / ".git").exists():
-        raise SystemExit("Libra checkout missing; run deploy.py from its new location.")
+        raise SystemExit("Git checkout missing. For a bundle installation, unpack a trusted newer bundle and run its deploy.py to update.")
     def git(*args):
         return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
     def clean():
