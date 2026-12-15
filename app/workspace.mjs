@@ -69,9 +69,9 @@ function refreshTools(){
 }
 let primary=null,secondary=null,active=null,busy=false,pickMode='open',menuOpen=false,syncingMenu=false,nextTabId=0;
 const initialURL=new URL(location.href);let initialPending=true,sessionReady=false,splitRatio=50;
-const sessionKey='libra-reader-session-v1';
-function readSession(){try{const x=JSON.parse(sessionStorage.getItem(sessionKey)||'null');if(!x||!Array.isArray(x.paths)||x.paths.length>maxTabs||!x.paths.every(p=>typeof p==='string')||new Set(x.paths).size!==x.paths.length)return null;return x}catch{return null}}
-function saveSession(){if(!sessionReady||busy)return;try{sessionStorage.setItem(sessionKey,JSON.stringify({paths:[...opened.keys()],primary,secondary,active,ratio:splitRatio}))}catch{}}
+const sessionKey='libra-reader-session-v1',persistentKey='libra-reader-session-persistent-v1';
+function readSession(persistent=false){try{const x=JSON.parse((persistent?localStorage:sessionStorage).getItem(persistent?persistentKey:sessionKey)||'null');if(!x||!Array.isArray(x.paths)||x.paths.length>maxTabs||!x.paths.every(p=>typeof p==='string')||new Set(x.paths).size!==x.paths.length)return null;return x}catch{return null}}
+function saveSession(){if(!sessionReady||busy)return;const value=JSON.stringify({paths:[...opened.keys()],primary,secondary,active,ratio:splitRatio});try{sessionStorage.setItem(sessionKey,value)}catch{}try{localStorage.setItem(persistentKey,value)}catch{}}
 function setRatio(n){splitRatio=Math.min(75,Math.max(25,Math.round(Number(n)||50)));panes.style.setProperty('--workspace-ratio',splitRatio+'%');divider.setAttribute('aria-valuenow',String(splitRatio));divider.setAttribute('aria-valuetext',splitRatio+'% / '+(100-splitRatio)+'%');saveSession()}
 function syncDivider(){divider.hidden=!secondary;divider.setAttribute('aria-orientation',stacked.matches?'horizontal':'vertical')}
 stacked.addEventListener('change',syncDivider);
@@ -161,6 +161,10 @@ window.libraWorkspaceNavigate=(source,path)=>{
  if(path===null){leave();return true}
  return typeof path==='string'&&open(path)
 };
+window.libraWorkspacePlan=source=>{
+ const r=sourceRecord(source);if(!r||!visible(r.path)||busy)return false;
+ leave('/?planReading='+encodeURIComponent(r.path));return true
+};
 async function prepare(record){
  try{
   const w=record.frame.contentWindow;
@@ -180,11 +184,11 @@ async function closeTab(path){
   status()
  }finally{busy=false;draw();if(restoreFocus&&(document.activeElement===document.body||tabs.contains(document.activeElement)))(tabs.querySelector('[aria-selected=true]')||$('workspaceAdd')).focus({preventScroll:true})}
 }
-async function leave(){
+async function leave(destination='/'){
  if(busy)return;busy=true;draw();
  try{
   for(const record of opened.values())if(!await prepare(record)){status('Сначала сохрани изменения в книге: '+record.title);return}
-  location.href='/'
+  location.href=destination
  }finally{busy=false;draw()}
 }
 function drawPicker(){
@@ -195,21 +199,40 @@ function drawPicker(){
 }
 function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
 $('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};
-$('workspaceLibrary').onclick=leave;$('workspacePickerClose').onclick=()=>picker.close();query.oninput=drawPicker;
+$('workspaceLibrary').onclick=()=>leave();$('workspacePickerClose').onclick=()=>picker.close();query.oninput=drawPicker;
 tabs.addEventListener('keydown',event=>{const tab=event.target.closest('[role=tab]');if(!tab||busy||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;const paths=[...opened.keys()],i=[...tabs.querySelectorAll('[role=tab]')].indexOf(tab);if(i<0)return;let next;if(event.key==='ArrowRight')next=(i+1)%paths.length;else if(event.key==='ArrowLeft')next=(i+paths.length-1)%paths.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=paths.length-1;else if(event.key==='Delete'){event.preventDefault();closeTab(paths[i]);return}else return;event.preventDefault();selectTab(paths[next]);tabs.querySelector('[aria-selected=true]')?.focus({preventScroll:true})});
 document.addEventListener('keydown',event=>{if(event.defaultPrevented)return;if(event.key==='Escape'&&menuOpen&&!picker.open&&!busy){event.preventDefault();menuOpen=false;syncMenu();activeRecord()?.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})}});
+async function ensureBook(path){
+ if(books.has(path))return true;
+ if(typeof path!=='string'||path.length>4096||!(/\.(pdf|epub|fb2|fb2\.zip)$/i.test(path)))return false;
+ try{
+  const route=/\.(epub|fb2|fb2\.zip)$/i.test(path)?'/ebook/state':'/reader/state',state=await fetch(route+'?path='+encodeURIComponent(path));
+  if(!state.ok)return false;const data=await state.json();if(data.path!==path)return false;
+  books.set(path,{path,title:data.title,author:data.author||''});return true
+ }catch{return false}
+}
 async function init(){
  try{
   const r=await fetch('/reader/catalog');if(!r.ok)throw Error('Каталог недоступен');
   for(const b of await r.json())books.set(b.path,b);
-  const initial=new URL(location.href).searchParams.get('path');if(initial&&!books.has(initial)){
-   // A valid untracked PDF or ebook may be opened from the reader but absent from the recent catalog.
-   const route=/\.(epub|fb2|fb2\.zip)$/i.test(initial)?'/ebook/state':'/reader/state';
-   const state=await fetch(route+'?path='+encodeURIComponent(initial));if(state.ok){const data=await state.json();books.set(initial,{path:initial,title:data.title,author:data.author||''})}
+  const initial=new URL(location.href).searchParams.get('path');if(initial)await ensureBook(initial);
+  const resume=initialURL.pathname==='/workspace'&&initialURL.searchParams.get('resume')==='1';
+  const saved=readSession(resume),reload=performance.getEntriesByType('navigation')[0]?.type==='reload';
+  if(resume){
+   initialPending=false;
+   for(const p of saved?.paths||[])if(await ensureBook(p))open(p);
+   if(opened.size){
+    primary=opened.has(saved.primary)?saved.primary:opened.keys().next().value;
+    secondary=opened.has(saved.secondary)&&saved.secondary!==primary?saved.secondary:null;
+    active=opened.has(saved.active)&&visible(saved.active)?saved.active:primary;
+    setRatio(saved.ratio);sessionReady=true;draw();
+    if(opened.size!==saved.paths.length)status('Некоторые книги отсутствуют в каталоге и не восстановлены.');
+    return
+   }
+   sessionReady=true;draw();choose('open');status('Нет доступных книг для восстановления.');return
   }
-  const saved=readSession(),reload=performance.getEntriesByType('navigation')[0]?.type==='reload';
   if(reload&&initial&&saved&&saved.active===initial&&saved.paths.includes(initial)&&books.has(initial)){
-   initialPending=false;for(const p of saved.paths)if(books.has(p))open(p);
+   initialPending=false;for(const p of saved.paths)if(await ensureBook(p))open(p);
    primary=opened.has(saved.primary)?saved.primary:initial;secondary=opened.has(saved.secondary)&&saved.secondary!==primary?saved.secondary:null;active=visible(initial)?initial:primary;setRatio(saved.ratio);sessionReady=true;draw();return
   }
   sessionReady=true;if(initial&&open(initial))return;draw();choose('open')

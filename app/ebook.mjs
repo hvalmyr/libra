@@ -1,5 +1,5 @@
 import {annotations} from '/annotations.mjs';
-import {previewDialog,attachLoupe,inWorkspace,workspaceVisible,workspaceNavigate,workspaceMenu,connectWorkspace,readerPanelFocus} from '/reader-extras.mjs';
+import {previewDialog,attachLoupe,inWorkspace,workspaceVisible,workspaceNavigate,workspacePlan,workspaceMenu,connectWorkspace,readerPanelFocus} from '/reader-extras.mjs';
 import {attachJumpHistory} from '/reader-history.mjs';
 import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 // Reflowable reader. Publication data is rendered as DOM text and allowlisted nodes.
@@ -140,7 +140,12 @@ function appearance(){
  choices(p,'Сторона панелей',[['left','Слева'],['right','Справа']],panelSide,setPanelSide);
  p.append(button('Полноэкранный режим',()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>{});closePanel()},'result'));
 }
-function additionalTools(){const p=openPanel('tools','Инструменты');if(!p)return;p.append(element('h3','Учёба и аннотации','reader-tool-heading'));p.append(button('Учёба',()=>annotationUI.study(),'outline-tool'),button('Ввести формулу LaTeX',()=>annotationUI.formula(),'outline-tool'),button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));}
+async function planCurrentReading(){
+ if(!ready||!info?.tracked)return;
+ if(inWorkspace()){if(!workspacePlan())$('saved').textContent='Не удалось открыть планировщик.';return}
+ if(await prepareReaderExit())location.href='/?planReading='+encodeURIComponent(path)
+}
+function additionalTools(){const p=openPanel('tools','Инструменты');if(!p)return;p.append(element('h3','Учёба и аннотации','reader-tool-heading'));if(ready&&info?.tracked)p.append(button('Запланировать чтение',planCurrentReading,'outline-tool'));p.append(button('Учёба',()=>annotationUI.study(),'outline-tool'),button('Ввести формулу LaTeX',()=>annotationUI.formula(),'outline-tool'),button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));}
 function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',true);if(!p)return;
  // Structural headings are derived from the sanitized tree without splitting chapters or shifting annotation units.
  function headings(v,out){if(!Array.isArray(v)||v[0]==='img')return;if(/^h[1-6]$/.test(v[0]))out.push(textOf(v).replace(/\s+/g,' ').trim());for(const x of v[1])headings(x,out)}

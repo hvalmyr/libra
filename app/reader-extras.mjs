@@ -97,6 +97,7 @@ export function attachRegions({stage,identity,post,openPanel,closePanel,go,statu
 export function inWorkspace(){return window.parent!==window&&new URL(location.href).searchParams.get('workspace')==='1'}
 export function workspaceVisible(){if(!inWorkspace())return true;try{return window.parent.libraWorkspaceVisible(window)===true}catch{return false}}
 export function workspaceNavigate(rel){if(!inWorkspace())return false;try{return window.parent.libraWorkspaceNavigate(window,rel)===true}catch{return false}}
+export function workspacePlan(){if(!inWorkspace())return false;try{return window.parent.libraWorkspacePlan(window)===true}catch{return false}}
 export function workspaceMenu(value){if(inWorkspace())try{window.parent.libraWorkspaceMenu(window,value)}catch{}}
 export function connectWorkspace(prepare,setMenu){
  if(!inWorkspace())return;
