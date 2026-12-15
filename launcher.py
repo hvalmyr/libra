@@ -22,6 +22,7 @@ def update(state):
             raise SystemExit("Working tree is not clean; commit or move local changes first.")
     with (state / "update.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        assert_idle(state)
         if git("symbolic-ref", "--short", "HEAD") != "main":
             raise SystemExit("Switch to main before updating.")
         if git("remote", "get-url", "origin") not in ORIGINS:
@@ -77,7 +78,17 @@ def open_interface(command, state):
     except OSError as exc:
         raise SystemExit('Cannot launch Libra: '+str(exc)) from exc
 
+def assert_idle(state):
+    journal=state/'pending-transaction'
+    if journal.exists() or journal.is_symlink():raise SystemExit('Interrupted Libra transaction; run library --recover --yes')
+
 def main():
+    state=xdg('XDG_STATE_HOME','.local/state')/'library'
+    if len(sys.argv)>1 and sys.argv[1]=='--recover':
+        helper=state/'pending-transaction/recover.py'
+        if not helper.is_file() or helper.is_symlink() or helper.parent.is_symlink():raise SystemExit('No safe recovery helper; use python3 app/recovery.py --recover --yes from trusted checkout')
+        os.execv(sys.executable,[sys.executable,str(helper),*sys.argv[1:]])
+    if sys.argv[1:2]!=['--stop']:assert_idle(state)
     if len(sys.argv)>1 and sys.argv[1]=='--data-dialog':
         app=xdg('XDG_DATA_HOME','.local/share')/'library'
         os.execv(sys.executable,[sys.executable,str(app/'maintenance_gui.py'),*sys.argv[2:]])
@@ -104,10 +115,12 @@ def main():
         if healthy():print('Libra server ready: '+url);return
         raise SystemExit('Libra server not ready (stopped, unhealthy or unexpected service).')
     command=None if a.serve_only else (['xdg-open',url] if a.browser else window_command(url+'libra-desktop'))
+    if a.refresh or not (state/'library.sqlite3').exists():
+        subprocess.run([sys.executable,str(app/'server.py'),'refresh'],check=True)
     with (state/'launch.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        assert_idle(state)
         if json.loads((xdg('XDG_CONFIG_HOME','.config')/'library/config.json').read_text())!=cfg:raise SystemExit('Configuration changed; retry')
-        if a.refresh or not (state/'library.sqlite3').exists(): subprocess.run([sys.executable,str(app/'server.py'),'refresh'],check=True)
         if not healthy():
             with (state/'server.log').open('a') as log:
                 proc=subprocess.Popen([sys.executable,str(app/'server.py'),'serve'],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)

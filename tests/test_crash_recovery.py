@@ -1,0 +1,168 @@
+"""Fault-inject subprocess termination; never affect the real installation."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class CrashRecovery(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home=Path(tmp.name)
+        self.root=self.home/'Library'
+        (self.root/'Books').mkdir(parents=True)
+        self.book=self.root/'Books/book.pdf'
+        self.book.write_bytes(b'%PDF-1.4 fixture')
+        self.pdf=self.home/'pdf'
+        for name in ('build/pdf.mjs','build/pdf.worker.mjs','web/pdf_viewer.css'):
+            p=self.pdf/name
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.write_text('fixture')
+        self.env={**os.environ,'HOME':str(self.home),'XDG_DATA_HOME':str(self.home/'data'),'XDG_STATE_HOME':str(self.home/'state'),'XDG_CONFIG_HOME':str(self.home/'config'),'XDG_CACHE_HOME':str(self.home/'cache')}
+        self.app=self.home/'data/library'
+        self.state=self.home/'state/library'
+        self.cfg=self.home/'config/library/config.json'
+        self.db=self.state/'library.sqlite3'
+        self.launcher=self.home/'.local/bin/library'
+        self.pending=self.state/'pending-transaction'
+        self.cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdf)
+        with sqlite3.connect(self.db) as c:
+            ident=c.execute('SELECT id FROM items').fetchone()[0]
+            c.execute('INSERT INTO progress VALUES(?,?,?)',(ident,'В процессе','{}'))
+        self.prior=self.cfg.read_bytes()
+
+    def cmd(self,*args,ok=True,env=None):
+        r=subprocess.run([sys.executable,*map(str,args)],env=env or self.env,capture_output=True,text=True,timeout=60)
+        if ok:self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        else:self.assertNotEqual(r.returncode,0,r.stdout+r.stderr)
+        return r
+
+    def cli(self,*args,**kw):
+        return self.cmd(self.launcher,*args,**kw)
+
+    def inject(self,code,*args,source=False):
+        env={**self.env,'PYTHONPATH':str(ROOT/'app' if source else self.app)}
+        r=self.cmd('-c',code,*args,ok=False,env=env)
+        self.assertEqual(r.returncode,-signal.SIGKILL,r.stdout+r.stderr)
+
+    def assert_prior(self):
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.cfg.read_bytes(),self.prior)
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute('SELECT status FROM progress').fetchall(),[('В процессе',)])
+            self.assertEqual(c.execute('PRAGMA integrity_check').fetchall(),[('ok',)])
+
+    def test_interrupted_restore_and_recovery(self):
+        new=self.home/'Other'
+        (new/'Books').mkdir(parents=True)
+        (new/'Courses').mkdir()
+        shutil.copyfile(self.book,new/'Books/book.pdf')
+        code="""import os,signal,sys,lifecycle,recovery
+app,state,cfg,launcher=lifecycle.locations()
+original=recovery.atomic
+def crash(p,data,mode=0o600):
+    if p==cfg:
+        os.kill(os.getpid(),signal.SIGKILL)
+    return original(p,data,mode)
+recovery.atomic=crash
+lifecycle.replace_data(app,state,cfg,new_root=sys.argv[1])
+"""
+        self.inject(code,new)
+        self.assertTrue(self.pending.is_dir())
+        self.cli('--serve-only',ok=False)
+        self.cli('--backup',self.home/'unsafe.zip',ok=False)
+        self.cmd(self.app/'server.py','refresh',ok=False)
+        self.cmd(self.app/'server.py','serve',ok=False)
+        self.cmd(ROOT/'deploy.py',ok=False)
+        # Interrupted recovery is replayable using the unchanged journal.
+        self.inject("""import os,signal,recovery
+orig=recovery.atomic
+def crash(*a,**kw):
+    orig(*a,**kw)
+    os.kill(os.getpid(),signal.SIGKILL)
+recovery.atomic=crash
+recovery.recover()
+""")
+        self.assertTrue(self.pending.is_dir())
+        self.cli('--recover',ok=False)
+        self.cli('--recover','--yes')
+        self.assert_prior()
+
+    def test_interrupted_update_and_corrupt_journal(self):
+        receipt=self.state/'git-deployment.json'
+        before=json.loads(receipt.read_text())
+        before['repository']='/old/bundle'
+        receipt.write_text(json.dumps(before))
+        old=receipt.read_bytes()
+        original=(self.app/'server.py').read_bytes()
+        self.inject("""import os,signal,sys,runpy,recovery
+from pathlib import Path
+app,state,cfg,launcher=recovery.locations()
+orig=recovery.atomic
+def crash(p,data,mode=0o600):
+    orig(p,data,mode)
+    if p==app/'core.js':
+        os.kill(os.getpid(),signal.SIGKILL)
+recovery.atomic=crash
+sys.argv=[sys.argv[1]]
+runpy.run_path(sys.argv[0],run_name='__main__')
+""",ROOT/'deploy.py',source=True)
+        self.assertTrue(self.pending.is_dir())
+        saved=self.pending/'config'
+        data=saved.read_bytes()
+        saved.write_bytes(data+b'corrupt')
+        self.cli('--recover','--yes',ok=False)
+        self.assertTrue(self.pending.is_dir())
+        self.assertEqual(receipt.read_bytes(),old)
+        saved.write_bytes(data)
+        self.cmd(ROOT/'app/recovery.py','--recover','--yes')
+        self.assertEqual(receipt.read_bytes(),old)
+        self.assertEqual((self.app/'server.py').read_bytes(),original)
+        self.assert_prior()
+        self.cmd(ROOT/'deploy.py')
+
+    def test_direct_refresh_serializes_with_launch_lock(self):
+        with (self.state/'launch.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            child=subprocess.Popen([sys.executable,str(self.app/'server.py'),'refresh'],env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            try:
+                time.sleep(.5)
+                self.assertIsNone(child.poll(),'direct refresh bypassed launch lock')
+                fcntl.flock(lock,fcntl.LOCK_UN)
+                out,err=child.communicate(timeout=30)
+                self.assertEqual(child.returncode,0,out+err)
+            finally:
+                if child.poll() is None:child.kill();child.communicate()
+
+    def test_database_client_fences_maintenance(self):
+        with (self.state/'data.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_SH)
+            self.cli('--relocate',self.root,ok=False)
+        self.assert_prior()
+
+    def test_pidfd_identity_rejection(self):
+        self.cmd('-c',"""import recovery,os,signal
+from pathlib import Path
+from unittest.mock import patch
+with patch.object(recovery,'owned_pid',return_value=False),patch.object(signal,'pidfd_send_signal') as send:
+    try:recovery.terminate_server(Path('/none'),os.getpid())
+    except ValueError:pass
+    else:raise AssertionError('unrelated process accepted')
+    send.assert_not_called()
+""",env={**self.env,'PYTHONPATH':str(self.app)})
+
+
+if __name__=='__main__':
+    unittest.main()

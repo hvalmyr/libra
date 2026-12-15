@@ -2,7 +2,7 @@
 """Desktop dialogs for local data maintenance, independent of the HTTP server."""
 import argparse, contextlib, datetime, fcntl, queue, subprocess, threading, tempfile, sqlite3
 from pathlib import Path
-import lifecycle
+import lifecycle, recovery
 
 ACTIONS={'backup':'Создать резервную копию','export':'Экспортировать данные','restore':'Восстановить из копии','import':'Импортировать данные','relocate':'Изменить папку библиотеки'}
 
@@ -20,10 +20,12 @@ def preflight_restore(app,state,source,version):
 def execute(action,selection,root,expected_version,confirmed=False):
     validate_action(action)
     app,state,cfg,_=lifecycle.locations()
+    recovery.assert_idle(state)
     if lifecycle.version(state)!=expected_version:raise ValueError('Версия Либры изменилась. Открой настройки заново.')
     if action in ('backup','export'):
         with (state/'launch.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
+            recovery.assert_idle(state)
             if lifecycle.version(state)!=expected_version:raise ValueError('Версия изменилась. Повтори операцию.')
             return str(lifecycle.export_archive(state,selection))
     if not confirmed:raise ValueError('Нужно явно подтвердить остановку сервера и операцию')
@@ -40,6 +42,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=tuple(ACTIONS));a=parser.parse_args()
     app,state,cfg,launcher=lifecycle.locations()
+    recovery.assert_idle(state)
     # Protect against duplicate windows, including after a server restart.
     with (state/'maintenance-gui.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

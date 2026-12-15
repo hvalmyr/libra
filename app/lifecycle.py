@@ -2,6 +2,7 @@
 """Local setup and portable user-data maintenance for Libra."""
 import argparse, contextlib, datetime, fcntl, hashlib, json, os, re, secrets, shutil, signal, socket, sqlite3, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
+import recovery
 
 FORMAT='libra-user-data-1'
 MAX_DB=4*1024**3
@@ -25,7 +26,7 @@ def sha(path):
 def atomic(path,data,mode=0o600):
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
         temp=Path(f.name);f.write(data);f.flush();os.fsync(f.fileno())
-    try:temp.chmod(mode);os.replace(temp,path)
+    try:temp.chmod(mode);os.replace(temp,path);recovery.sync_dir(path.parent)
     finally:temp.unlink(missing_ok=True)
 
 def json_bytes(obj):
@@ -219,6 +220,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.11': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10'},
             '6.0.0-rc.12': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11'},
             '6.0.0-rc.13': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12'},
+            '6.0.0-rc.15': {f'6.0.0-rc.{i}' for i in range(1,15)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
@@ -245,13 +247,16 @@ def port_busy(conf):
 
 @contextlib.contextmanager
 def maintenance(app,state,conf):
-    with (state/'launch.lock').open('a') as lock:
+    with contextlib.ExitStack() as stack:
+        lock=stack.enter_context((state/'launch.lock').open('a'))
         fcntl.flock(lock,fcntl.LOCK_EX)
-        with (state/'serve.lock').open('a') as serve:
-            try:fcntl.flock(serve,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            except BlockingIOError:raise ValueError('Close reader tabs and run library --stop first')
-            if owned_servers(app) or port_busy(conf):raise ValueError('Server or port still active; close tabs and run library --stop')
-            yield
+        recovery.assert_idle(state)
+        serve=stack.enter_context((state/'serve.lock').open('a'))
+        try:fcntl.flock(serve,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise ValueError('Close reader tabs and run library --stop first')
+        recovery.exclusive_data(state,stack)
+        if owned_servers(app) or port_busy(conf):raise ValueError('Server or port still active; close tabs and run library --stop')
+        yield
 
 def stop(app,state,conf):
     with (state/'launch.lock').open('a') as lock:
@@ -260,8 +265,7 @@ def stop(app,state,conf):
         if len(pids)>1:raise ValueError('Multiple servers; inspect them manually')
         if pids:
             pid=pids[0]
-            if pid not in owned_servers(app):raise ValueError('Server changed; retry')
-            os.kill(pid,signal.SIGTERM)
+            recovery.terminate_server(app,pid)
             for _ in range(100):
                 if not owned_servers(app) and not port_busy(conf):break
                 time.sleep(.1)
@@ -322,13 +326,15 @@ def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
             export_archive(state,backup_dir/name)
             old_config=cfg.read_bytes()
             atomic(backup_dir/(name+'.config.json'),old_config)
+            launcher=locations()[3]
+            recovery.begin(app,state,cfg,launcher,'restore')
             try:
-                with contextlib.closing(readonly(staged)) as src,contextlib.closing(sqlite3.connect(db)) as dst:src.backup(dst);check_db(dst)
-                atomic(cfg,json_bytes({**conf,'base':str(root)}))
+                recovery.copy_db(staged,db)
+                recovery.atomic(cfg,json_bytes({**conf,'base':str(root)}))
             except BaseException:
-                with contextlib.closing(readonly(prior)) as src,contextlib.closing(sqlite3.connect(db)) as dst:src.backup(dst)
-                atomic(cfg,old_config)
+                recovery.rollback(app,state,cfg,launcher)
                 raise
+            recovery.complete(state)
     print('User data restored.' if source else 'Library location changed.','\nLibrary:',root,'\nOriginal book files unchanged. Open: library')
 
 def desktop_contents(launcher,app):
@@ -341,6 +347,13 @@ def desktop_contents(launcher,app):
     return legacy,contents
 
 def desktop(launcher):
+    state=locations()[1]
+    with (state/'launch.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        recovery.assert_idle(state)
+        return _desktop(launcher)
+
+def _desktop(launcher):
     directory=xdg('XDG_DATA_HOME','.local/share')/'applications';directory.mkdir(parents=True,exist_ok=True)
     target=directory/'libra-local.desktop'
     legacy,contents=desktop_contents(launcher,locations()[0])
@@ -459,6 +472,7 @@ def main():
     a=parser.parse_args()
     app,state,cfg,launcher=locations()
     try:
+        if not a.stop:recovery.assert_idle(state)
         if a.library_root is not None and not a.restore:raise ValueError('--library-root is only valid with --restore')
         if a.desktop:desktop(launcher);return
         if a.doctor:
@@ -471,7 +485,7 @@ def main():
         if a.stop:stop(app,state,conf)
         elif a.backup:
             with (state/'launch.lock').open('a') as lock:
-                fcntl.flock(lock,fcntl.LOCK_EX);export_archive(state,a.backup)
+                fcntl.flock(lock,fcntl.LOCK_EX);recovery.assert_idle(state);export_archive(state,a.backup)
         else:
             if a.restore and not a.yes:raise ValueError('Restore replaces all current user data. Close tabs, back up, and pass --yes explicitly.')
             replace_data(app,state,cfg,a.restore,a.library_root if a.restore else a.relocate)

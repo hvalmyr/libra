@@ -4,7 +4,7 @@ import argparse, contextlib, socket, datetime, fcntl, hashlib, json, os, shutil,
 from pathlib import Path
 REPO = Path(__file__).resolve().parent
 BASE_NAMES = ('server.py','indexer.py','reader.html','reader.css','reader.mjs','template-v3.html','styles.css','core.js','views.js')
-NEW_NAMES = ('ebook.py','ebook.html','ebook.mjs','annotations.mjs','library_features.py','outline_ai.py','reading_stats.py','reading-stats.mjs','reader-history.mjs','reader-extras.mjs','workspace.html','workspace.mjs','study_tools.py','study-tools.mjs','pdf_ink.py','pdf-ink.mjs','lifecycle.py','maintenance_gui.py','libra.svg','ui.css')
+NEW_NAMES = ('ebook.py','ebook.html','ebook.mjs','annotations.mjs','library_features.py','outline_ai.py','reading_stats.py','reading-stats.mjs','reader-history.mjs','reader-extras.mjs','workspace.html','workspace.mjs','study_tools.py','study-tools.mjs','pdf_ink.py','pdf-ink.mjs','lifecycle.py','maintenance_gui.py','libra.svg','ui.css','recovery.py')
 NAMES = BASE_NAMES+NEW_NAMES
 def xdg(key, fallback):
     p = Path(os.environ.get(key) or Path.home()/fallback)
@@ -25,7 +25,8 @@ def main():
     parser.add_argument('--pdfjs-dir')
     args=parser.parse_args()
     sys.path.insert(0,str(REPO/'app'))
-    import lifecycle
+    import lifecycle, recovery
+    if frozenset(NAMES)!=recovery.APP_NAMES:raise SystemExit('Recovery allowlist mismatch')
     try:lifecycle.verify_bundle(REPO,NAMES)
     except (OSError,ValueError) as e:raise SystemExit('Bundle verification failed: '+str(e))
     if args.install:
@@ -37,6 +38,7 @@ def main():
     if args.library_root or args.pdfjs_dir:parser.error('Paths require --install')
     app=xdg('XDG_DATA_HOME','.local/share')/'library'; state=xdg('XDG_STATE_HOME','.local/state')/'library'; cfg=xdg('XDG_CONFIG_HOME','.config')/'library/config.json'; db=state/'library.sqlite3'; receipt=state/'git-deployment.json'
     launcher=Path.home()/'.local/bin/library'
+    recovery.assert_idle(state)
     if any(p.is_symlink() for p in (app,state,cfg.parent,receipt)):raise SystemExit('Unsafe installation path')
     if launcher.is_symlink() or (launcher.exists() and not launcher.is_file()): raise SystemExit('Unexpected launcher path: '+str(launcher))
     for p in (cfg,db,*(app/n for n in BASE_NAMES),app/'pdfjs/build/pdf.mjs',app/'pdfjs/build/pdf.worker.mjs'):
@@ -59,7 +61,7 @@ def main():
         if n.endswith('.py'): compile(b,n,'exec')
     baseline432=json.loads((REPO/'baseline-4.3.2-blobs.json').read_text())
     def record():
-        atomic(receipt,(json.dumps({'version':version,'hashes':desired,'launcher_hash':launcher_hash,'repository':str(REPO)},indent=2)+'\n').encode())
+        recovery.atomic(receipt,(json.dumps({'version':version,'hashes':desired,'launcher_hash':launcher_hash,'repository':str(REPO)},indent=2)+'\n').encode())
 
     conf=lifecycle.read_config(cfg); url=f'http://127.0.0.1:{int(conf["port"])}/health'; opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     def health():
@@ -75,6 +77,7 @@ def main():
     with contextlib.ExitStack() as stack:
         lock=stack.enter_context((state/'launch.lock').open('a'))
         fcntl.flock(lock,fcntl.LOCK_EX)
+        recovery.assert_idle(state)
         if lifecycle.read_config(cfg)!=conf:raise SystemExit('Configuration changed; retry')
         current=installed_hashes()
         previous=json.loads(receipt.read_text()) if receipt.is_file() else {}
@@ -94,14 +97,12 @@ def main():
         if len(procs)>1:raise SystemExit('Multiple servers; stop them first')
         for p in procs:
             if not matches(p):raise SystemExit('Process changed; retry')
-            os.kill(int(p.name),signal.SIGTERM)
-            for _ in range(60):
-                if not matches(p):break
-                time.sleep(.1)
-            else:raise SystemExit('Server did not stop')
+            recovery.terminate_server(app,int(p.name))
         serve=stack.enter_context((state/'serve.lock').open('a'))
         try:fcntl.flock(serve,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise SystemExit('Server or maintenance still active; retry')
+        recovery.exclusive_data(state,stack)
+        recovery.assert_idle(state)
         if lifecycle.port_busy(conf):raise SystemExit('Library port still occupied; no changes made')
         if lifecycle.read_config(cfg)!=conf:raise SystemExit('Configuration changed; retry')
         if installed_hashes()!=current or launcher.is_symlink() or (launcher.read_bytes() if launcher.exists() else None)!=old_launcher:raise SystemExit('Files changed; retry')
@@ -113,21 +114,26 @@ def main():
         with sqlite3.connect(db) as src,sqlite3.connect(backup/'library.sqlite3') as dst:
             src.backup(dst)
             if dst.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise RuntimeError('Invalid DB backup')
+        recovery.begin(app,state,cfg,launcher,'update')
         try:
-            for n,b in payload.items(): atomic(app/n,b)
-            subprocess.run([sys.executable,'-c','import server;\nwith server.connect() as c:\n assert c.execute("PRAGMA quick_check").fetchone()[0]=="ok"\n server.load(c)'],cwd=app,check=True)
-            atomic(launcher,launcher_data,0o700)
+            # Install fail-closed entry points first, before any database mutation.
+            for n in ('recovery.py','server.py'):
+                recovery.atomic(app/n,payload[n])
+            recovery.atomic(launcher,launcher_data,0o700)
+            for n,b in payload.items():
+                if n not in ('recovery.py','server.py'):
+                    recovery.atomic(app/n,b)
+            with tempfile.TemporaryDirectory(dir=state,prefix='.upgrade-stage-') as tmp:
+                staged=Path(tmp)/'migration.sqlite3'
+                recovery.copy_db(db,staged,snapshot=True)
+                subprocess.run([sys.executable,'-c','import server,sys;from pathlib import Path;server.DB=Path(sys.argv[1]);\nwith server.connect() as c:\n assert c.execute("PRAGMA quick_check").fetchone()[0]=="ok"\n server.load(c)',str(staged)],cwd=app,check=True)
+                recovery.copy_db(staged,db)
             record()
+            if installed_hashes()!=desired or digest(launcher)!=launcher_hash:
+                raise RuntimeError('Installed code verification failed')
         except BaseException:
-            for n in NAMES:
-                if n in current:atomic(app/n,(backup/n).read_bytes())
-                else:(app/n).unlink(missing_ok=True)
-            if old_launcher is None: launcher.unlink(missing_ok=True)
-            else: atomic(launcher,old_launcher,old_mode)
-            if (backup/'git-deployment.json').is_file():atomic(receipt,(backup/'git-deployment.json').read_bytes())
-            else:receipt.unlink(missing_ok=True)
-            # Restore DB using SQLite backup API, not raw copying over WAL.
-            with sqlite3.connect(backup/'library.sqlite3') as src,sqlite3.connect(db) as dst:src.backup(dst)
+            recovery.rollback(app,state,cfg,launcher)
             raise
+        recovery.complete(state)
         print('Installed:',version,'\nBackup:',backup,'\nOpen: library')
 if __name__=='__main__':main()
