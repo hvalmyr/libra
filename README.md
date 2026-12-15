@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.2.2**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.2.3**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -110,3 +110,6 @@ PDF, EPUB and FB2 readers share a local foreground reading-time estimate. A char
 
 ## Saved outline drafts (5.2.2)
 Generated or manually edited PDF outlines save a separate local SQLite draft before acceptance, including printed-page anchors and partial entries. Reopen the PDF and select Continue draft; cancel returns to the accepted outline without erasing the draft. Explicit discard is separate. A revision token prevents stale tabs from overwriting or deleting newer drafts; acceptance also checks the accepted-outline snapshot and clears the draft in the same transaction. No repeat model request on restoration. Autosave is debounced for edits, with immediate saves at phase boundaries and best-effort flush on navigation; unfinished recognition jobs are not persisted, and an interrupted request or abrupt process exit can lose unsaved changes. Source signature changes isolate stale drafts. Existing deployment SQLite backup covers the new table; JSON export does not yet include it. Reading time now uses current document focus without a redundant cached focus flag, and pauses for modal note dialogs too. No new runtime dependencies.
+
+## Find printed contents (5.2.3)
+In the PDF outline generator, Find contents scans the text layer of the first 40 and last 20 unique physical pages, never the entire book by default. An optional manual range searches at most 40 pages. The existing layout parser and heuristics rank up to five contiguous candidate groups (multilingual headings, numbered entries, ascending labels, dot leaders, density and negative index/bibliography headings). Scores are not probabilities; sparse or unusual contents may be missed. Candidate previews show parsed titles and printed numbers; open a candidate in the reader to inspect the actual page. Confirm the selected pages to fill the existing range, then explicitly start local recognition or authorize Codex. Search with OCR is a separate manual action over at most 12 physical pages, using cached OCR or Tesseract. Cancellation stops after the current operation; no automatic AI calls, whole-book OCR or new dependencies. The existing printed-number mapping and saved draft remain separate. Browser test startup timeout increased to 45 seconds; focus and assertion checks retained.

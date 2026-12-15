@@ -319,3 +319,32 @@ with patch.object(server,'reader_file',return_value=(p,None)):
         else:raise AssertionError('bad draft accepted')
     assert p.read_bytes()==b'PDF'
 """)
+
+
+    @unittest.skipUnless(shutil.which('node'),'node required for contents search')
+    def test_contents_search_candidates(self):
+        code=r"""const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const s=fs.readFileSync('app/reader.mjs','utf8'),start=s.indexOf('function printedPage('),end=s.indexOf('let generatedEntries=',start);
+vm.runInNewContext(s.slice(start,end)+
+String.raw`
+const t=(text,x,right,y)=>({text,x,right,y,h:.012});
+const rows=(heading,count,start=1)=>[...(heading?[t(heading,.1,.4,.05)]:[]),...Array.from({length:count},(_,i)=>[t('Topic '+String.fromCharCode(65+i),.08,.40,.12+i*.045),t(String(start+i*3),.87,.90,.12+i*.045)]).flat()];
+assert.equal(contentsSearchPages(750).length,60);
+assert.equal(contentsSearchPages(750)[40],731);
+assert.equal(contentsSearchPages(12).length,12);
+assert.equal(contentsSearchPages(1)[0],1);
+const a=scoreContentsPage(rows('Содержание',6),750),b=scoreContentsPage(rows('',4,40),750),weak=scoreContentsPage(rows('',2,60),750);
+assert(a.candidate&&a.heading&&a.numbered===6);
+assert(b.candidate&&b.numbered===4);
+assert(weak.continuation&&!weak.candidate);
+assert(!scoreContentsPage(rows('Предметный указатель',8),750).candidate);
+assert(!scoreContentsPage([t('Contents',.1,.4,.05)],750).candidate);
+assert(!scoreContentsPage([t('Ordinary body sentence',.1,.6,.1)],750).candidate);
+assert(scoreContentsPage([] ,750).empty);
+const groups=groupContentsCandidates([{page:2,...a},{page:3,...b},{page:4,...weak},{page:6,...weak},{page:700,...a}]);
+assert.equal(groups.length,2);
+assert.deepEqual(Array.from(groups[0].pages,p=>p.page),[2,3,4]);
+assert.deepEqual(Array.from(groups[1].pages,p=>p.page),[700]);
+`,{assert});
+"""
+        subprocess.run(['node','-e',code],cwd=ROOT,check=True)

@@ -270,8 +270,41 @@ function mapPrintedPage(label,labels,arabic,roman,max){
  return matches.length===1?matches[0]:null;
 }
 
+// Fast candidate detection, separate from recognition and page mapping.
+function contentsSearchPages(max){
+ return [...new Set([...Array.from({length:Math.min(40,max)},(_,i)=>i+1),...Array.from({length:Math.min(20,max)},(_,i)=>max-i)])].sort((a,b)=>a-b)
+}
+function scoreContentsPage(tokens,max){
+ const rows=contentsRows(tokens.slice(0,2400)),text=rows.map(r=>r.parts.map(t=>t.text).join(' ').trim());
+ const heading=/^(?:оглавление|содержание|contents|table of contents|índice(?: general)?|contenido|inhaltsverzeichnis|sommaire|table des matières|indice|sommario|spis treści|satura rādītājs|目录|目次)(?:\s*[:.]|\s*$)/iu;
+ const negative=/^(?:предметный указатель|именной указатель|алфавитный указатель|библиография|список литературы|references|bibliography|(?:subject|author|name|alphabetical) index|index|register|bibliographie|références|índice alfabético)(?:\s*[:.]|\s*$)/iu;
+ const named=text.slice(0,10).some(v=>heading.test(v)),excluded=text.slice(0,10).some(v=>negative.test(v));
+ const entries=contentsEntries(tokens.slice(0,2400)),numbered=entries.filter(e=>printedPage(e.printed)&&printedPage(e.printed).n<=max);
+ const n=numbered.length,ratio=n/Math.max(1,text.length);
+ let comparable=0,ascending=0;
+ for(let i=1;i<n;i++){const a=printedPage(numbered[i-1].printed),b=printedPage(numbered[i].printed);if(a.kind===b.kind){comparable++;if(b.n>=a.n)ascending++}}
+ const leaders=text.filter(v=>/(?:\.{2,}|…{2,})\s*(?:\d+|[IVXLCDM]+)\s*$/iu.test(v)).length;
+ const paragraphs=text.filter(v=>v.length>100&&!/(?:\.{2,}|…{2,})\s*\d+\s*$/.test(v)).length;
+ let score=(named?35:0)+(n>=4?25:n>=2?15:0)+(comparable>=2&&ascending/comparable>=.8?15:0)+(leaders>=2?10:0)+(n>=3&&ratio>=.35?10:0)-(paragraphs>=3&&ratio<.3?20:0)-(excluded?50:0);
+ // A bare heading on a cover or a running header cannot be the only evidence.
+ const candidate=!excluded&&((named&&n>=2&&score>=45)||(n>=4&&ratio>=.30&&score>=40));
+ const reasons=[...(named?['заголовок оглавления']:[]),...(n?[n+' строк с номерами']:[]),...(leaders>=2?['точечные лидеры']:[]),...(excluded?['указатель / библиография']:[])];
+ return {score,candidate,continuation:!excluded&&n>=2&&ratio>=.30&&score>=15,numbered:n,heading:named,reasons,preview:numbered.slice(0,3).map(e=>e.title+' · '+e.printed),empty:tokens.length===0}
+}
+function groupContentsCandidates(results){
+ const sorted=[...results].sort((a,b)=>a.page-b.page),groups=[];
+ // Include only directly adjacent plausible continuation pages, not isolated weak hits.
+ for(let i=0;i<sorted.length;i++){
+  if(!sorted[i].candidate&&!sorted[i].continuation)continue;
+  const start=i,group=[sorted[i]];
+  while(i+1<sorted.length&&sorted[i+1].page===sorted[i].page+1&&(sorted[i+1].candidate||sorted[i+1].continuation)&&!sorted[i+1].heading)group.push(sorted[++i]);
+  if(group.some(x=>x.candidate)&&group.length<=40)groups.push({pages:group,score:Math.max(...group.map(x=>x.score))+Math.min(15,group.length*3)});
+ }
+ return groups.sort((a,b)=>b.score-a.score||a.pages[0].page-b.pages[0].page).slice(0,5)
+}
+
 let generatedEntries=null,outlineBusy=false,outlineRun=0,markedContents=new Set(),hasNativeOutline=false;
-const outlineRequest=(action,entries,expected,extra={})=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries}),...(expected===undefined?{}:{expected}),...extra},action==='draft-put');
+const outlineRequest=(action,entries,expected,extra={})=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries}),...(expected===undefined?{}:{expected}),...extra},action==='draft-put'&&JSON.stringify(extra).length<12000);
 let storedDraft=null,draftLatest=null,draftSaved=null,draftBase=null,draftWriting=null,draftTimer=null,draftError='';
 function draftStatus(){
  const message=draftError?'Не удалось сохранить черновик: '+draftError:draftLatest!==draftSaved?'Сохранение черновика…':'Черновик сохранён на устройстве';
@@ -400,6 +433,81 @@ function editGeneratedOutline(preview=null,message='',expected=undefined){
  rows.addEventListener('input',()=>capture());rows.addEventListener('change',()=>capture());capture(true)
 }
 
+let contentsFindRun=null;
+function cancelContentsFind(){if(contentsFindRun)contentsFindRun.cancelled=true}
+function contentsFinder(fields,range,consent,update,feedback){
+ const block=el('section','','contents-finder'),controls=el('div','','generated-outline-tools'),status=el('p','','empty'),results=el('div','','contents-candidates'),ocrRange=el('input');
+ status.setAttribute('role','status');ocrRange.setAttribute('aria-label','Страницы поиска OCR');ocrRange.placeholder='Например, 1-12';ocrRange.value='';
+ let selected=new Set(),lastResults=[],running=false;
+ function applySelection(){
+  if(!selected.size){status.textContent='Выбери хотя бы одну страницу.';return}
+  if(selected.size>40){status.textContent='За один запуск можно выбрать не более 40 страниц.';return}
+  const pages=[...selected].sort((a,b)=>a-b);range.value=pages.join(', ');markedContents=new Set(pages);consent.checked=false;update();feedback.textContent='Выбраны страницы: '+range.value;status.textContent='Страницы подставлены. Проверь способ распознавания и запусти его вручную.'
+ }
+ function draw(){
+  results.replaceChildren();
+  const groups=groupContentsCandidates(lastResults),flat=groups.flatMap(g=>g.pages);
+  selected=new Set(groups[0]?.pages.map(p=>p.page)||[]);
+  if(!groups.length){results.append(el('p','Уверенных кандидатов не найдено. Проверь начало или конец книги, расширь диапазон либо попробуй OCR.','empty'));return}
+  results.append(el('p','Вероятные страницы оглавления. Отметь нужные и подтверди выбор. Оценка эвристическая, не вероятность.','empty'));
+  for(const g of groups){
+   const section=el('div','','contents-candidate-group'),first=g.pages[0].page,last=g.pages.at(-1).page;
+   section.append(el('strong','PDF '+first+(last!==first?'–'+last:'')));
+   for(const p of g.pages){
+    const row=el('div','','contents-candidate'),label=el('label'),check=el('input');check.type='checkbox';check.checked=selected.has(p.page);check.setAttribute('aria-label','Выбрать страницу '+p.page);check.onchange=()=>{if(check.checked)selected.add(p.page);else selected.delete(p.page);consent.checked=false;update()};
+    label.append(check,document.createTextNode(' Стр. '+p.page));const go=outlineButton('Посмотреть',()=>{render(p.page,'position');},'outline-tool');
+    const details=el('p',p.reasons.join(' · ')+(p.source==='ocr'?' · OCR':''),'empty');
+    row.append(label,go,details);for(const line of p.preview)row.append(el('small',line,'contents-preview-line'));section.append(row)
+   }
+   results.append(section)
+  }
+  results.append(outlineButton('Использовать выбранные страницы',applySelection));
+ }
+ async function scan(pages,useOCR){
+  if(outlineBusy||running||!pages.length)return;
+  running=outlineBusy=true;const run={cancelled:false};contentsFindRun=run;
+  for(const c of controls.querySelectorAll('button,input'))c.disabled=true;stop.disabled=false;update();
+  results.replaceChildren();selected.clear();lastResults=[];let failed=0,blank=[];
+  try{
+   for(let i=0;i<pages.length&&!run.cancelled;i++){
+    const n=pages[i];status.textContent=(useOCR?'OCR: ':'Поиск: ')+(i+1)+' из '+pages.length+' · PDF '+n;
+    try{
+     let tokens=[];
+     if(useOCR){
+      let r=await post('/api/ocr-page',{path,page:n,action:'cached'},false);
+      if(run.cancelled)break;
+      if(!r.result)r=await post('/api/ocr-page',{path,page:n,action:'recognize',language:ocrLanguage},false);
+      tokens=contentsOCRTokens(r.result?.words||[])
+     }else{
+      const p=await doc.getPage(n);if(run.cancelled)break;
+      const content=await p.getTextContent();tokens=contentsPageTokens(content.items||[],p.getViewport({scale:1}))
+     }
+     if(run.cancelled)break;
+     const scored=scoreContentsPage(tokens,doc.numPages);if(scored.empty)blank.push(n);lastResults.push({page:n,source:useOCR?'ocr':'text',...scored})
+    }catch{failed++}
+    if(i%3===0)await new Promise(r=>setTimeout(r,0))
+   }
+   if(!block.isConnected)return;
+   if(!useOCR&&blank.length)ocrRange.value=blank.slice(0,12).join(', ');
+   status.textContent=(run.cancelled?'Поиск остановлен. ':'Поиск завершён. ')+'Проверено '+lastResults.length+' из '+pages.length+(failed?' · ошибок: '+failed:'')+(blank.length?' · без текста: '+blank.length:'')+'.';
+   draw()
+  }finally{
+   if(contentsFindRun===run)contentsFindRun=null;
+   running=outlineBusy=false;for(const c of controls.querySelectorAll('button,input'))c.disabled=false;stop.disabled=true;update()
+  }
+ }
+ function manual(ocr){
+  try{const pages=parseContentsPages(ocr?ocrRange.value:range.value,doc.numPages);if(ocr&&pages.length>12)throw Error('Для поиска с OCR — до 12 выбранных страниц за запуск.');scan(pages,ocr)}
+  catch(e){status.textContent=e.message}
+ }
+ const stop=outlineButton('Остановить поиск',cancelContentsFind);stop.disabled=true;
+ controls.append(outlineButton('Найти оглавление',()=>scan(contentsSearchPages(doc.numPages),false)),
+  outlineButton('Искать в указанном диапазоне',()=>manual(false)),
+  el('p','Для сканов: укажи до 12 страниц. OCR запускается только по отдельной кнопке.','empty'),ocrRange,
+  outlineButton('Найти с OCR',()=>manual(true)),stop);
+ block.append(controls,status,results);fields.append(block);
+}
+
 function showContentsSetup(){
  if(outlineBusy)return;if(draftLatest){displayGeneratedOutline('Сначала продолжи или удали сохранённый черновик.');return}const list=$('toc');list.replaceChildren();
  const box=el('div','','generated-outline-tools'),range=el('input'),ocr=el('input'),force=el('input'),feedback=el('p','','empty'),method=el('select');
@@ -424,16 +532,17 @@ function showContentsSetup(){
    const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set(pages);recognizeContentsPages(pages,ocr.checked||force.checked,force.checked)
   }catch(e){feedback.textContent=e.message}
  });
- function update(){const usingAI=ai.checked;method.hidden=usingAI;fields.hidden=!usingAI&&method.value!=='pages';label.hidden=usingAI||method.value==='manual';forceLabel.hidden=usingAI;aiDetails.hidden=!usingAI;start.disabled=usingAI&&!consent.checked;start.textContent=usingAI?'Запустить Codex':'Распознать и проверить'}
+ function update(){const usingAI=ai.checked;method.hidden=usingAI;fields.hidden=!usingAI&&method.value!=='pages';label.hidden=usingAI||method.value==='manual';forceLabel.hidden=usingAI;aiDetails.hidden=!usingAI;start.disabled=outlineBusy||usingAI&&!consent.checked;start.textContent=usingAI?'Запустить Codex':'Распознать и проверить'}
  local.onchange=ai.onchange=()=>{consent.checked=false;update()};method.onchange=update;consent.onchange=update;range.oninput=()=>{consent.checked=false;update()};
- box.append(modes,method,fields,label,aiDetails,start,outlineButton('Отмена',()=>displayGeneratedOutline()),feedback);list.append(box);update();
+ contentsFinder(fields,range,consent,update,feedback);
+ box.append(modes,method,fields,label,aiDetails,start,outlineButton('Отмена',()=>{cancelContentsFind();displayGeneratedOutline()}),feedback);list.append(box);update();
 }
 let aiJob=null;
 function cancelAI(){
  const job=aiJob;if(!job)return;job.cancelled=true;
  if(job.id)aiRequest('cancel',{job_id:job.id}).catch(()=>{});
 }
-window.addEventListener('pagehide',cancelAI);
+window.addEventListener('pagehide',()=>{cancelContentsFind();cancelAI()});
 async function recognizeAIContents(pages){
  if(outlineBusy)return;
  outlineBusy=true;const job={id:null,cancelled:false};aiJob=job;
@@ -525,7 +634,7 @@ async function loadGeneratedOutline(){
 function tocNodes(items,parent,depth=0){if(depth>20)return;for(const item of items||[]){const node=el('div','','toc-node');const line=el('div','','toc-line');const nested=!!item.items?.length;const children=el('div','','toc-children');children.hidden=true;if(nested){const toggle=el('button','','toc-toggle');toggle.innerHTML=icon('right');toggle.setAttribute('aria-label','Раскрыть подразделы: '+(item.title||'Раздел'));toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{children.hidden=!children.hidden;toggle.setAttribute('aria-expanded',String(!children.hidden));toggle.innerHTML=icon(children.hidden?'right':'down')};line.append(toggle)}else line.append(el('span','','toc-spacer'));const b=el('button','','toc-link');b.append(el('span',item.title||'Раздел','toc-label'));const num=el('span','','toc-number');b.append(num);b.disabled=!item.dest;if(item.dest){b.onclick=async()=>{await gotoDest(item.dest);closeOutline()};tocEntries.push({item,node,b,num})}line.append(b);node.append(line);if(nested){tocNodes(item.items,children,depth+1);node.append(children)}parent.append(node)}}
 function highlightToc(n){let active=null;for(const x of tocEntries){if(x.page!=null&&x.page<=n&&(!active||x.page>=active.page))active=x}for(const x of tocEntries){if(x===active)x.b.setAttribute('aria-current','location');else x.b.removeAttribute('aria-current')}return active}
 function revealToc(){const active=highlightToc(current);if(!active)return;let p=active.node.parentElement;while(p&&p.id!=='toc'){if(p.classList.contains('toc-children')&&p.hidden)p.parentElement.querySelector('.toc-toggle')?.click();p=p.parentElement}const sc=$('toc'),a=active.b.getBoundingClientRect(),b=sc.getBoundingClientRect();if(a.top<b.top)sc.scrollTop+=a.top-b.top;else if(a.bottom>b.bottom)sc.scrollTop+=a.bottom-b.bottom}
-function openTab(next,show=true){if(next!=='toc')cancelAI();tab=next;closePopup();for(const n of ['toc','marks','search'])$(n).hidden=n!==tab;$('panelTitle').textContent={toc:'Оглавление',marks:'Закладки',search:'Поиск по тексту'}[tab];if(show){showControls(true);$('outline').hidden=false}$('outlineToggle').setAttribute('aria-expanded',String(!$('outline').hidden));if(next==='search'&&show)$('query').focus();if(next==='toc'&&show)revealToc()}
+function openTab(next,show=true){if(next!=='toc'){cancelContentsFind();cancelAI();}tab=next;closePopup();for(const n of ['toc','marks','search'])$(n).hidden=n!==tab;$('panelTitle').textContent={toc:'Оглавление',marks:'Закладки',search:'Поиск по тексту'}[tab];if(show){showControls(true);$('outline').hidden=false}$('outlineToggle').setAttribute('aria-expanded',String(!$('outline').hidden));if(next==='search'&&show)$('query').focus();if(next==='toc'&&show)revealToc()}
 function showBookmark(){const mark=info?.bookmarks?.find(b=>b.page===current),button=$('marksToggle');button.innerHTML=icon(mark?'bookmarkfill':'bookmark');button.setAttribute('aria-pressed',String(!!mark));button.title=mark?'Удалить закладку':'Добавить закладку';button.setAttribute('aria-label',button.title);button.disabled=!ready||bookmarkBusy;$('bookmark').disabled=button.disabled;const add=$('marks').querySelector('.add-mark');if(add){add.disabled=button.disabled;add.textContent=mark?'Удалить закладку текущей страницы':'+ Добавить текущую страницу'}}
 function drawBookmarks(){const list=$('marks');list.replaceChildren();if(!info.bookmarks?.length){const p=document.createElement('p');p.className='empty';p.textContent='Закладок пока нет.';list.append(p);return}for(const mark of info.bookmarks){const row=document.createElement('div');row.className='markrow';const go=document.createElement('button');go.textContent='Страница '+mark.page;go.onclick=()=>render(mark.page,readingAction());const del=document.createElement('button');del.className='minor';del.innerHTML=icon('trash');del.title='Удалить';del.setAttribute('aria-label','Удалить закладку '+mark.page);del.onclick=()=>saveMark(mark.page,'remove','');row.append(go,del);list.append(row)}}
 async function saveMark(n,action,label){if(bookmarkBusy)return;bookmarkBusy=true;showBookmark();try{const result=await post('/api/reader-bookmark',{path,page:n,pages:doc.numPages,action,label});info.bookmarks=result.bookmarks;drawBookmarks();statusText(action==='put'?'Закладка сохранена':'Закладка удалена')}catch(e){statusText(e.message)}finally{bookmarkBusy=false;showBookmark()}}
@@ -606,7 +715,7 @@ $('menuProgress').addEventListener('input',e=>{const x=e.target;const min=Number
 
 function el(tag,txt='',cls=''){const e=document.createElement(tag);e.textContent=txt;if(cls)e.className=cls;return e}
 function closePopup(){panel='';$('popup').hidden=true;$('popup').replaceChildren();$('statusToggle').setAttribute('aria-expanded','false');$('identity').setAttribute('aria-expanded','false')}
-function closeOutline(){cancelAI();$('outline').hidden=true;$('outlineToggle').setAttribute('aria-expanded','false')}
+function closeOutline(){cancelContentsFind();cancelAI();$('outline').hidden=true;$('outlineToggle').setAttribute('aria-expanded','false')}
 function showControls(v){controls=v;$('readerNav').hidden=!v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePopup();closeOutline();stage.focus({preventScroll:true})}$('hint').classList.add('fade')}
 function toggleTab(t){if(!$('outline').hidden&&tab===t)closeOutline();else openTab(t)}
 function pop(name,title,left=false){if(panel===name){closePopup();return null}closePopup();closeOutline();showControls(true);panel=name;const p=$('popup');p.replaceChildren();p.className='popup'+(left?' left':'');p.dataset.panel=name;p.hidden=false;const h=el('div','','pophead');h.append(el('h2',title));const b=el('button','','icon');b.innerHTML=icon('close');b.setAttribute('aria-label','Закрыть');b.onclick=closePopup;h.append(b);p.append(h);return p}
