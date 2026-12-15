@@ -68,7 +68,9 @@ export function annotations(api){
  function positionMenu(range){
    const b=range.getBoundingClientRect();menu.hidden=false;
    const width=menu.offsetWidth,height=menu.offsetHeight;
-   menu.style.left=Math.max(8,Math.min(innerWidth-width-8,b.left+(b.width-width)/2))+'px';
+   const left=document.documentElement.dataset.panelSide==='left';
+   const preferred=left?b.left:b.right-width;
+   menu.style.left=Math.max(8,Math.min(innerWidth-width-8,preferred))+'px';
    menu.style.top=Math.max(8,Math.min(innerHeight-height-8,b.bottom+8+height<=innerHeight?b.bottom+8:b.top-height-8))+'px';
  }
  function showSelection(){
