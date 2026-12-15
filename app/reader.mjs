@@ -64,12 +64,25 @@ async function recognizeCurrent(){
 }
 const pdfLinkHistory=[];
 const pdfReturn=document.createElement('button');pdfReturn.className='book-return-link';pdfReturn.textContent='← Назад к тексту';pdfReturn.hidden=true;document.body.append(pdfReturn);
-pdfReturn.onclick=async()=>{const p=pdfLinkHistory.pop();if(!p)return;await render(p.page,'position');if(mode!=='continuous'){stage.scrollTop=p.top;stage.scrollLeft=p.left}pdfReturn.hidden=!pdfLinkHistory.length};
+async function pdfPageElement(n){
+ const end=Date.now()+5000;
+ while(Date.now()<end){const layer=sheet.querySelector('.textLayer[data-annotation-unit="'+n+'"]');if(layer)return layer.parentElement;await new Promise(r=>setTimeout(r,60))}
+ return null
+}
+pdfReturn.onclick=async()=>{const p=pdfLinkHistory.pop();if(!p)return;await render(p.page,'position');const root=await pdfPageElement(p.page);if(root){const r=root.getBoundingClientRect(),s=stage.getBoundingClientRect();stage.scrollTop+=r.top-s.top+p.y*r.height;stage.scrollLeft+=r.left-s.left+p.x*r.width}pdfReturn.hidden=!pdfLinkHistory.length};
 async function followPdfLink(dest){
  try{const d=typeof dest==='string'?await doc.getDestination(dest):dest;if(!Array.isArray(d)||!d.length)return;
  const page=typeof d[0]==='number'?d[0]+1:1+await doc.getPageIndex(d[0]);if(page<1||page>doc.numPages)return;
- pdfLinkHistory.push({page:current,top:stage.scrollTop,left:stage.scrollLeft});if(pdfLinkHistory.length>50)pdfLinkHistory.shift();pdfReturn.hidden=false;
+ const root=sheet.querySelector('.textLayer[data-annotation-unit="'+current+'"]')?.parentElement,stageRect=stage.getBoundingClientRect(),rect=root?.getBoundingClientRect();
+ pdfLinkHistory.push({page:current,y:rect?(stageRect.top-rect.top)/Math.max(1,rect.height):0,x:rect?(stageRect.left-rect.left)/Math.max(1,rect.width):0});if(pdfLinkHistory.length>50)pdfLinkHistory.shift();pdfReturn.hidden=false;
  await render(page,readingAction());
+ const destRoot=await pdfPageElement(page);if(!destRoot)return;
+ const targetPage=await doc.getPage(page),viewport=viewportFor(targetPage).viewport,kind=d[1]?.name;
+ if(typeof viewport.convertToViewportPoint==='function'){
+   const x=kind==='XYZ'?d[2]:kind==='FitR'?d[2]:null,y=kind==='XYZ'?d[3]:kind==='FitH'||kind==='FitBH'?d[2]:kind==='FitR'?d[5]:null;
+   const box=targetPage.view;
+   if((Number.isFinite(x)||Number.isFinite(y))&&Array.isArray(box)){const point=viewport.convertToViewportPoint(Number.isFinite(x)?x:box[0],Number.isFinite(y)?y:box[3]),r=destRoot.getBoundingClientRect(),s=stage.getBoundingClientRect();if(Number.isFinite(y))stage.scrollTop+=r.top+point[1]-s.top-16;if(Number.isFinite(x))stage.scrollLeft+=r.left+point[0]-s.left-16}
+ }
  }catch(e){statusText('Ссылка недоступна: '+e.message)}
 }
 async function pdfLinks(page,viewport,wrap){
