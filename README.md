@@ -2,7 +2,7 @@
 
 Local-first personal library for Linux. Python standard-library server, SQLite, browser interface, local PDF.js reader and learning planner.
 
-## Clean installation — 6.0.0-rc.4
+## Clean installation — 6.0.0-rc.5
 
 Linux, Python 3, Chromium-compatible browser, xdg-utils, and a locally unpacked official generic PDF.js distribution. Libra does not download dependencies automatically.
 
@@ -177,3 +177,7 @@ In the PDF reader appearance menu, Handwritten notes enables mouse/stylus input,
 
 ## Single reader header (5.4.1)
 The tab strip and active reader tools share one horizontal row, including split view. The shared controls mirror the active book's labels, icons, pressed and disabled states and dispatch only to that reader. Switching books changes the shared controls without reloading either reader. Narrow windows scroll the row horizontally instead of creating another header. The PDF/ebook-specific panels remain local to the active book.
+
+## Desktop integration (RC5)
+
+Run `library --desktop` after updating to refresh the system menu entry with Libra's own vector icon and a browser fallback action. Only the exact previously generated entry is migrated; custom entries are preserved. App-mode uses `/libra-desktop` on the same localhost origin; a distinct Chromium app name and StartupWMClass hint help desktop grouping and allow Chromium to keep its own window geometry. Actual grouping, size and position restoration depend on the browser and compositor and are not yet verified. The last top-level library section is remembered in the regular browser profile (not book tabs or an open reader); invalid or unavailable local storage falls back to Dashboard. `library --status` checks the existing server without starting it; `library --serve-only` starts or reuses it without opening a window. Multiple launches share the existing server, but can open multiple app windows. Closing an app window never kills a shared browser process or stops the server. Close all windows before running `library --stop`.

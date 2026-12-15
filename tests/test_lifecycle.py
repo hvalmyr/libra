@@ -44,6 +44,24 @@ class Lifecycle(unittest.TestCase):
         self.run_cmd(ROOT/'deploy.py')
         self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
         self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+    def test_desktop_shortcut_migration_and_custom_protection(self):
+        self.install()
+        self.cli('--desktop')
+        target=self.home/'data/applications/libra-local.desktop'
+        current=target.read_text()
+        self.assertIn('StartupWMClass=127.0.0.1_libra-desktop',current)
+        self.assertIn('Icon='+str(self.app/'libra.svg'),current)
+        self.assertTrue((self.app/'libra.svg').is_file())
+        legacy=current.split('Icon=')[0]+'Icon=accessories-dictionary\n'
+        target.write_text(legacy)
+        self.cli('--desktop')
+        self.assertEqual(target.read_text(),current)
+        self.cli('--desktop')
+        self.assertEqual(target.read_text(),current)
+        target.write_text('custom launcher')
+        self.cli('--desktop',ok=False)
+        self.assertEqual(target.read_text(),'custom launcher')
+
     def test_invalid_pdfjs_leaves_installation_absent(self):
         (self.pdfjs/'build/pdf.mjs').unlink()
         self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
@@ -120,7 +138,7 @@ class Lifecycle(unittest.TestCase):
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

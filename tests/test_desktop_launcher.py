@@ -51,3 +51,22 @@ class DesktopLauncher(unittest.TestCase):
                 launcher.main()
                 window.assert_not_called()
                 launch.assert_called_once_with(['xdg-open',URL],root/'library')
+
+    def test_headless_modes_and_desktop_url(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            (root/'library').mkdir()
+            (root/'library/config.json').write_text(json.dumps({'port':18764,'instance':'test'}))
+            (root/'library/library.sqlite3').touch()
+            with patch.object(launcher,'xdg',return_value=root),patch.object(launcher,'window_command',return_value=['chromium','--app='+URL+'libra-desktop']) as window,patch.object(launcher,'open_interface') as launch,patch.object(launcher.urllib.request,'build_opener') as opener,patch.object(launcher.subprocess,'Popen') as popen:
+                opener.return_value.open.return_value.__enter__.return_value.read.return_value='{"app":"library-3","instance":"test"}'
+                for arg in ('--status','--serve-only'):
+                    with patch.object(launcher.sys,'argv',['library',arg]):launcher.main()
+                window.assert_not_called()
+                launch.assert_not_called()
+                popen.assert_not_called()
+                with patch.object(launcher.sys,'argv',['library']):launcher.main()
+                window.assert_called_once_with(URL+'libra-desktop')
+                launch.assert_called_once()
+                popen.assert_not_called()

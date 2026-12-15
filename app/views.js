@@ -516,4 +516,4 @@ function renderTextSearch(out,current){
  search.onclick=find;q.onkeydown=e=>{if(e.key==='Enter')find()};info().catch(e=>{if(current())feedback.textContent=e.message});
 }
 
-syncDateFields();syncSidebar();render();
+syncDateFields();setMode(restoreSection());

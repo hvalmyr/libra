@@ -171,6 +171,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.2': {'6.0.0-rc.1'},
             '6.0.0-rc.3': {'6.0.0-rc.1','6.0.0-rc.2'},
             '6.0.0-rc.4': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3'},
+            '6.0.0-rc.5': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
         if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')
@@ -287,9 +288,16 @@ def desktop(launcher):
     target=directory/'libra-local.desktop'
     executable=str(launcher)
     if any(ch in executable for ch in ('\n','\r','\\','"','$',chr(96),'%')):raise ValueError('Unsupported desktop launcher path; use terminal launcher')
-    contents=('[Desktop Entry]\nType=Application\nName=Либра.\nName[en]=Libra\nComment=Local personal library\nExec="'+executable+'"\nTerminal=false\nCategories=Education;Office;\nIcon=accessories-dictionary\n').encode()
-    if target.is_symlink() or (target.exists() and target.read_bytes()!=contents):raise ValueError('Desktop entry already exists; not overwriting')
-    if not target.exists():
+    legacy=('[Desktop Entry]\nType=Application\nName=Либра.\nName[en]=Libra\nComment=Local personal library\nExec="'+executable+'"\nTerminal=false\nCategories=Education;Office;\nIcon=accessories-dictionary\n').encode()
+    icon=locations()[0]/'libra.svg'
+    if not icon.is_file() or icon.is_symlink() or any(ch in str(icon) for ch in ('\n','\r','\\')):raise ValueError('Invalid installed Libra icon')
+    contents=legacy.replace(b'Icon=accessories-dictionary\n',('Icon='+str(icon)+'\nStartupWMClass=127.0.0.1_libra-desktop\nActions=Browser;\n\n[Desktop Action Browser]\nName=Open in browser\nName[ru]=Открыть в браузере\nExec="'+executable+'" --browser\n').encode())
+    if target.is_symlink() or (target.exists() and not target.is_file()):raise ValueError('Unsafe desktop entry; not overwriting')
+    if target.exists():
+        previous=target.read_bytes()
+        if previous==legacy:atomic(target,contents,0o644)
+        elif previous!=contents:raise ValueError('Desktop entry already exists; not overwriting')
+    else:
         fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644)
         with os.fdopen(fd,'wb') as f:f.write(contents)
     print('Desktop menu entry:',target)

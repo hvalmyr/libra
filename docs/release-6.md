@@ -29,3 +29,7 @@ Settings can launch fixed-action local desktop dialogs for backup/export, restor
 ## RC4 desktop window
 
 Plain `library` (including existing desktop entries) opens a Chromium-family app-mode window. `library --browser` preserves explicit regular-browser access. The regular browser profile is used; browser-local settings/extensions may differ if a different browser is selected. No browser engine is bundled, no new mandatory dependency is introduced and the existing server lifetime is unchanged. Backups from RC1–RC3 remain supported. Launcher tests verify command selection, explicit fallback, and process arguments using mocks. Verify actual window chrome, desktop launch/grouping, reader navigation, file dialogs, downloads, Yomitan and multiple launches on supported Linux desktops before release.
+
+## RC5 desktop integration
+
+Dedicated same-origin desktop entry path, vector icon, managed shortcut migration with custom-entry protection, Chromium grouping hint, browser fallback action, last top-level section persistence, server-only launch and read-only health status. Earlier RC archives remain compatible. Window geometry is delegated to Chromium; no cross-desktop single-window activation or automatic server shutdown is claimed. Verify shortcut migration, actual compositor grouping, window bounds, repeated launches and Yomitan manually. Automated CI tests use mocked launcher commands and headless lifecycle fixtures.

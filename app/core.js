@@ -115,7 +115,11 @@ function option(s,v){const o=el('option','',v);o.value=v;s.append(o)}
 for(const s of statuses){option($('statusFilter'),s)}const fo=el('option','','Избранное');fo.value='@favorites';$('statusFilter').append(fo);
 $('searchIcon').append(icon('search'));$('settingsBtn').prepend(icon('settings')); $('listBtn').append(icon('list'));$('gridBtn').append(icon('grid'));$('tableBtn').replaceChildren(icon('table'));
 const modes=[['dashboard','Дашборд','grid',()=>true],['planner','Планы обучения','check',()=>true],['all','Библиотека','all',()=>true],['books','Книги','book',r=>r.kind!=='Course'],['courses','Курсы','course',r=>r.kind==='Course'],['folders','Папки','folder',()=>true],['reading','В процессе','reading',r=>status(r)===statuses[1]],['favorites','Избранное','star',fav],['completed','Завершено','check',r=>status(r)===statuses[2]]];
-function setMode(m,c='',s=''){if(mode!==m||category!==c||subject!==s){$('q').value='';$('statusFilter').value=''}mode=m;category=c;subject=s;$('sidebar').classList.remove('open');syncSidebar();render()}
+const sectionKey='libra-last-section-v1';
+function validSection(m){return [...modes.map(x=>x[0]),...discoveryModes].includes(m)}
+function restoreSection(){try{const m=localStorage.getItem(sectionKey);return validSection(m)?m:'dashboard'}catch{return 'dashboard'}}
+function rememberSection(m){try{if(validSection(m))localStorage.setItem(sectionKey,m)}catch{}}
+function setMode(m,c='',s=''){rememberSection(m);if(mode!==m||category!==c||subject!==s){$('q').value='';$('statusFilter').value=''}mode=m;category=c;subject=s;$('sidebar').classList.remove('open');syncSidebar();render()}
 const plural=(n,forms)=>forms[n%100>=11&&n%100<=14?2:n%10===1?0:n%10>=2&&n%10<=4?1:2];
 window.addEventListener('pageshow',e=>{if(e.persisted&&!saveBlocked)location.reload()});
 const discoveryModes=['text-search','notebook','collections'];

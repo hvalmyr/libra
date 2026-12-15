@@ -84,8 +84,8 @@ def main():
     if len(sys.argv)>1 and sys.argv[1] in ('--backup','--export','--restore','--import','--relocate','--stop','--desktop'):
         app=xdg('XDG_DATA_HOME','.local/share')/'library'
         os.execv(sys.executable,[sys.executable,str(app/'lifecycle.py'),*sys.argv[1:]])
-    p=argparse.ArgumentParser();g=p.add_mutually_exclusive_group();g.add_argument('--refresh',action='store_true');g.add_argument('--legacy',action='store_true');g.add_argument('--update',action='store_true');p.add_argument('--browser',action='store_true',help='Open in the default browser instead of a separate app window');a=p.parse_args()
-    if a.browser and (a.legacy or a.update):p.error('--browser is only supported with normal launch or --refresh')
+    p=argparse.ArgumentParser();g=p.add_mutually_exclusive_group();g.add_argument('--refresh',action='store_true');g.add_argument('--legacy',action='store_true');g.add_argument('--update',action='store_true');g.add_argument('--status',action='store_true',help='Check the local server without starting it');g.add_argument('--serve-only',action='store_true',help='Start or reuse the local server without opening a window');p.add_argument('--browser',action='store_true',help='Open in the default browser instead of a separate app window');a=p.parse_args()
+    if a.browser and (a.legacy or a.update or a.status or a.serve_only):p.error('--browser is only supported with normal launch or --refresh')
     app=xdg('XDG_DATA_HOME','.local/share')/'library';state=xdg('XDG_STATE_HOME','.local/state')/'library';cfg=json.loads((xdg('XDG_CONFIG_HOME','.config')/'library/config.json').read_text());url=f'http://127.0.0.1:{cfg["port"]}/';state.mkdir(parents=True,exist_ok=True)
     if a.update:
         try:
@@ -94,12 +94,15 @@ def main():
             raise SystemExit(f"Update failed: {exc}. Resolve the error and retry; no reset was performed.")
         os.execv(sys.executable,[sys.executable,str(Path.home()/".local/bin/library")])
     if a.legacy: open_interface(['xdg-open',str(Path.home()/'Library.html')],state);return
-    command=['xdg-open',url] if a.browser else window_command(url)
     def healthy():
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url+'health',timeout=.5) as r: v=json.load(r)
             return v.get('app')=='library-3' and v.get('instance')==cfg['instance']
         except (OSError,ValueError):return False
+    if a.status:
+        if healthy():print('Libra server ready: '+url);return
+        raise SystemExit('Libra server not ready (stopped, unhealthy or unexpected service).')
+    command=None if a.serve_only else (['xdg-open',url] if a.browser else window_command(url+'libra-desktop'))
     with (state/'launch.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         if a.refresh or not (state/'library.sqlite3').exists(): subprocess.run([sys.executable,str(app/'server.py'),'refresh'],check=True)
@@ -113,5 +116,6 @@ def main():
             if not healthy():
                 if proc.poll() is None:proc.terminate()
                 sys.exit('Library server failed; see '+str(state/'server.log'))
-    open_interface(command,state)
+    if command is None:print('Libra server ready: '+url)
+    else:open_interface(command,state)
 if __name__=='__main__':main()
