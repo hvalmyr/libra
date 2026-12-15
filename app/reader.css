@@ -45,3 +45,9 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 .status-option svg{width:19px;height:19px;flex:none}
 .status-option[aria-checked=true]::after{margin-left:auto}
 @media(prefers-reduced-motion:reduce){.progress span{transition:none}}
+
+/* Quiet reader chrome; keep the existing button and edge hit areas. */
+svg{width:16px;height:16px}
+.tools .icon svg,.status .icon svg,.status-option svg,.pophead .icon svg{width:15px;height:15px}
+.edge svg{width:17px;height:17px}
+.tools .marks-list svg{width:10px;height:10px}

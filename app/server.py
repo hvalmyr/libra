@@ -269,7 +269,7 @@ def reader_state(rel):
         bookmarks=[dict(x) for x in c.execute('SELECT page,label,created FROM reader_bookmarks WHERE id=? ORDER BY page',(key,))]
     detail=json.loads(d['detail']) if d else {}
     rec=json.loads(row['payload']) if row else {}
-    return dict(path=rel,title=rec.get('title',p.stem),author=rec.get('author',''),page=r['page'] if r else max(1,detail.get('page',1)),zoom=r['zoom'] if r else 'width',theme=prefs.get('theme','light'),status=d['status'] if d and d['status'] in STATUSES else STATUSES[0],tracked=bool(row),bookmarks=bookmarks,token=TOKEN)
+    return dict(path=rel,title=rec.get('title',p.stem),author=rec.get('author',''),page=r['page'] if r else max(1,detail.get('page',1)),zoom=r['zoom'] if r else 'page',theme=prefs.get('theme','light'),status=d['status'] if d and d['status'] in STATUSES else STATUSES[0],tracked=bool(row),bookmarks=bookmarks,token=TOKEN)
 
 def reader_save(obj):
     if not isinstance(obj,dict): raise ValueError('Invalid data')
@@ -381,7 +381,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.3.4','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.3.5','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
