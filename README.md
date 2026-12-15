@@ -31,6 +31,10 @@ The book details editor changes title, author, publication year, publisher, lang
 
 Select text within a PDF page or EPUB/FB2 chapter, then choose Quote (Q), Note (N), a palette color or Copy (C). Quotes use a translucent fill, notes a colored underline. Close the note editor to save; Cancel discards the draft. The notebook combines quotes, notes and existing bookmarks with search and color filters. Annotations are stored in SQLite using text offsets and exact quotes, never screen coordinates or changes to the source files. A unique text match is used as a fallback; ambiguous or missing matches are not silently attached. Requires Chromium CSS Custom Highlights; scanned PDFs without a text layer cannot be annotated. Existing ebook bookmarks remain one per chapter. No cloud, publishing or translation integration is added.
 
+## Notebook and dashboard
+
+Bookmark comments can be added in both notebooks without naming the bookmark or changing its location. Comments are removed with their bookmark. Notebook dates display local time to the minute. Global notebook color filters use the same five swatches as the reader. Dashboard sections remember their expanded state in browser-local preferences. Edit metadata inside the existing book detail drawer; saving metadata does not discard an unsaved book note.
+
 ## Reader controls
 
 Click the reading surface to toggle the toolbar and centered navigation slider. The latter shows chapter, remaining pages in PDF (or remaining sections in reflowable formats), and position. Drag the slider or use arrow keys while focused to seek. Hidden controls retain the original thin progress line. In reading appearance settings, choose the side of reader panels (left or right); the shared browser-local preference applies to PDF and EPUB/FB2, including notebook and note editor. Selection menus remain anchored near selected text, aligned toward the preferred side. Native browser dialogs are unaffected. Text search in the reader has a submit action inside the input container.
