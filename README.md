@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.1.8**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.2.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -95,3 +95,12 @@ The PDF outline panel defaults to local recognition (no AI). Select **Распо
 
 ## Clear page-number mapping (5.1.8)
 For local and AI-generated printed contents, match any visible printed page number to its physical PDF page, not necessarily page 1/I. An explicit button confirms equal numbering. Roman controls are shown only when Roman page labels occur in the recognized contents. Existing unique PDF page labels are reused unless a manual anchor is supplied. The UI displays coverage and requires review; it does not guess the offset from a single screenshot or call AI again. A separate constant offset is used for each numbering style; irregular numbering still needs individual corrections.
+
+## Smart planning (5.2.0)
+
+The Plans → Автопланирование tab previews dates for unfinished one-off tasks with no date or, by explicit opt-in, overdue untimed tasks. Select a plan, date range (up to 364 days), weekdays and a daily minute budget. Existing dated sessions across all plans, including recurring occurrences, reserve capacity; days containing sessions of unknown duration are excluded. The plan deadline is a hard limit. Optional cycle rest weeks are excluded from new allocations only. The deterministic greedy allocator picks the least-loaded eligible day (earliest on ties); it does not enforce task order, split tasks or assign clock times. Unplaced tasks are reported; applying a partial preview is explicit. No data changes occur before Apply. Existing progress JSON and the revision-checked save path are reused; no schema migration or new dependency is required.
+
+Smart planning also has a PDF reading mode: choose an indexed PDF with a known page count, a physical page range, reading speed (pages/hour) and maximum session length. The allocator splits the range into consecutive sessions in chronological order using the remaining daily capacity, including other plans. Each task records its start and end page; opening it navigates to the start. The complete range must fit before any task can be created. Overlapping generated ranges in the same plan are rejected; changing the material, start page or recurrence in the normal task editor removes the stored end page. This mode does not estimate speed automatically, parse chapters or use printed page labels.
+
+## Learning statistics (5.2.0)
+Plans → Statistics (and a seven-day dashboard summary). Rolling 7/28/90/365-day reports and the current cycle/rest week or 52-week year when enabled. Shows completed dated occurrences, known planned minutes, planned minutes of checked occurrences, completed assigned PDF page ranges and a separate all-time count of undated finished tasks. Recurring series closure does not fabricate completion history; closed series include only explicitly checked dates. Reports follow the current schedule, not an immutable event history. Actual study minutes are entered manually as one daily total (1–1440), separate from planned durations; missing entries are unknown, not measured zero. Daily time is editable/removable and included in revision-checked preferences and JSON export/import (import merges dates, incoming value wins). No timer, automatic page-read measurement, AI, telemetry or external calls. Up to 3660 recorded days.

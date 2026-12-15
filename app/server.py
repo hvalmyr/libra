@@ -183,9 +183,21 @@ def clean_preferences(pp, items):
                 if not v or repeat=='none' or v<due or until and v>until:raise ValueError('Invalid occurrence date')
                 if repeat=='weekly' and (datetime.date.fromisoformat(v)-datetime.date.fromisoformat(due)).days%7:raise ValueError('Invalid weekly occurrence')
                 days.add(v)
-            clean.append(dict(id=tid,title=title2,material=material,due=due,done=t['done'],repeat=repeat,until=until,time=clock,minutes=minutes,unit=unit,lesson=lesson,completedDates=sorted(days)))
+            entry=dict(id=tid,title=title2,material=material,due=due,done=t['done'],repeat=repeat,until=until,time=clock,minutes=minutes,unit=unit,lesson=lesson,completedDates=sorted(days))
+            end_unit=t.get('endUnit')
+            if end_unit is not None:
+                if type(end_unit) is not int or type(unit) is not int or not 1<=unit<=end_unit<=100000 or not material or lesson or repeat!='none':raise ValueError('Invalid reading range')
+                entry['endUnit']=end_unit
+            clean.append(entry)
         result.append(dict(id=pid,title=title,goal=string(p.get('goal',''),2000),due=date(p.get('due','')),tasks=clean))
     out['plans']=result
+    study=pp.get('studyMinutes',{})
+    if not isinstance(study,dict) or len(study)>3660:raise ValueError('Invalid study history')
+    actual={}
+    for day,minutes in study.items():
+        if not date(day) or type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('Invalid actual study time')
+        actual[day]=minutes
+    out['studyMinutes']=actual
     return out
 
 COVER_CACHE=xdg('XDG_CACHE_HOME','.cache')/'library'/'covers-v1'
@@ -765,7 +777,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.8','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.2.0','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]

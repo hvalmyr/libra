@@ -89,3 +89,80 @@ assert.match(css,/\.cycle-modes\{[^}]*border:0/);
 assert.match(css,/\.calendar-day\[aria-pressed=true\]\{[^}]*background:var\(--active\)/);
 """
         subprocess.run(['node','-e',code],cwd=ROOT,check=True)
+
+    @unittest.skipUnless(shutil.which('node'),'node required for smart scheduler')
+    def test_smart_scheduler(self):
+        code=r"""const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('app/views.js','utf8');
+const a=source.indexOf('function smartSchedule('),b=source.indexOf('function renderReadingPlanner(',a);
+assert(a>=0&&b>a);
+vm.runInNewContext(source.slice(a,b)+`
+const t=(id,minutes,due='',extra={})=>({id,title:id,minutes,due,done:false,repeat:'none',time:'',...extra});
+const opts={planId:'p',start:'2027-01-04',end:'2027-01-10',now:'2027-01-04',days:[1,2,3,4,5],budget:60,skipRest:false,includeOverdue:true};
+const plans=[{id:'p',due:'2027-01-06',tasks:[t('a',30),t('b',30,'2027-01-01'),t('c',90),t('d',0),t('e',30,'2027-01-05'),t('f',20,'',{done:true}),t('g',10,'2027-01-01',{repeat:'daily',until:'2027-01-05'}),t('fixed-clock',10,'2027-01-01',{time:'09:00'})]},{id:'other',tasks:[t('fixed',50,'2027-01-04'),t('unknown',0,'2027-01-05')]}];
+const before=JSON.stringify(plans),r=smartSchedule(plans,opts);
+assert.equal(JSON.stringify(plans),before);
+assert.equal(r.changes.length,2);assert(r.changes.every(x=>x.day==='2027-01-06'));
+assert.equal(r.unplaced.length,2);assert.equal(r.blocked,1);
+assert(!smartSchedule(plans,{...opts,includeOverdue:false}).changes.some(x=>x.id==='b'));
+const rest=smartSchedule([{id:'p',tasks:[t('a',30)]}],{...opts,start:'2027-03-29',end:'2027-04-04',now:'2027-03-29',skipRest:true,cycle:{enabled:true,start:'2027-01-04'}});
+assert.equal(rest.changes.length,0);assert.equal(rest.restExcluded,5);
+const repeated=smartSchedule([{id:'p',tasks:[t('a',30),t('b',30)]}],opts);
+assert.equal(repeated.changes[0].day,'2027-01-04');assert.equal(repeated.changes[1].day,'2027-01-05');
+assert.throws(()=>smartSchedule(plans,{...opts,budget:0}));
+assert.throws(()=>smartSchedule(plans,{...opts,start:'2027-02-30'}));
+assert.throws(()=>smartSchedule(plans,{...opts,end:'2028-01-04'}));
+const book={material:'book',maxPages:100,first:1,last:45,pagesPerHour:30,sessionMinutes:40};
+const reading=readingSchedule([{id:'p',tasks:[]},{id:'other',tasks:[t('fixed',30,'2027-01-04')]}],opts,book);
+assert.equal(reading.remaining,0);assert.equal(reading.sessions[0].first,1);assert.equal(reading.sessions[0].last,15);assert.equal(reading.sessions.at(-1).last,45);
+for(let i=1;i<reading.sessions.length;i++){assert.equal(reading.sessions[i].first,reading.sessions[i-1].last+1);assert(reading.sessions[i].day>=reading.sessions[i-1].day)}
+assert.equal(readingSchedule([{id:'p',tasks:[]}],{...opts,end:opts.start},{...book,last:100}).remaining,70);
+assert.throws(()=>readingSchedule([{id:'p',tasks:[t('range',10,'',{material:'book',unit:5,endUnit:9})]}],opts,book));
+assert.throws(()=>readingSchedule([{id:'p',tasks:[]}],opts,{...book,last:101}));
+`,{assert});
+"""
+        subprocess.run(['node','-e',code],cwd=ROOT,check=True)
+
+    def test_reading_range_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env={**os.environ,'XDG_STATE_HOME':tmp,'PYTHONPATH':str(ROOT/'app')}
+            code=r"""import server
+task={'id':'t','title':'Read','material':'book','due':'2027-01-04','done':False,'unit':12,'endUnit':20}
+p={'id':'p','title':'Plan','goal':'','due':'','tasks':[task]}
+assert server.clean_preferences({'plans':[p]}, {})['plans'][0]['tasks'][0]['endUnit']==20
+for changes in ({'endUnit':11},{'endUnit':True},{'unit':0},{'material':''},{'repeat':'daily'},{'endUnit':100001}):
+    try:server.clean_preferences({'plans':[{**p,'tasks':[{**task,**changes}]}]}, {})
+    except ValueError:pass
+    else:raise AssertionError(changes)
+"""
+            subprocess.run([sys.executable,'-c',code],env=env,check=True)
+
+
+    @unittest.skipUnless(shutil.which('node'),'node required for study statistics')
+    def test_study_statistics(self):
+        code=r"""const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('app/views.js','utf8'),a=source.indexOf('function studyStatistics('),b=source.indexOf('let statsPeriod=',a);
+vm.runInNewContext(source.slice(a,b)+
+  "const p=[{id:'p',title:'Plan',tasks:[{id:'a',due:'2026-12-14',done:true,minutes:30,unit:1,endUnit:10},{id:'b',due:'2026-12-15',done:false,minutes:60},{id:'r',due:'2026-12-13',repeat:'daily',done:true,completedDates:['2026-12-14'],minutes:20},{id:'u',due:'',done:true,minutes:10},{id:'z',due:'2026-12-15',done:true,minutes:0}]}];"+
+  "const before=JSON.stringify(p),r=studyStatistics(p,{'2026-12-14':45},'2026-12-14','2026-12-15');"+
+  "assert.equal(JSON.stringify(p),before);assert.equal(r.total.planned,4);assert.equal(r.total.done,3);assert.equal(r.total.plannedMinutes,110);assert.equal(r.total.doneMinutes,50);assert.equal(r.total.actual,45);assert.equal(r.total.loggedDays,1);assert.equal(r.total.pages,10);assert.equal(r.total.unknown,1);assert.equal(r.total.undatedDone,1);assert.equal(r.days[1].actual,0);assert.equal(r.plans[0].done,3);assert.throws(()=>studyStatistics(p,{},'2026-02-30','2026-03-01'));",
+  {assert});
+"""
+        subprocess.run(['node','-e',code],cwd=ROOT,check=True)
+
+    def test_study_time_preferences(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env={**os.environ,'XDG_STATE_HOME':tmp,'PYTHONPATH':str(ROOT/'app')}
+            code=r"""import server,json
+assert server.clean_preferences({}, {})['studyMinutes']=={}
+log={'2026-12-14':45,'2026-12-15':120}
+assert server.clean_preferences({'studyMinutes':log},{})['studyMinutes']==log
+for bad in ([],None,{'2026-02-30':5},{'2026-12-15':True},{'2026-12-15':0},{'2026-12-15':1441},{'':10}):
+    try:server.clean_preferences({'studyMinutes':bad},{})
+    except ValueError:pass
+    else:raise AssertionError(bad)
+with server.connect() as c:rev=int(c.execute("SELECT value FROM settings WHERE key='revision'").fetchone()[0])
+server.store({'revision':rev,'preferences':{'studyMinutes':log}})
+with server.connect() as c:assert json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])['studyMinutes']==log
+"""
+            subprocess.run([sys.executable,'-c',code],env=env,check=True)
