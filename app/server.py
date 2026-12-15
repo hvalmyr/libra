@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 import argparse, csv, hashlib, json, os, secrets, sqlite3, subprocess, sys, time, uuid, shutil, tempfile, threading, re, datetime, zipfile, posixpath
 from urllib.parse import parse_qs, unquote
 from xml.etree import ElementTree as ET
@@ -7,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 from contextlib import contextmanager
 from indexer import scan, scan_folders
+from ebook import ebook_path, read_book, MAX_CHAPTERS
 
 def xdg(k, fallback):
     p=Path(os.environ.get(k,'') or Path.home()/fallback)
@@ -34,6 +36,8 @@ def connect():
         CREATE TABLE IF NOT EXISTS progress(id TEXT PRIMARY KEY,status TEXT,detail TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS reader_bookmarks(id TEXT NOT NULL,page INTEGER NOT NULL,label TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,page));
         CREATE TABLE IF NOT EXISTS reader_positions(id TEXT PRIMARY KEY,page INTEGER NOT NULL,zoom TEXT NOT NULL,updated INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS ebook_positions(id TEXT PRIMARY KEY,chapter INTEGER NOT NULL,offset REAL NOT NULL,progress REAL NOT NULL,updated INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
         yield c
@@ -90,8 +94,10 @@ def refresh():
 def load(c):
     data=[json.loads(r[0]) for r in c.execute('SELECT payload FROM items WHERE present=1 ORDER BY path')]
     positions={r['id']:r['page'] for r in c.execute('SELECT id,page FROM reader_positions')}
+    ebooks={r['id']:r['progress'] for r in c.execute('SELECT id,progress FROM ebook_positions')}
     for r in data:
         if r['id'] in positions: r['readerPage']=positions[r['id']]
+        if r['id'] in ebooks: r['ebookProgress']=ebooks[r['id']]
     fs=[json.loads(r[0]) for r in c.execute('SELECT payload FROM folders ORDER BY path')]
     # Use URL solely as an encoded path selector, never as direct filesystem access.
     from urllib.parse import quote
@@ -247,13 +253,13 @@ from urllib.parse import quote
 
 READER_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; frame-src chrome-extension: moz-extension:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
-def reader_file(rel):
+def reader_file(rel,ebook=False):
     if not isinstance(rel,str) or len(rel)>4096: raise ValueError('Некорректный путь')
     with connect() as c:
         f=c.execute('SELECT payload FROM folders WHERE path=?',(rel,)).fetchone()
         row=c.execute('SELECT id,payload,mtime,size FROM items WHERE path=? AND present=1',(rel,)).fetchone()
     root=base(); p=root/rel
-    if not f or p.suffix.lower()!='.pdf' or p.resolve()!=p or not p.is_file() or not any(p.is_relative_to(root/n) for n in ('Books','Courses')): raise ValueError('PDF отсутствует в индексе или недоступен. Обнови каталог.')
+    if not f or not (ebook_path(p) if ebook else p.suffix.lower()=='.pdf') or p.resolve()!=p or not p.is_file() or not any(p.is_relative_to(root/n) for n in ('Books','Courses')): raise ValueError('Книга отсутствует в индексе или недоступна. Обнови каталог.')
     if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'): raise ValueError('Диск D не подключён')
     if row:
         st=p.stat()
@@ -271,11 +277,14 @@ def reader_state(rel):
     rec=json.loads(row['payload']) if row else {}
     return dict(path=rel,title=rec.get('title',p.stem),author=rec.get('author',''),page=r['page'] if r else max(1,detail.get('page',1)),zoom=r['zoom'] if r else 'page',theme=prefs.get('theme','light'),status=d['status'] if d and d['status'] in STATUSES else STATUSES[0],tracked=bool(row),bookmarks=bookmarks,token=TOKEN)
 
+def valid_zoom(v):
+    return isinstance(v,str) and (v in ('width','page') or bool(re.fullmatch(r'[1-9][0-9]{1,2}',v)) and 10<=int(v)<=500)
+
 def reader_save(obj):
     if not isinstance(obj,dict): raise ValueError('Invalid data')
     rel=obj.get('path'); p,row=reader_file(rel); key=row['id'] if row else 'path:'+rel
     page,pages,zoom,action=[obj.get(k) for k in ('page','pages','zoom','action')]
-    if type(page) is not int or type(pages) is not int or not 1<=page<=pages<=100000 or zoom not in ('width','page','75','100','125','150','200') or action not in ('position','read','complete','start','status:unread','status:reading','status:done','status:paused'): raise ValueError('Invalid reader state')
+    if type(page) is not int or type(pages) is not int or not 1<=page<=pages<=100000 or not valid_zoom(zoom) or action not in ('position','read','complete','start','status:unread','status:reading','status:done','status:paused'): raise ValueError('Invalid reader state')
     with connect() as c:
         c.execute('BEGIN IMMEDIATE')
         c.execute('INSERT INTO reader_positions VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET page=excluded.page,zoom=excluded.zoom,updated=excluded.updated',(key,page,zoom,int(time.time()*1000)))
@@ -315,6 +324,76 @@ def reader_bookmark(obj):
             if c.execute('SELECT count(*) FROM reader_bookmarks WHERE id=?',(key,)).fetchone()[0]>=1000 and not c.execute('SELECT 1 FROM reader_bookmarks WHERE id=? AND page=?',(key,page)).fetchone():raise ValueError('Максимум 1000 закладок на документ')
             c.execute('INSERT INTO reader_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,page) DO UPDATE SET label=excluded.label',(key,page,label.strip(),int(time.time()*1000)))
         return {'bookmarks':[dict(x) for x in c.execute('SELECT page,label,created FROM reader_bookmarks WHERE id=? ORDER BY page',(key,))]}
+
+def ebook_state(rel):
+    p,row=reader_file(rel,ebook=True)
+    key=row['id'] if row else 'ebook-path:'+rel
+    book=read_book(p)
+    # Reject a file replaced while being parsed.
+    _,after=reader_file(rel,ebook=True)
+    if row!=after:raise ValueError('Книга изменилась. Обнови каталог.')
+    with connect() as c:
+        pos=c.execute('SELECT chapter,offset,progress FROM ebook_positions WHERE id=?',(key,)).fetchone()
+        progress=c.execute('SELECT status FROM progress WHERE id=?',(key,)).fetchone() if row else None
+        prefs=json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
+        marks=[dict(x) for x in c.execute('SELECT chapter,offset FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,)) if x['chapter']<len(book['chapters'])]
+    rec=json.loads(row['payload']) if row else {}
+    position=dict(pos) if pos and pos['chapter']<len(book['chapters']) else {'chapter':0,'offset':0,'progress':0}
+    return dict(path=rel,title=book['title'] or rec.get('title') or p.stem,author=book['author'] or rec.get('author',''),chapters=book['chapters'],position=position,bookmarks=marks,theme=prefs.get('theme','light'),status=progress['status'] if progress and progress['status'] in STATUSES else STATUSES[0],tracked=bool(row),token=TOKEN)
+
+def ebook_location(obj):
+    if not isinstance(obj,dict):raise ValueError('Invalid ebook position')
+    chapter,count,offset=obj.get('chapter'),obj.get('chapters'),obj.get('offset')
+    if type(chapter) is not int or type(count) is not int or not 0<=chapter<count<=MAX_CHAPTERS:raise ValueError('Invalid chapter')
+    if type(offset) not in (int,float) or not math.isfinite(offset) or not 0<=offset<=1:raise ValueError('Invalid offset')
+    rel=obj.get('path');_,row=reader_file(rel,ebook=True)
+    return rel,row,row['id'] if row else 'ebook-path:'+rel,chapter,float(offset)
+
+def confirm_ebook(c,rel,row,key):
+    if row:
+        actual=c.execute('SELECT path,mtime,size FROM items WHERE id=? AND present=1',(key,)).fetchone()
+        if not actual or (actual['path'],actual['mtime'],actual['size'])!=(rel,row['mtime'],row['size']):raise ValueError('Книга изменилась. Обнови каталог.')
+
+def ebook_save(obj):
+    rel,row,key,chapter,offset=ebook_location(obj)
+    progress=obj.get('progress');status=obj.get('status')
+    if type(progress) not in (int,float) or not math.isfinite(progress) or not 0<=progress<=100 or (status is not None and status not in STATUSES):raise ValueError('Invalid ebook progress')
+    now=int(time.time()*1000)
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
+        c.execute('INSERT INTO ebook_positions VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET chapter=excluded.chapter,offset=excluded.offset,progress=excluded.progress,updated=excluded.updated',(key,chapter,offset,progress,now))
+        if row:
+            old=c.execute('SELECT status,detail FROM progress WHERE id=?',(key,)).fetchone()
+            d=json.loads(old['detail']) if old else {}
+            status=status or (old['status'] if old and old['status'] in STATUSES else STATUSES[0])
+            d['opened']=now
+            c.execute('INSERT INTO progress VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,detail=excluded.detail',(key,status,encode(d)))
+            c.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
+    return {'ok':True,'status':status or STATUSES[0]}
+
+def ebook_bookmark(obj):
+    rel,row,key,chapter,offset=ebook_location(obj)
+    action=obj.get('action')
+    if action not in ('put','remove'):raise ValueError('Invalid bookmark action')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
+        if action=='remove':c.execute('DELETE FROM ebook_bookmarks WHERE id=? AND chapter=?',(key,chapter))
+        else:
+            c.execute('INSERT INTO ebook_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,chapter) DO UPDATE SET offset=excluded.offset',(key,chapter,offset,int(time.time()*1000)))
+        return {'bookmarks':[dict(x) for x in c.execute('SELECT chapter,offset FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,))]}
+
+def ebook_get(self):
+    u=urlparse(self.path);route=u.path
+    if route not in ('/ebook','/ebook/state','/ebook.mjs'):return False
+    if self.headers.get('Sec-Fetch-Site')=='cross-site':self.reply(403,{'error':'Forbidden'});return True
+    rel=parse_qs(u.query).get('path',[''])[0]
+    try:
+        if route=='/ebook.mjs':self.reply(200,(APP/'ebook.mjs').read_bytes(),'text/javascript');return True
+        if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
+        reader_file(rel,ebook=True)
+        self.reply(200,(APP/'ebook.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP)
+    except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
+    return True
 
 def reader_range(value,size):
     if value is None: return 0,size-1,200
@@ -381,14 +460,15 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.3.5','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.5.0','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
-                for r in c.execute("SELECT i.path,i.payload,r.page,r.updated FROM items i LEFT JOIN reader_positions r ON i.id=r.id WHERE i.present=1 AND lower(i.path) LIKE '%.pdf' ORDER BY coalesce(r.updated,0) DESC,i.path"):
-                    d=json.loads(r['payload']);data.append(dict(path=r['path'],title=d.get('title',Path(r['path']).stem),author=d.get('author',''),page=r['page']))
+                for r in c.execute("SELECT i.path,i.payload,r.page,e.chapter FROM items i LEFT JOIN reader_positions r ON i.id=r.id LEFT JOIN ebook_positions e ON i.id=e.id WHERE i.present=1 ORDER BY max(coalesce(r.updated,0),coalesce(e.updated,0)) DESC,i.path"):
+                    if not (r['path'].lower().endswith('.pdf') or ebook_path(r['path'])):continue
+                    d=json.loads(r['payload']);data.append(dict(path=r['path'],title=d.get('title',Path(r['path']).stem),author=d.get('author',''),page=r['page'],chapter=r['chapter']))
             return self.reply(200,data)
-        if reader_get(self): return
+        if ebook_get(self) or reader_get(self): return
         if self.path.startswith('/cover/'):
             try: result=cover_for(self.path.removeprefix('/cover/'))
             except (OSError,ValueError,KeyError,StopIteration,zipfile.BadZipFile,ET.ParseError,subprocess.TimeoutExpired): result=None
@@ -411,6 +491,8 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=8*1024*1024 or self.headers.get_content_type()!='application/json': raise ValueError('Invalid body')
             obj=json.loads(self.rfile.read(n))
+            if self.path=='/api/ebook-position': return self.reply(200,ebook_save(obj))
+            if self.path=='/api/ebook-bookmark': return self.reply(200,ebook_bookmark(obj))
             if self.path=='/api/reader-bookmark': return self.reply(200,reader_bookmark(obj))
             if self.path=='/api/reader-position': return self.reply(200,reader_save(obj))
             if self.path=='/api/card-update': return self.reply(200,card_update(obj))
