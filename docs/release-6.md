@@ -7,7 +7,7 @@ Target: Linux desktop, local browser UI, localhost only. Not a published stable 
 - [ ] Clean installation with a real official PDF.js generic distribution on a fresh Linux user account.
 - [ ] First-run terminal wizard, existing and empty library root, desktop menu launch.
 - [ ] Upgrade a real 5.4.1 installation and verify all existing reading data.
-- [ ] Verify backup/export and restore/import on a second machine with preserved book paths and mtimes.
+- [ ] Verify backup/export and restore/import on a second machine with preserved book paths, changed inode and verified matching content hash.
 - [ ] Verify relocation, missing books, file replacement, course identity limitations, restore failure and server-stop behavior.
 - [ ] Full CI; real PDF.js, Chromium, OCR, annotations, workspace, study tools and Yomitan smoke test.
 - [ ] Select project license with owner approval; review third-party notices and PDF.js distribution requirements.

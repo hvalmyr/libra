@@ -81,6 +81,8 @@ def install(repo,names,root=None,pdfjs=None):
         if p.exists() or p.is_symlink():raise ValueError('Existing installation or occupied path; use normal deploy or inspect first: '+str(p))
     source=pdfjs_source(pdfjs)
     if any(source==p or source.is_relative_to(p) or p.is_relative_to(source) for p in targets):raise ValueError('PDF.js source overlaps installation')
+    requested_root=Path(root).expanduser().resolve()
+    if requested_root==source or requested_root.is_relative_to(source):raise ValueError('Library must not be inside PDF.js distribution')
     root=root_path(root,create=True)
     payload={name:(repo/'app'/name).read_bytes() for name in names}
     launcher_data=(repo/'launcher.py').read_bytes()
@@ -92,7 +94,11 @@ def install(repo,names,root=None,pdfjs=None):
             path.parent.mkdir(parents=True,exist_ok=True)
             path.mkdir(mode=0o700);made.append(path)
         for name,data in payload.items():atomic(app/name,data)
-        shutil.copytree(source,app/'pdfjs')
+        (app/'pdfjs').mkdir(mode=0o700)
+        for name in ('build','web','cmaps','standard_fonts','wasm','iccs','image_decoders'):
+            if (source/name).is_dir():shutil.copytree(source/name,app/'pdfjs'/name)
+        for name in ('LICENSE','LICENSE.txt','NOTICE'):
+            if (source/name).is_file():shutil.copy2(source/name,app/'pdfjs'/name)
         conf={'base':str(root),'port':choose_port(),'instance':secrets.token_urlsafe(24)}
         atomic(cfg,json_bytes(conf))
         subprocess.run([sys.executable,str(app/'server.py'),'refresh'],cwd=app,check=True)
@@ -208,6 +214,32 @@ def stop(app,state,conf):
         elif port_busy(conf):raise ValueError('Unrelated service uses the library port')
     print('Library server stopped')
 
+SIGNATURE_TABLES=('generated_outlines','outline_drafts','reader_regions','ocr_pages','reading_pace','study_entries','pdf_ink')
+
+def indexed_signatures(c):
+    result={}
+    for ident,legacy,content_hash,mtime,size in c.execute('SELECT id,legacy,hash,mtime,size FROM items WHERE present=1 AND hash IS NOT NULL'):
+        m=re.fullmatch(r'b:(\d+):(\d+)',legacy)
+        if m and type(mtime) is int and type(size) is int and int(m[2])==size and re.fullmatch(r'[0-9a-f]{64}',content_hash):
+            result[ident]=(content_hash,'stat:'+m[1]+':'+str(size)+':'+str(mtime))
+    return result
+
+def rebind_signatures(db,old):
+    # The indexer's refresh retained an ID only after matching the file's SHA-256.
+    # Only migrate the exact previously indexed signature. Never infer identity for
+    # folder-only files or stale versions; conflicting rows abort staging.
+    with contextlib.closing(sqlite3.connect(db)) as c:
+        with c:
+            c.execute('BEGIN IMMEDIATE')
+            new=indexed_signatures(c);count=0
+            for ident,(digest,before) in old.items():
+                target=new.get(ident)
+                if not target or target[0]!=digest or target[1]==before:continue
+                for table in SIGNATURE_TABLES:
+                    c.execute('UPDATE '+table+' SET signature=? WHERE book=? AND signature=?',(target[1],ident,before))
+                    count+=c.execute('SELECT changes()').fetchone()[0]
+            return count
+
 def refresh_staged(app,db,root):
     code="import server,sys;from pathlib import Path;server.DB=Path(sys.argv[1]);server.base=lambda:Path(sys.argv[2]);server.refresh()"
     subprocess.run([sys.executable,'-c',code,str(db),str(root)],cwd=app,check=True)
@@ -224,12 +256,16 @@ def replace_data(app,state,cfg,source=None,new_root=None):
             else:snapshot(db,staged)
             with contextlib.closing(readonly(prior)) as old,contextlib.closing(readonly(staged)) as candidate:
                 if schema(old)!=schema(candidate):raise ValueError('Database schema mismatch; restore into a matching Libra installation')
+                signatures=indexed_signatures(candidate)
             refresh_staged(app,staged,root)
+            rebound=rebind_signatures(staged,signatures)
             with contextlib.closing(readonly(staged)) as candidate:check_db(candidate)
+            print('Rebound signature-bound records:',rebound)
             backup_dir=state/'backups';backup_dir.mkdir(mode=0o700,exist_ok=True)
             name='before-restore-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.libra.zip'
             export_archive(state,backup_dir/name)
             old_config=cfg.read_bytes()
+            atomic(backup_dir/(name+'.config.json'),old_config)
             try:
                 with contextlib.closing(readonly(staged)) as src,contextlib.closing(sqlite3.connect(db)) as dst:src.backup(dst);check_db(dst)
                 atomic(cfg,json_bytes({**conf,'base':str(root)}))

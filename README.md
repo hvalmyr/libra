@@ -21,7 +21,7 @@ Add ~/.local/bin to PATH if needed. The desktop entry launches the existing loca
     library --backup ~/libra-backup.libra.zip
     library --export ~/libra-transfer.libra.zip
 
-Both commands create the same portable, private, unencrypted archive: a consistent SQLite snapshot and a manifest with version, size and SHA-256. No book contents, PDF.js, tokens, configuration or browser localStorage are included. Keep book files separately, preserving relative paths and modification times. Backups contain personal notes and should be kept securely. Export can run while the app is open; it includes committed data only.
+Both commands create the same portable, private, unencrypted archive: a consistent SQLite snapshot and a manifest with version, size and SHA-256. No book contents, PDF.js, tokens, configuration or browser localStorage are included. Keep book files separately, preserving relative paths. For indexed books, a content-hash match safely rebinds the previous indexed file signature after a copy to a new disk; preserving modification times remains useful for other data. Backups contain personal notes and should be kept securely. Export can run while the app is open; it includes committed data only.
 
 Close all reader/browser tabs before destructive maintenance:
 
@@ -31,7 +31,7 @@ Close all reader/browser tabs before destructive maintenance:
     library --relocate /path/to/library
     library
 
-Restore/import replaces all user data rather than merging; version and schema must match. It validates the archive and reindexes a staged database against the selected root, creates an automatic pre-restore backup, and rolls back on reported errors. Only trusted, self-created archives should be imported; the checksum is not an authenticity signature. Existing books are never moved by Libra. Relocation assumes Books and Courses have already been copied or moved to the new root; signature-bound data requires preserved file timestamps, and course directory identities may differ across filesystems. Browser-local appearance settings and open tabs are not backed up. See docs/release-6.md for release gates.
+Restore/import replaces all user data rather than merging; version and schema must match. It validates the archive and reindexes a staged database against the selected root, creates an automatic pre-restore backup, and rolls back on reported errors. Only trusted, self-created archives should be imported; the checksum is not an authenticity signature. Existing books are never moved by Libra. Relocation assumes Books and Courses have already been copied or moved to the new root; signature-bound records are rebound only for identical indexed file hashes and exact previous indexed signatures. Folder-only file identities, stale file signatures and course directory identities may not transfer automatically. The pre-restore archive has a separate local config sidecar for recovery. A process or power interruption between database replacement and config write may require manually restoring this backup and its library root. Browser-local appearance settings and open tabs are not backed up. See docs/release-6.md for release gates.
 
 ## Existing installation
 

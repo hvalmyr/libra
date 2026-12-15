@@ -1,0 +1,88 @@
+import json, os, pathlib, shutil, sqlite3, subprocess, sys, tempfile, unittest, zipfile
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+
+class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home=pathlib.Path(self.temp.name)
+        self.env={**os.environ,'HOME':str(self.home),'XDG_DATA_HOME':str(self.home/'data'),'XDG_STATE_HOME':str(self.home/'state'),'XDG_CONFIG_HOME':str(self.home/'config')}
+        self.root=self.home/'Library';(self.root/'Books').mkdir(parents=True)
+        self.book=self.root/'Books/book.pdf';self.book.write_bytes(b'%PDF-1.4 fixture')
+        self.pdfjs=self.home/'pdfjs-dist'
+        for name in ('build/pdf.mjs','build/pdf.worker.mjs','web/pdf_viewer.css'):
+            p=self.pdfjs/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('fixture')
+        self.app=self.home/'data/library';self.state=self.home/'state/library'
+        self.db=self.state/'library.sqlite3';self.cfg=self.home/'config/library/config.json'
+        self.launcher=self.home/'.local/bin/library'
+    def run_cmd(self,*args,ok=True,**kw):
+        r=subprocess.run([sys.executable,*map(str,args)],env=self.env,capture_output=True,text=True,**kw)
+        if ok:self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        else:self.assertNotEqual(r.returncode,0,r.stdout+r.stderr)
+        return r
+    def install(self):
+        self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs)
+    def cli(self,*args,**kw):
+        return self.run_cmd(self.launcher,*args,**kw)
+    def seed(self):
+        st=self.book.stat();sig=f'stat:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}'
+        with sqlite3.connect(self.db) as c:
+            ident=c.execute('SELECT id FROM items WHERE path=?',('Books/book.pdf',)).fetchone()[0]
+            c.execute('INSERT INTO progress VALUES(?,?,?)',(ident,'В процессе','{}'))
+            c.execute('INSERT INTO generated_outlines VALUES(?,?,?,?)',(ident,sig,10,'[{"title":"Chapter","page":2,"level":0}]'))
+            c.execute('INSERT INTO pdf_ink VALUES(?,?,?,?,?,?,?,?)',(ident,sig,2,'12345678-1234-1234-1234-123456789abc','#2255bb',.004,'[[0.1,0.2],[0.3,0.4]]',1))
+        return ident,sig
+    def test_clean_install_and_update_compatibility(self):
+        self.install()
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+        self.assertTrue((self.root/'Courses').is_dir())
+        self.assertTrue(os.access(self.launcher,os.X_OK))
+        self.assertEqual(json.loads(self.cfg.read_text())['base'],str(self.root))
+        self.assertEqual(json.loads((self.state/'git-deployment.json').read_text())['version'],(ROOT/'VERSION').read_text().strip())
+        self.cli('--desktop')
+        self.assertTrue((self.home/'data/applications/libra-local.desktop').is_file())
+        self.run_cmd(ROOT/'deploy.py')
+        self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+    def test_invalid_pdfjs_leaves_installation_absent(self):
+        (self.pdfjs/'build/pdf.mjs').unlink()
+        self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
+        self.assertFalse(self.app.exists());self.assertFalse(self.state.exists())
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+    def test_restore_copies_and_rebinds_verified_content(self):
+        self.install();ident,old_sig=self.seed()
+        archive=self.home/'transfer.libra.zip'
+        self.cli('--export',archive)
+        self.assertEqual(archive.stat().st_mode&0o777,0o600)
+        self.cli('--backup',archive,ok=False)
+        with zipfile.ZipFile(archive) as z:self.assertEqual(set(z.namelist()),{'manifest.json','library.sqlite3'})
+        dest=self.home/'Other';shutil.copytree(self.root,dest)
+        with sqlite3.connect(self.db) as c:c.execute('DELETE FROM generated_outlines');c.execute('DELETE FROM pdf_ink');c.execute('DELETE FROM progress')
+        self.cli('--import',archive,'--library-root',dest,ok=False)
+        self.cli('--import',archive,'--library-root',dest,'--yes')
+        st=(dest/'Books/book.pdf').stat();new_sig=f'stat:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}'
+        self.assertNotEqual(old_sig,new_sig)
+        self.assertEqual(json.loads(self.cfg.read_text())['base'],str(dest))
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute('SELECT id FROM items WHERE present=1').fetchone()[0],ident)
+            self.assertEqual(c.execute('SELECT signature FROM generated_outlines').fetchone()[0],new_sig)
+            self.assertEqual(c.execute('SELECT signature FROM pdf_ink').fetchone()[0],new_sig)
+            self.assertEqual(c.execute('SELECT status FROM progress').fetchone()[0],'В процессе')
+        self.assertTrue(list((self.state/'backups').glob('before-restore-*.libra.zip')))
+        self.assertEqual(self.book.read_bytes(),(dest/'Books/book.pdf').read_bytes())
+        self.cli('--relocate',self.root)
+        with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT signature FROM pdf_ink').fetchone()[0],old_sig)
+    def test_corruption_and_active_server_lock_refused(self):
+        import fcntl
+        self.install();self.seed();archive=self.home/'backup.zip';self.cli('--backup',archive)
+        config=self.cfg.read_bytes()
+        with zipfile.ZipFile(archive) as src:
+            manifest=src.read('manifest.json');data=src.read('library.sqlite3')
+        bad=self.home/'bad.zip'
+        with zipfile.ZipFile(bad,'w') as z:z.writestr('manifest.json',manifest);z.writestr('library.sqlite3',data[:-1]+bytes([data[-1]^1]))
+        self.cli('--restore',bad,'--yes',ok=False)
+        with (self.state/'serve.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            self.cli('--restore',archive,'--yes',ok=False)
+        self.assertEqual(self.cfg.read_bytes(),config)
+        with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT count(*) FROM pdf_ink').fetchone()[0],1)
