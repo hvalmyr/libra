@@ -17,18 +17,37 @@ SOURCES={
 }
 def run(*args,**kwargs):
     subprocess.run([str(x) for x in args],check=True,**kwargs)
-def install(engine):
+def git_output(source,*args):
+    return subprocess.check_output(["git","-C",str(source),*args],text=True).strip()
+
+def prepare_source(source,url,sha,recover_empty=False):
+    source.parent.mkdir(parents=True,exist_ok=True)
+    if not source.exists():
+        # A normal clone populates the index and worktree before the dirty check.
+        run("git","clone",url,source)
+    if git_output(source,"remote","get-url","origin")!=url:
+        raise RuntimeError("Unexpected source origin")
+    if git_output(source,"status","--porcelain"):
+        # Recover only a completely empty no-checkout clone and only when
+        # explicitly requested. Never reset a populated or modified tree.
+        empty=not git_output(source,"ls-files") and all(p.name==".git" for p in source.iterdir())
+        if not (recover_empty and empty):
+            raise RuntimeError("Source checkout contains local changes")
+        run("git","-C",source,"checkout","--detach","HEAD")
+        if git_output(source,"status","--porcelain"):
+            raise RuntimeError("Recovered source is not clean")
+    if subprocess.run(["git","-C",str(source),"cat-file","-e",sha+"^{commit}"],
+                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+        run("git","-C",source,"fetch","origin",sha)
+    run("git","-C",source,"checkout","--detach",sha)
+    if git_output(source,"rev-parse","HEAD")!=sha or git_output(source,"status","--porcelain"):
+        raise RuntimeError("Source checkout verification failed")
+
+def install(engine,recover_empty=False):
     source=HOME/"src"/engine;env=HOME/"venvs"/engine;marker=HOME/"installed"/engine
     url,sha=SOURCES[engine]
     marker.unlink(missing_ok=True)
-    source.parent.mkdir(parents=True,exist_ok=True)
-    if not source.exists():run("git","clone","--no-checkout",url,source)
-    if subprocess.check_output(["git","-C",str(source),"remote","get-url","origin"],text=True).strip()!=url:
-        raise RuntimeError("Unexpected source origin")
-    if subprocess.check_output(["git","-C",str(source),"status","--porcelain"],text=True).strip():
-        raise RuntimeError("Source checkout contains local changes")
-    run("git","-C",source,"fetch","origin",sha)
-    run("git","-C",source,"checkout","--detach",sha)
+    prepare_source(source,url,sha,recover_empty)
     venv.EnvBuilder(with_pip=True).create(env)
     python=env/"bin/python"
     pip=[python,"-m","pip","install"]
@@ -45,6 +64,7 @@ def main():
     p.add_argument("--engine",choices=tuple(SOURCES),action="append")
     p.add_argument("--all",action="store_true")
     p.add_argument("--allow-unverified-license",action="store_true",help="Explicitly allow experimental Chapter Segmentation installation")
+    p.add_argument("--recover-empty-clone",action="store_true",help="Restore only completely empty clones left by the old installer")
     a=p.parse_args()
     if sys.version_info[:2]!=(3,12):p.error("Use Python 3.12")
     if not shutil.which("git"):p.error("Install git first")
@@ -55,7 +75,7 @@ def main():
     print("Network required. This installs third-party code in separate venvs; no books are opened.",flush=True)
     failed=[]
     for e in dict.fromkeys(engines):
-        try:install(e);print(e,"installed (models not checked)",flush=True)
+        try:install(e,a.recover_empty_clone);print(e,"installed (models not checked)",flush=True)
         except (OSError,RuntimeError,subprocess.CalledProcessError) as exc:failed.append(e);print(e,str(exc),file=sys.stderr)
     print("Prepare OCR language packages and model caches using public test data before disabling network.")
     return int(bool(failed))
