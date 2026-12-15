@@ -77,3 +77,32 @@ svg{width:15px;height:15px}
 .sidebar-hidden .sidebar:not(.open) .navbutton>span:first-child{width:18px;height:18px;display:grid!important;place-items:center;line-height:0}
 .sidebar-hidden .sidebar:not(.open) .sidefoot{justify-items:center}
 @media(max-width:650px){.sidebar:not(.open){padding-inline:6px;scrollbar-gutter:auto}.sidebar:not(.open) .navbutton{width:34px;height:34px;min-height:34px;min-width:34px;padding:0;justify-content:center;align-items:center;margin-inline:auto;border-radius:6px}.sidebar:not(.open) .navbutton .label{display:none}.sidebar:not(.open) .sidefoot{justify-items:center}.sidebar:not(.open) .navbutton>span:first-child{width:18px;height:18px;display:grid!important;place-items:center;line-height:0}}
+
+/* 4.6.1: centered dashboard and smooth, stable navigation rail. */
+.workspace:has(> .dashboard){max-width:972px}
+.dashboard{width:100%;max-width:none}
+.workspace{grid-column:2}
+.shell.sidebar-motion{transition:grid-template-columns 220ms cubic-bezier(.2,.7,.25,1)}
+.shell .sidebar{min-width:0;overflow-x:hidden;scrollbar-gutter:auto}
+.shell .sidebar .navbutton{position:relative;overflow:hidden;height:34px;min-height:34px;align-items:center}
+.shell .sidebar .navbutton>.label{display:block!important;position:absolute;left:38px;right:7px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none;opacity:1}
+.shell.sidebar-motion .sidebar .navbutton>.label{transition:opacity 140ms ease}
+@media(min-width:651px){
+ .shell .sidebar{padding:24px 12px 12px;gap:24px}
+ .shell.sidebar-motion .sidebar{transition:padding-inline 220ms cubic-bezier(.2,.7,.25,1)}
+ .shell.sidebar-hidden .sidebar{padding-inline:6px}
+ .shell:not(.sidebar-hidden) .sidebar .navbutton{justify-content:flex-start;padding:0 7px}
+ .shell.sidebar-hidden .sidebar .navbutton>.label{opacity:0}
+ .shell.sidebar-motion:not(.sidebar-hidden) .sidebar .navbutton>.label{transition-delay:60ms}
+}
+@media(max-width:650px){
+ .shell .sidebar{position:fixed;z-index:5;inset:0 auto 0 0;width:48px;padding:20px 6px;gap:25px;box-shadow:none}
+ .shell .sidebar.open{width:208px;padding:20px 12px;box-shadow:var(--shadow)}
+ .shell.sidebar-motion .sidebar{transition:width 220ms cubic-bezier(.2,.7,.25,1),padding-inline 220ms cubic-bezier(.2,.7,.25,1),box-shadow 220ms ease}
+ .shell .sidebar.open .navbutton{justify-content:flex-start;padding:0 7px}
+ .shell .sidebar:not(.open) .navbutton>.label{opacity:0}
+ .shell.sidebar-motion .sidebar.open .navbutton>.label{transition-delay:60ms}
+}
+@media(prefers-reduced-motion:reduce){
+ .shell.sidebar-motion,.shell.sidebar-motion .sidebar,.shell.sidebar-motion .sidebar .navbutton>.label{transition:none!important}
+}
