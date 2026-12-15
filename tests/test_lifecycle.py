@@ -116,16 +116,18 @@ class Lifecycle(unittest.TestCase):
         self.run_cmd(release/'deploy.py')
         self.cli('--update',ok=False)
 
-    def test_rc1_archive_compatible_with_rc2(self):
+    def test_earlier_rc_archives_compatible_with_current(self):
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        old=json.loads(current);old['version']='6.0.0-rc.1';receipt.write_text(json.dumps(old))
-        archive=self.home/'rc1.zip';self.cli('--backup',archive)
-        receipt.write_text(current)
-        with sqlite3.connect(self.db) as c:c.execute('DELETE FROM pdf_ink')
-        self.cli('--restore',archive,'--yes')
-        with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT count(*) FROM pdf_ink').fetchone()[0],1)
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3'):
+            with self.subTest(prior=prior):
+                old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
+                archive=self.home/(prior+'.zip');self.cli('--backup',archive)
+                receipt.write_text(current)
+                with sqlite3.connect(self.db) as c:c.execute('DELETE FROM pdf_ink')
+                self.cli('--restore',archive,'--yes')
+                with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT count(*) FROM pdf_ink').fetchone()[0],1)
 
 
     def test_graphical_operations_headless(self):

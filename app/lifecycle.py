@@ -167,8 +167,11 @@ def unpack(source,dst,expected_version):
         if meta.file_size>16384 or data.file_size<=0 or data.file_size>MAX_DB or any(i.compress_type!=zipfile.ZIP_STORED for i in infos):raise ValueError('Unsupported archive size or compression')
         manifest=json.loads(z.read(meta))
         compatible={expected_version}
-        if expected_version in ('6.0.0-rc.2','6.0.0-rc.3'):compatible.add('6.0.0-rc.1')
-        if expected_version=='6.0.0-rc.3':compatible.add('6.0.0-rc.2')
+        compatible.update({
+            '6.0.0-rc.2': {'6.0.0-rc.1'},
+            '6.0.0-rc.3': {'6.0.0-rc.1','6.0.0-rc.2'},
+            '6.0.0-rc.4': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3'},
+        }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
         if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')
         with z.open(data) as src,dst.open('xb') as out:shutil.copyfileobj(src,out,1024*1024)

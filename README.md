@@ -2,7 +2,7 @@
 
 Local-first personal library for Linux. Python standard-library server, SQLite, browser interface, local PDF.js reader and learning planner.
 
-## Clean installation — 6.0.0-rc.3
+## Clean installation — 6.0.0-rc.4
 
 Linux, Python 3, Chromium-compatible browser, xdg-utils, and a locally unpacked official generic PDF.js distribution. Libra does not download dependencies automatically.
 
@@ -14,18 +14,18 @@ The terminal setup wizard asks for the library root and PDF.js directory. A grap
     ~/.local/bin/library
     library --desktop
 
-Add ~/.local/bin to PATH if needed. The desktop entry launches the existing local browser interface, not a native GUI wrapper. Clean install refuses occupied application/config/state/launcher paths. Existing installations must use the upgrade path below.
+Add ~/.local/bin to PATH if needed. The desktop entry and plain `library` launch the existing interface in a separate Chromium app-mode window (no address bar or browser tab strip). `library --browser` explicitly opens the default browser instead; `library --refresh --browser` refreshes the index before opening it. The launcher prefers a supported Chromium-family default browser and otherwise selects an installed supported Chromium executable. It uses the browser's regular profile, not a new isolated profile. If the selected browser differs from the previous one, browser-local preferences and extensions may differ; SQLite data stays unchanged. No browser is downloaded or sandbox protections disabled. Browser startup diagnostics are in `$XDG_STATE_HOME/library/desktop.log` (default `~/.local/state/library/desktop.log`). Closing the window does not stop the local server; `library --stop` is available. App mode is not a native binary or bundled browser. Real desktop behavior, window grouping and Yomitan still require verification. Clean install refuses occupied application/config/state/launcher paths. Existing installations must use the upgrade path below.
 
 ## Backup, export and relocation
 
-Settings → Data and backups displays the library root and opens local system dialogs for backup, restore, export, import and relocation. These use the same validated lifecycle operations as the CLI. They require Python Tk and a desktop session. Backup/export writes to a user-selected new archive; existing files are not overwritten. For restore/import or relocation, close all Libra browser tabs and explicitly confirm in the independent desktop dialog; it preflights the archive before stopping the server, performs offline maintenance and offers to reopen Libra. A failed operation is reported in the dialog. The browser does not submit arbitrary filesystem paths or shutdown requests. The older progress JSON controls remain separate. The desktop tool can also be started using library --data-dialog backup (or restore, export, import, relocate).
+Settings → Data and backups displays the library root and opens local system dialogs for backup, restore, export, import and relocation. These use the same validated lifecycle operations as the CLI. They require Python Tk and a desktop session. Backup/export writes to a user-selected new archive; existing files are not overwritten. For restore/import or relocation, close all Libra windows and browser tabs and explicitly confirm in the independent desktop dialog; it preflights the archive before stopping the server, performs offline maintenance and offers to reopen Libra. A failed operation is reported in the dialog. The browser does not submit arbitrary filesystem paths or shutdown requests. The older progress JSON controls remain separate. The desktop tool can also be started using library --data-dialog backup (or restore, export, import, relocate).
 
     library --backup ~/libra-backup.libra.zip
     library --export ~/libra-transfer.libra.zip
 
 Both commands create the same portable, private, unencrypted archive: a consistent SQLite snapshot and a manifest with version, size and SHA-256. No book contents, PDF.js, tokens, configuration or browser localStorage are included. Keep book files separately, preserving relative paths. For indexed books, a content-hash match safely rebinds the previous indexed file signature after a copy to a new disk; preserving modification times remains useful for other data. Backups contain personal notes and should be kept securely. Export can run while the app is open; it includes committed data only.
 
-Close all reader/browser tabs before destructive maintenance:
+Close all Libra windows and reader/browser tabs before destructive maintenance:
 
     library --stop
     library --restore ~/libra-backup.libra.zip --yes
@@ -58,9 +58,9 @@ After the one-time deployment of 4.3.3, update and open the application with:
 library --update
 ```
 
-This requires a clean checkout of `main` and the official `hvalmyr/libra` origin. It fetches and fast-forwards only, then deploys. Close old browser tabs before updating. If deployment fails, the checkout stays updated and you can retry after resolving the reported issue. Manual `git pull --ff-only && python3 deploy.py` remains supported.
+This requires a clean checkout of `main` and the official `hvalmyr/libra` origin. It fetches and fast-forwards only, then deploys. Close old Libra windows and browser tabs before updating. If deployment fails, the checkout stays updated and you can retry after resolving the reported issue. Manual `git pull --ff-only && python3 deploy.py` remains supported.
 
-Close the app's old browser tabs before deployment. `deploy.py` checks the installed code, takes a consistent SQLite backup, stops only the existing Library server, and copies tracked application files into XDG_DATA_HOME (default `~/.local/share/library`). It installs the tracked launcher at `~/.local/bin/library` and records the checkout location in the deployment receipt. Modified launchers are rejected rather than overwritten. User data and PDF.js are never committed. Unmodified installations of 4.3.1 and 4.3.2 can be adopted; the existing launcher must match the known source or be absent.
+Close the app's old windows and browser tabs before deployment. `deploy.py` checks the installed code, takes a consistent SQLite backup, stops only the existing Library server, and copies tracked application files into XDG_DATA_HOME (default `~/.local/share/library`). It installs the tracked launcher at `~/.local/bin/library` and records the checkout location in the deployment receipt. Modified launchers are rejected rather than overwritten. User data and PDF.js are never committed. Unmodified installations of 4.3.1 and 4.3.2 can be adopted; the existing launcher must match the known source or be absent.
 
 ## Optional cycle calendar (5.1.1)
 
@@ -102,7 +102,7 @@ Click the reading surface to toggle the toolbar and centered navigation slider. 
 
 PDF uses local PDF.js. EPUB (XML/XHTML spine), FB2 and single-file FB2.ZIP use a separate reflowable, selectable-text reader without additional runtime dependencies. Use the toolbar minus/plus and the center reset button to change PDF scale or text size. EPUB/FB2 supports four themes, fonts, line spacing, column width, chapter navigation, text search, multiple bookmarks per chapter and saved reading position. The parser renders a restricted reading tree, not original publication HTML/CSS; scripts, external resources, SVG, DRM and arbitrary publication styling are unsupported. Raster illustrations are bounded; search results navigate to chapters. Reflow position is stored as chapter and scroll fraction, and progress is estimated by chapter text lengths rather than PDF page numbers.
 
-Upgrading from a recorded 4.3.x deployment adds the new reader files and tables. The backup/rollback path preserves the prior code and database. Close old browser tabs before updating.
+Upgrading from a recorded 4.3.x deployment adds the new reader files and tables. The backup/rollback path preserves the prior code and database. Close old Libra windows and browser tabs before updating.
 
 ## Layout
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse,fcntl,json,os,subprocess,sys,time,urllib.request
+import argparse,fcntl,json,os,shutil,subprocess,sys,time,urllib.request
 from pathlib import Path
 
 def xdg(k,f):
@@ -38,6 +38,45 @@ def update(state):
             raise SystemExit("Unexpected checkout revision; deployment cancelled.")
         subprocess.run([sys.executable, str(repo / "deploy.py")], cwd=repo, check=True)
 
+# Prefer the user's Chromium-family default to keep its existing profile,
+# localStorage and extensions. Never use a private/new profile or disable sandboxing.
+BROWSERS = {
+    'chromium.desktop': ('chromium', 'chromium-browser'),
+    'chromium-browser.desktop': ('chromium-browser', 'chromium'),
+    'google-chrome.desktop': ('google-chrome', 'google-chrome-stable'),
+    'google-chrome-stable.desktop': ('google-chrome-stable', 'google-chrome'),
+    'brave-browser.desktop': ('brave-browser', 'brave-browser-stable', 'brave'),
+    'com.brave.Browser.desktop': ('brave-browser', 'brave-browser-stable', 'brave'),
+    'microsoft-edge.desktop': ('microsoft-edge', 'microsoft-edge-stable'),
+    'vivaldi-stable.desktop': ('vivaldi-stable', 'vivaldi'),
+}
+FALLBACK_BROWSERS = ('chromium', 'chromium-browser', 'google-chrome',
+                     'google-chrome-stable', 'brave-browser', 'brave-browser-stable',
+                     'brave', 'microsoft-edge', 'microsoft-edge-stable',
+                     'vivaldi-stable', 'vivaldi')
+
+def window_command(url):
+    try:
+        default = subprocess.check_output(
+            ['xdg-settings', 'get', 'default-web-browser'],
+            text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
+    except (OSError, subprocess.SubprocessError):
+        default = ''
+    # Only use known executable names; never execute arbitrary desktop entry contents.
+    for name in dict.fromkeys((*BROWSERS.get(default, ()), *FALLBACK_BROWSERS)):
+        executable = shutil.which(name)
+        if executable:
+            return [executable, '--app='+url]
+    raise SystemExit('No supported Chromium browser found. Install Chromium or use library --browser.')
+
+def open_interface(command, state):
+    try:
+        with (state/'desktop.log').open('a') as log:
+            subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                             stdout=log, stderr=log, start_new_session=True)
+    except OSError as exc:
+        raise SystemExit('Cannot launch Libra: '+str(exc)) from exc
+
 def main():
     if len(sys.argv)>1 and sys.argv[1]=='--data-dialog':
         app=xdg('XDG_DATA_HOME','.local/share')/'library'
@@ -45,7 +84,8 @@ def main():
     if len(sys.argv)>1 and sys.argv[1] in ('--backup','--export','--restore','--import','--relocate','--stop','--desktop'):
         app=xdg('XDG_DATA_HOME','.local/share')/'library'
         os.execv(sys.executable,[sys.executable,str(app/'lifecycle.py'),*sys.argv[1:]])
-    p=argparse.ArgumentParser();g=p.add_mutually_exclusive_group();g.add_argument('--refresh',action='store_true');g.add_argument('--legacy',action='store_true');g.add_argument('--update',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser();g=p.add_mutually_exclusive_group();g.add_argument('--refresh',action='store_true');g.add_argument('--legacy',action='store_true');g.add_argument('--update',action='store_true');p.add_argument('--browser',action='store_true',help='Open in the default browser instead of a separate app window');a=p.parse_args()
+    if a.browser and (a.legacy or a.update):p.error('--browser is only supported with normal launch or --refresh')
     app=xdg('XDG_DATA_HOME','.local/share')/'library';state=xdg('XDG_STATE_HOME','.local/state')/'library';cfg=json.loads((xdg('XDG_CONFIG_HOME','.config')/'library/config.json').read_text());url=f'http://127.0.0.1:{cfg["port"]}/';state.mkdir(parents=True,exist_ok=True)
     if a.update:
         try:
@@ -53,8 +93,8 @@ def main():
         except (OSError, subprocess.CalledProcessError) as exc:
             raise SystemExit(f"Update failed: {exc}. Resolve the error and retry; no reset was performed.")
         os.execv(sys.executable,[sys.executable,str(Path.home()/".local/bin/library")])
-    def launch(target): subprocess.Popen(['xdg-open',str(target)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-    if a.legacy: launch(Path.home()/'Library.html');return
+    if a.legacy: open_interface(['xdg-open',str(Path.home()/'Library.html')],state);return
+    command=['xdg-open',url] if a.browser else window_command(url)
     def healthy():
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url+'health',timeout=.5) as r: v=json.load(r)
@@ -73,5 +113,5 @@ def main():
             if not healthy():
                 if proc.poll() is None:proc.terminate()
                 sys.exit('Library server failed; see '+str(state/'server.log'))
-    launch(url)
+    open_interface(command,state)
 if __name__=='__main__':main()

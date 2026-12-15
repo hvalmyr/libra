@@ -1,6 +1,6 @@
 # Libra 6.0 release candidate
 
-Target: Linux desktop, local browser UI, localhost only. Not a published stable release.
+Target: Linux desktop, Chromium app-mode window (browser fallback), localhost only. Not a published stable release.
 
 ## Release gates
 
@@ -25,3 +25,7 @@ The bundle tests use synthetic PDF.js files and a synthetic license fixture. The
 ## RC3 data-management UI
 
 Settings can launch fixed-action local desktop dialogs for backup/export, restore/import and relocation. Native file selection keeps filesystem paths out of HTTP mutation endpoints. Tests exercise authorized launch routing, invalid actions, confirmation gating, and actual lifecycle operations without a desktop. Real Tk interaction and window-manager behavior still need manual verification.
+
+## RC4 desktop window
+
+Plain `library` (including existing desktop entries) opens a Chromium-family app-mode window. `library --browser` preserves explicit regular-browser access. The regular browser profile is used; browser-local settings/extensions may differ if a different browser is selected. No browser engine is bundled, no new mandatory dependency is introduced and the existing server lifetime is unchanged. Backups from RC1–RC3 remain supported. Launcher tests verify command selection, explicit fallback, and process arguments using mocks. Verify actual window chrome, desktop launch/grouping, reader navigation, file dialogs, downloads, Yomitan and multiple launches on supported Linux desktops before release.
