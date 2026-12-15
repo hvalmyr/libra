@@ -34,6 +34,14 @@ export function annotations(api){
  let items=[],markNotes=[],loaded=false,busy=false,active=null,lastColor='yellow',drawPanel=null,frame=0,painted=[],editor=null;
  let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
  const study=studyTools(api);
+ let mask=null;
+ const reveal=btn('Показать скрытый текст',()=>clearMask(),'study-mask-reveal');reveal.hidden=true;document.body.append(reveal);
+ function clearMask(){mask=null;CSS.highlights?.delete('libra-study-mask');reveal.hidden=true}
+ function conceal(a){
+  clearMask();const range=a.range.cloneRange(),root=api.roots().find(r=>r.contains(range.startContainer));
+  if(!root||!range.toString())return;
+  mask={range,root,text:range.toString()};const highlight=new Highlight(range);highlight.priority=10;CSS.highlights.set('libra-study-mask',highlight);reveal.hidden=false
+ }
  function error(e){api.message(e instanceof Error?e.message:String(e))}
  async function load(){
    try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;markNotes=data.bookmarkNotes||[];loaded=true;document.body.dataset.annotationsReady='true';refresh();return true}
@@ -44,6 +52,7 @@ export function annotations(api){
  }
  function paint(){
    if(!enabled)return;
+   if(mask&&(!mask.root.isConnected||mask.range.toString()!==mask.text))clearMask();
    const groups=new Map();painted=[];
    for(const kind of ['quote','note'])for(const color of Object.keys(COLORS))groups.set(kind+'-'+color,[]);
    for(const root of api.roots()){
@@ -84,12 +93,12 @@ export function annotations(api){
    menu.style.top=Math.max(8,Math.min(innerHeight-height-8,b.bottom+8+height<=innerHeight?b.bottom+8:b.top-height-8))+'px';
  }
  function showSelection(){
-   if(!loaded||busy||editor)return;const a=selection();if(!a){hide();return}
+   if(!loaded||busy||editor||document.body.classList.contains('ink-mode'))return;const a=selection();if(!a){hide();return}
    if(!enabled){error('Для разметки нужен браузер с CSS Custom Highlights');return}active=a;menu.replaceChildren();
    const first=el('div','','annotation-menu-row');
    first.append(btn('Цитата',()=>commitSelection('quote'),'annotation-action'),palette(a.color,c=>{lastColor=c;commitSelection('quote',c)}),el('kbd','Q'));
    menu.append(first,action('Заметка','N',()=>commitSelection('note')),action('Копировать','C',async()=>{try{await navigator.clipboard.writeText(a.quote);hide()}catch(e){error(e)}}));
-   if(api.signature){const use=fn=>{hide();getSelection()?.removeAllRanges();fn()};menu.append(action('Формула → LaTeX','',()=>use(()=>study.formula(a.quote))),action('В словарь','',()=>use(()=>study.edit('term',a))),action('Карточка Anki / самопроверка','',()=>use(()=>study.edit('card',a))))}
+   if(api.signature){const use=fn=>{hide();getSelection()?.removeAllRanges();fn()};menu.append(action('Формула → LaTeX','',()=>use(()=>study.formula(a.quote))),action('В словарь','',()=>use(()=>study.edit('term',a))),action('Карточка Anki / самопроверка','',()=>use(()=>study.edit('card',a))),action('Скрыть ответ','',()=>use(()=>conceal(a))))}
    positionMenu(a.range);
  }
  function action(label,key,fn){const b=btn('',fn,'annotation-menu-row annotation-action');b.append(el('span',label),el('kbd',key));return b}
@@ -175,7 +184,7 @@ export function annotations(api){
        if(a.note)card.append(el('p',a.note,'notebook-note'));
        const footer=el('div','','notebook-footer');footer.append(el('span',api.label(a.unit)+' · '+dateTime(a.updated)));
        footer.append(btn('Изменить',()=>edit(a),'notebook-action'),btn('Удалить',async()=>{try{await save(a,'remove')}catch(e){error(e)}},'notebook-action'));
-       if(api.signature)footer.append(btn('Связи',()=>study.links(a,id=>jump(items.find(x=>x.id===id)||a)),'notebook-action'));
+       if(api.signature)footer.append(btn('Связи',()=>study.links(a,async id=>{if(await load()){const target=items.find(x=>x.id===id);if(target)await jump(target);else error('Заметка не найдена')}}),'notebook-action'));
        card.append(footer);list.append(card);
      }
      if(!list.childElementCount)list.append(el('p','Нет записей','empty'));
@@ -185,7 +194,7 @@ export function annotations(api){
  // Do not intercept modified clicks or Yomitan lookup gestures.
  api.stage.addEventListener('pointerup',e=>{if(e.button===0&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey)setTimeout(showSelection,0)});
  api.stage.addEventListener('click',e=>{
-   if(e.button!==0||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||getSelection()?.toString().trim())return;
+   if(document.body.classList.contains('ink-mode')||e.button!==0||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||getSelection()?.toString().trim())return;
    const hit=painted.find(({range})=>[...range.getClientRects()].some(r=>e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom));
    if(hit){e.stopImmediatePropagation();edit(hit.a)}
  },true);

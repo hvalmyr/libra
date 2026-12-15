@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.3.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.4.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -127,5 +127,8 @@ Marked EPUB/FB2 note references open a local text preview; Shift-click previews 
 
 Every ordinary PDF, EPUB and FB2 reader opens with built-in book tabs in the normal reading menu. Click the text to show or hide all menu rows; the book viewport retains its size. Use + to select another book and the two-book control to split the view. Each distinct book has its own live position, annotations and history, up to four tabs and two visible panes. Ordinary links preserve their page, chapter, offset and annotation targets. The old /workspace URL is retained only for compatibility and normalizes to the active reader URL. Hidden panes pause time accounting. Tabs are session-local. Closing or leaving checks pending saves. Internal reader frames use a same-origin-only framing exception; normal reader and library responses still deny framing.
 
-## Study tools (development)
+## Study tools (5.4.0)
 Select text for an editable local Unicode-to-LaTeX draft, a dictionary entry, or a question/answer card. Formula conversion is deliberately text-only: no reconstruction of two-dimensional layout or image recognition, and no AI call. The notebook's Study section stores user-authored terms and cards, supports answer-reveal self-check and Anki Basic TSV export (not direct Anki synchronization). Existing notes and quotes can be linked bidirectionally, including between indexed books; removal deletes incident links. Study entry revision checks prevent stale edits; source position is disabled when the file signature changes. Cards, glossary and links are backed up with SQLite, not included in legacy progress JSON export.
+
+## PDF handwriting and temporary answer masks (5.4.0)
+In the PDF reader appearance menu, Handwritten notes enables mouse/stylus input, six pen colors, three widths, undo of the latest stroke on the last drawn/current page, and exit. Strokes save individually to local SQLite with normalized page coordinates; they reappear at different zoom levels and after reopening. A failed stroke remains available for retry or explicit discard. No pressure sensitivity, handwriting recognition, PDF export, or destructive source-file edits. The signature isolates drawings from replacement PDFs. In either reader, select a text answer and choose Hide answer to cover that fragment with a temporary highlight until Reveal hidden text; the mask is visual only, not a security or redaction feature, and disappears when its source DOM is replaced. Self-check cards remain separate durable entries. SQLite backup covers new tables; legacy JSON export does not.

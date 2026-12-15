@@ -13,6 +13,7 @@ import library_features as features
 import outline_ai, signal
 import reading_stats
 import study_tools
+import pdf_ink
 
 def xdg(k, fallback):
     p=Path(os.environ.get(k,'') or Path.home()/fallback)
@@ -54,6 +55,7 @@ def connect():
         c.executescript(features.SCHEMA)
         c.executescript(reading_stats.SCHEMA)
         c.executescript(study_tools.SCHEMA)
+        c.executescript(pdf_ink.SCHEMA)
         c.executescript("""BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS ebook_marks_v2(id TEXT NOT NULL,chapter INTEGER NOT NULL,position INTEGER NOT NULL,created INTEGER NOT NULL,note TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL,PRIMARY KEY(id,chapter,position));
         INSERT OR IGNORE INTO ebook_marks_v2
@@ -395,6 +397,16 @@ def reader_regions(obj):
         elif action=='remove':c.execute('DELETE FROM reader_regions WHERE book=? AND signature=? AND id=?',(key,signature,ident))
         return {'regions':[dict(r) for r in c.execute('SELECT id,page,x,y,w,h,label FROM reader_regions WHERE book=? AND signature=? AND page<=? ORDER BY page,id',(key,signature,pages))]}
 
+def reader_ink(obj):
+    rel=obj.get('path');p,row=reader_file(rel);signature=features.file_signature(p.stat())
+    if obj.get('signature')!=signature:raise ValueError('Документ изменился')
+    key=row['id'] if row else 'path:'+rel
+    with connect() as c:
+        if obj.get('action')!='get':c.execute('BEGIN IMMEDIATE')
+        confirm_ebook(c,rel,row,key)
+        if features.file_signature(p.stat())!=signature:raise ValueError('Документ изменился')
+        return pdf_ink.request(c,key,signature,obj)
+
 def valid_zoom(v):
     return isinstance(v,str) and (v in ('width','page') or bool(re.fullmatch(r'[1-9][0-9]{1,2}',v)) and 10<=int(v)<=500)
 
@@ -676,11 +688,11 @@ def index_one(obj):
 
 def ebook_get(self):
     u=urlparse(self.path);route=u.path
-    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs','/study-tools.mjs','/annotations/state'):return False
+    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs','/study-tools.mjs','/pdf-ink.mjs','/annotations/state'):return False
     if self.headers.get('Sec-Fetch-Site')=='cross-site':self.reply(403,{'error':'Forbidden'});return True
     rel=parse_qs(u.query).get('path',[''])[0]
     try:
-        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs','/study-tools.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
+        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs','/study-tools.mjs','/pdf-ink.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
         if route=='/annotations/state':self.reply(200,annotation_state(rel));return True
         if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
         reader_file(rel,ebook=True)
@@ -921,7 +933,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.3.0','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.4.0','instance':config()['instance']})
         if urlparse(self.path).path in ('/workspace','/workspace.mjs'):
             if self.headers.get('Sec-Fetch-Site')=='cross-site':return self.reply(403,{'error':'Forbidden'})
             if urlparse(self.path).path=='/workspace.mjs':return self.reply(200,(APP/'workspace.mjs').read_bytes(),'text/javascript')
@@ -972,6 +984,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/reading-stats':return self.reply(200,reader_statistics(obj))
             if self.path=='/api/reader-regions':return self.reply(200,reader_regions(obj))
             if self.path=='/api/study':return self.reply(200,study_request(obj))
+            if self.path=='/api/pdf-ink':return self.reply(200,reader_ink(obj))
             if self.path=='/api/ocr-search':return self.reply(200,ocr_search(obj))
             if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))

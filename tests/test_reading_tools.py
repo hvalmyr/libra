@@ -501,3 +501,38 @@ with patch.object(server,'reader_file',return_value=(p,None)):
     with server.connect() as c:assert not study_tools.links(c,'path:Books/second.pdf',b)
     assert p.read_bytes()==b'PDF'
 """)
+
+
+    def test_pdf_ink_idempotency_and_signature(self):
+        self.execute(r"""import server,os,uuid
+from pathlib import Path
+from unittest.mock import patch
+p=Path(os.environ['TEST_ROOT'])/'book.pdf';p.write_bytes(b'PDF')
+sig=server.features.file_signature(p.stat())
+stroke={'id':str(uuid.uuid4()),'color':'#2255bb','width':.004,'points':[[.1,.2],[.3,.4]]}
+obj={'path':'Books/book.pdf','pages':10,'page':3,'signature':sig}
+with patch.object(server,'reader_file',return_value=(p,None)):
+    def req(action,**extra):return server.reader_ink({**obj,'action':action,**extra})['strokes']
+    assert req('get')==[]
+    saved=req('put',**stroke)
+    assert len(saved)==1 and saved[0]['points']==stroke['points']
+    assert req('put',**stroke)==saved
+    for change in ({'width':.8},{'points':[[True,0],[1,1]]},{'points':[[0,0],[1.1,1]]},{'color':'invalid'},{'page':11},{'signature':'old'},{'points':[[0,0],[.5,.5]]}):
+        try:req('put',**{**stroke,**change})
+        except ValueError:pass
+        else:raise AssertionError(change)
+    assert req('get',page=4)==[]
+    assert req('get')==saved
+    assert req('remove',id=stroke['id'])==[]
+    assert p.read_bytes()==b'PDF'
+""")
+
+    @unittest.skipUnless(shutil.which('node'),'node required')
+    def test_ink_normalized_coordinates(self):
+        code=r"""import assert from 'node:assert/strict';
+import {inkPoint} from './app/pdf-ink.mjs';
+assert.deepEqual(inkPoint({left:10,top:20,width:100,height:200},60,70),[.5,.25]);
+assert.deepEqual(inkPoint({left:10,top:20,width:100,height:200},-10,300),[0,1]);
+assert.equal(inkPoint({left:0,top:0,width:0,height:0},1,1),null);
+"""
+        subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)
