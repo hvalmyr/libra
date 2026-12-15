@@ -140,8 +140,8 @@ def notebook(c):
     notes={(r["book"],r["unit"]):dict(r) for r in c.execute("SELECT * FROM bookmark_notes")}
     for row in c.execute("SELECT * FROM reader_bookmarks ORDER BY created DESC LIMIT 10000"):
         if row["id"] in items:result.append({**items[row["id"]],"kind":"mark","unit":row["page"],"updated":row["created"],"offset":0,"note":notes.get((row["id"],row["page"]),{}).get("note","")})
-    for row in c.execute("SELECT * FROM ebook_bookmarks ORDER BY created DESC LIMIT 10000"):
-        if row["id"] in items:result.append({**items[row["id"]],"kind":"mark","unit":row["chapter"],"updated":row["created"],"offset":row["offset"],"note":notes.get((row["id"],row["chapter"]),{}).get("note","")})
+    for row in c.execute("SELECT * FROM ebook_marks_v2 ORDER BY created DESC LIMIT 10000"):
+        if row["id"] in items:result.append({**items[row["id"]],"kind":"mark","unit":row["chapter"],"updated":row["created"],"offset":row["position"]/1000000,"note":row["note"]})
     return sorted(result,key=lambda r:r["updated"],reverse=True)
 
 def supported(rel):
