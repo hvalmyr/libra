@@ -16,7 +16,7 @@ import outline_benchmark as bench
 
 HOME = Path(os.environ.get("XDG_DATA_HOME", str(Path.home()/".local/share")))/"libra-outline-bench"
 ROOT = Path(__file__).resolve().parents[1]
-LABELS = {"ok":"Готово", "error":"Ошибка", "timeout":"Лимит времени", "not_installed":"Не установлен", "missing_pdf":"PDF не найден"}
+LABELS = {"ok":"Готово", "error":"Ошибка", "timeout":"Лимит времени", "not_installed":"Не установлен", "missing_pdf":"PDF не найден","not_ready":"Не готов","isolation_unavailable":"Нет изоляции"}
 
 def atomic_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,10 +135,7 @@ class App:
         self.assisted=tk.BooleanVar(value=False)
         e=ttk.Checkbutton(run,text="Отдельный прогон PDF TOC OCR с указанными страницами",variable=self.assisted)
         e.pack(anchor="w",pady=4);self.mutations.append(e)
-        self.offline=tk.BooleanVar(value=False)
-        e=ttk.Checkbutton(run,text="Модели подготовлены, сеть отключена для испытаний",variable=self.offline)
-        e.pack(anchor="w",pady=4);self.mutations.append(e)
-        ttk.Label(run,text="Стенд не блокирует сеть самостоятельно. Установка и загрузка моделей выполняются отдельно.",wraplength=600).pack(anchor="w",pady=4)
+        ttk.Label(run,text="Движки запускаются в отдельном сетевом пространстве Linux. Интернет остальных приложений остаётся включён. Перед каждым прогоном проверяется готовность движка; загрузка моделей выполняется отдельно.",wraplength=600).pack(anchor="w",pady=4)
         self.button(run,"Запустить выбранные движки",self.start)
         self.stop_button=ttk.Button(run,text="Остановить после текущего прогона",command=self.stop.set,state="disabled")
         self.stop_button.pack(fill="x",pady=3)
@@ -249,7 +246,8 @@ class App:
 
     def start(self):
         if self.running or not self.save_current(allow_empty=True):return
-        if not self.offline.get():messagebox.showwarning("Локальная обработка","Подготовь модели и отключи сеть перед запуском.");return
+        try:bench.check_isolation()
+        except RuntimeError as exc:messagebox.showerror("Сетевая изоляция",str(exc));return
         engines=[e for e,v in self.engine_vars.items() if v.get()]
         cases=copy.deepcopy(self.cases)
         if not engines or not cases:messagebox.showwarning("Запуск","Выбери книги и движки.");return
@@ -272,7 +270,7 @@ class App:
             try:
                 for i,(engine,case,track) in enumerate(tasks):
                     if self.stop.is_set():break
-                    self.events.put(("progress",f"{i+1}/{len(tasks)} · {case['name']} · {engine}"))
+                    self.events.put(("progress",f"{i+1}/{len(tasks)} · {case['name']} · {engine} · проверка готовности и распознавание"))
                     try:
                         record=bench.run_case(engine,case,Path("/"),self.home/"venvs",self.home/"src/pdf-toc-ocr",900)
                     except Exception as exc:record={"case":case["id"],"engine":engine,"status":"error","error":str(exc)}

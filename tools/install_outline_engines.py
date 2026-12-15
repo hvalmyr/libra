@@ -54,7 +54,7 @@ def install(engine,recover_empty=False):
     if engine=="toc-forge":run(*pip,str(source)+"[onnx-cpu]","pymupdf")
     elif engine=="pdf-toc-ocr":run(*pip,"-r",source/"requirements.txt","pytesseract")
     elif engine=="chapter-segmentation":run(*pip,str(source)+"[tesseract]")
-    else:run(*pip,source)
+    else:run(*pip,str(source)+"[format-pdf,convert-core,models-local,cli]")
     run(python,"-m","pip","check")
     marker.parent.mkdir(parents=True,exist_ok=True)
     marker.with_suffix(".freeze.txt").write_text(subprocess.check_output([str(python),"-m","pip","freeze"],text=True),encoding="utf-8")

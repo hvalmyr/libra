@@ -108,13 +108,133 @@ def validate_entries(entries, reference=False):
             raise ValueError("Levels start at 1")
     return entries
 
+
+def network_prefix():
+    """Direct IP networking is isolated for the worker and its descendants."""
+    if sys.platform!="linux" or not shutil.which("unshare"):
+        raise RuntimeError("Нужен Linux с util-linux (unshare).")
+    return [shutil.which("unshare"), "--user", "--map-root-user", "--net", "--"]
+
+def namespace():
+    return os.readlink("/proc/self/ns/net")
+
+def require_isolated():
+    parent=os.environ.get("LIBRA_PARENT_NETNS")
+    if not parent or namespace()==parent:
+        raise RuntimeError("Worker network namespace is not isolated")
+
+def worker_env():
+    env={k:v for k,v in os.environ.items()
+         if not re.search(r"TOKEN|SECRET|API.?KEY|PASSWORD|PROXY|DBUS|SSH_AUTH_SOCK",k,re.I)}
+    env.update(HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",CUDA_VISIBLE_DEVICES="",
+               LIBRA_PARENT_NETNS=namespace())
+    return env
+
+def check_isolation():
+    try:
+        p=subprocess.run(network_prefix()+[sys.executable,"-c",
+              "import os;print(os.readlink('/proc/self/ns/net'))"],
+              capture_output=True,text=True,timeout=10,check=True)
+        if not p.stdout.strip().startswith("net:[") or p.stdout.strip()==namespace():
+            raise RuntimeError("Network namespace did not change")
+    except (OSError,subprocess.SubprocessError,RuntimeError) as exc:
+        detail=getattr(exc,"stderr",None) or str(exc)
+        raise RuntimeError("Сетевая изоляция недоступна: "+detail.strip()) from exc
+
+def model_root():
+    return Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))/"libra-outline-bench/models/toc-forge"
+
+def docling_converter():
+    from docling.document_converter import DocumentConverter, PdfFormatOption
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import PdfPipelineOptions, TesseractCliOcrOptions
+    options=PdfPipelineOptions()
+    options.ocr_options=TesseractCliOcrOptions(lang=["rus","eng"])
+    if hasattr(options,"heading_hierarchy_options"):
+        options.heading_hierarchy_options.enabled=True
+        options.heading_hierarchy_options.use_bookmarks=False
+    return DocumentConverter(allowed_formats=[InputFormat.PDF],format_options={InputFormat.PDF:PdfFormatOption(pipeline_options=options)})
+
+def probe_pdf(path):
+    # A tiny public synthetic PDF. No personal content is ever passed to
+    # a readiness check; the exact same Docling converter is exercised.
+    stream=b"BT /F1 18 Tf 40 720 Td (Chapter 1 - Readiness test) Tj ET"
+    objects=[b"<< /Type /Catalog /Pages 2 0 R >>",
+             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+             b"<< /Length "+str(len(stream)).encode()+b" >>\nstream\n"+stream+b"\nendstream"]
+    data=bytearray(b"%PDF-1.4\n");offsets=[0]
+    for n,obj in enumerate(objects,1):
+        offsets.append(len(data));data.extend(str(n).encode()+b" 0 obj\n"+obj+b"\nendobj\n")
+    xref=len(data);data.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    for offset in offsets[1:]:data.extend(f"{offset:010d} 00000 n \n".encode())
+    data.extend(f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    path.write_bytes(data)
+
+def probe_engine(engine,source):
+    require_isolated()
+    if engine=="docling":
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf=Path(tmp)/"probe.pdf";probe_pdf(pdf)
+            result=docling_converter().convert(pdf)
+            if not result.document:raise RuntimeError("Docling did not return a document")
+    elif engine=="toc-forge":
+        from toc_forge.gui_support import all_models_exist
+        import fitz, onnxruntime
+        if not all_models_exist(str(model_root())):
+            raise RuntimeError("Модели TOC Forge не найдены: "+str(model_root()))
+    elif engine=="pdf-toc-ocr":
+        if source is None:raise RuntimeError("Не указан исходный код PDF TOC OCR")
+        sys.path.insert(0,str(source))
+        from app.core import analyze_pdf
+        from app.ocr_providers import create_provider
+        import pytesseract
+        if not {"chi_sim","eng"}<=set(pytesseract.get_languages()):
+            raise RuntimeError("Нужны языки Tesseract chi_sim и eng")
+        create_provider("tesseract")
+    elif engine=="chapter-segmentation":
+        from chapter_segmentation.segmentation import analyze_attachment
+        from chapter_segmentation.ocr_backends.tesseract import TesseractOcrBackend
+        import pytesseract
+        if "eng" not in pytesseract.get_languages():raise RuntimeError("Нужен Tesseract eng")
+    else:raise ValueError(engine)
+
+def readiness(engine,env_root,source):
+    exe=env_root/engine/"bin/python"
+    if not exe.is_file():return "not_installed","Окружение не найдено"
+    try:
+        check_isolation()
+        cmd=network_prefix()+[str(exe),str(Path(__file__).resolve()),"--probe",engine]
+        if source:cmd+=["--pdf-toc-source",str(source)]
+        # Run in a new process group; reap descendants on timeout.
+        with tempfile.TemporaryDirectory(prefix="libra-probe-") as tmp:
+            log=Path(tmp)/"probe.log"
+            with log.open("w") as out:
+                with subprocess.Popen(cmd,cwd=tmp,env=worker_env(),stdout=out,stderr=out,start_new_session=True) as proc:
+                    try:code=proc.wait(timeout=180)
+                    except subprocess.TimeoutExpired:
+                        try:os.killpg(proc.pid,signal.SIGKILL)
+                        except ProcessLookupError:pass
+                        proc.wait()
+                        return "not_ready","Истёк лимит проверки моделей (180 с)"
+            if code:
+                with log.open("rb") as f:
+                    f.seek(max(0,log.stat().st_size-3500))
+                    return "not_ready",f.read().decode("utf-8","replace")
+        return "ready","Проверка пройдена"
+    except (OSError,RuntimeError) as exc:
+        return "isolation_unavailable",str(exc)
+
+
 def worker(engine, pdf, case, work, source):
+    require_isolated()
     # Imports live inside separate opt-in environments.
     if engine == "toc-forge":
         subprocess.run([sys.executable, "-m", "toc_forge", "--input", str(pdf),
                         "--output", str(work), "--device", "cpu",
                         "--ocr_model_size", "mobile", "--engine", "onnxruntime",
-                        "--model_dir", str(Path(os.environ.get("XDG_DATA_HOME", str(Path.home()/".local/share")))/"libra-outline-bench/models/toc-forge")], check=True, stdout=sys.stderr)
+                        "--model_dir", str(model_root())], check=True, stdout=sys.stderr)
         import fitz
         with fitz.open(work/(pdf.stem+"_bookmarked.pdf")) as doc:
             return [{"title":t, "page":p if p>0 else None, "level":l} for l,t,p in doc.get_toc()]
@@ -141,17 +261,7 @@ def worker(engine, pdf, case, work, source):
                  if offset and e["printed_page"]+offset["offset"]>0 else None,
                  "level":e.get("level")} for e in result["items"]]
     if engine == "docling":
-        from docling.document_converter import DocumentConverter, PdfFormatOption
-        from docling.datamodel.base_models import InputFormat
-        from docling.datamodel.pipeline_options import PdfPipelineOptions, TesseractCliOcrOptions
-        options = PdfPipelineOptions()
-        options.ocr_options = TesseractCliOcrOptions(lang=["rus","eng"])
-        if hasattr(options,'heading_hierarchy_options'):
-            options.heading_hierarchy_options.enabled=True
-            options.heading_hierarchy_options.use_bookmarks=False
-        # Use the installed release's native section-header predictions.
-        # Do not fabricate hierarchy when a header lacks a level.
-        doc = DocumentConverter(format_options={InputFormat.PDF:PdfFormatOption(pipeline_options=options)}).convert(pdf).document
+        doc = docling_converter().convert(pdf).document
         return [{"title":t.text, "page":t.prov[0].page_no if t.prov else None,
                  "level":getattr(t,"level",None)} for t,_ in doc.iterate_items()
                 if str(getattr(t.label,"value",t.label))=="section_header"]
@@ -166,6 +276,8 @@ def run_case(engine, case, root, env_root, source, timeout):
         return {**record,"status":"not_installed"}
     if not pdf.is_file():
         return {**record,"status":"missing_pdf"}
+    ready,detail=readiness(engine,env_root,source)
+    if ready!="ready":return {**record,"status":ready,"error":detail}
     original = digest(pdf)
     record["sha256"] = original
     with tempfile.TemporaryDirectory(prefix="libra-outline-bench-") as tmp:
@@ -175,13 +287,10 @@ def run_case(engine, case, root, env_root, source, timeout):
         config = work/"case.json"
         config.write_text(json.dumps(case,ensure_ascii=False),encoding="utf-8")
         output = work/"result.json"
-        cmd = [str(exe), str(Path(__file__).resolve()), "--worker", engine, str(copy), str(config), str(output)]
+        cmd = network_prefix()+[str(exe), str(Path(__file__).resolve()), "--worker", engine, str(copy), str(config), str(output)]
         if source:
             cmd += ["--pdf-toc-source", str(source)]
-        # Avoid forwarding API tokens. Model files must be prepared before
-        # offline evaluation; these flags are advisory, not a network sandbox.
-        env = {k:v for k,v in os.environ.items() if not re.search(r"TOKEN|SECRET|API.?KEY|PASSWORD",k,re.I)}
-        env.update(HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",CUDA_VISIBLE_DEVICES="")
+        env=worker_env()
         time_bin = Path("/usr/bin/time")
         rss = work/"rss"
         if time_bin.is_file():
@@ -229,7 +338,11 @@ def main():
     parser.add_argument("--output",type=Path)
     parser.add_argument("--timeout",type=int,default=900)
     parser.add_argument("--worker",nargs=4,metavar=("ENGINE","PDF","CASE","RESULT"))
+    parser.add_argument("--probe",choices=ENGINES)
     args=parser.parse_args()
+    if args.probe:
+        probe_engine(args.probe,args.pdf_toc_source)
+        return
     if args.worker:
         import importlib.metadata
         engine,pdf,case,result=args.worker
