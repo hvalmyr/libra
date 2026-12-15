@@ -35,3 +35,7 @@ No stable tag, public release, license selection or local installation change au
 ## RC29 follow-up (implementation only)
 
 The initial installation/retirement limitation is addressed by an external durable move journal and staged publication, with forward replay after the intent is committed. It is not a retrospective change to the RC27 findings. See release-6.md and README for the recovery contract and remaining limitations. Exact RC29 CI, independent review and physical acceptance remain outstanding.
+
+## RC30 follow-up
+
+Independent review of RC29 returned REJECT, including cross-installation rollback (HIGH-01), incomplete staged payload validation (MEDIUM-01), archived shortcut substitution (MEDIUM-02) and non-atomic shortcut creation (LOW-01). RC30 implements corrections; see release-6.md and the RC30 review request. Do not infer acceptance from implementation or CI alone.

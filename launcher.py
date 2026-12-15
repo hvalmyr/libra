@@ -93,7 +93,9 @@ def main():
         manifest=helper.parent/'manifest.json'
         try:
             if helper.parent.is_symlink() or helper.is_symlink() or not helper.is_file() or manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size>65536 or helper.stat().st_size>1024*1024:raise ValueError('Unsafe recovery helper')
-            expected=json.loads(manifest.read_text())['helper_sha256']
+            record=json.loads(manifest.read_text())
+            if not isinstance(record,dict) or record.get('format')!=2 or not isinstance(record.get('location_digest'),str):raise ValueError('Unbound legacy journal; automatic recovery refused. Preserve it for verified manual recovery.')
+            expected=record['helper_sha256']
             if hashlib.sha256(helper.read_bytes()).hexdigest()!=expected:raise ValueError('Recovery helper checksum mismatch')
         except (OSError,ValueError,TypeError,KeyError) as e:
             raise SystemExit('No safe recovery helper; use python3 app/recovery.py --recover --yes from trusted checkout: '+str(e))

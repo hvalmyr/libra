@@ -210,11 +210,35 @@ runpy.run_path(sys.argv[0],run_name='__main__')
                     denied=subprocess.run([sys.executable,str(launcher),'--serve-only'],env=env,capture_output=True,text=True,timeout=20)
                     self.assertNotEqual(denied.returncode,0)
                 if boundary==1:
-                    member=app/'core.js';original=member.read_bytes();member.write_bytes(original+b'corrupted')
-                    refused=subprocess.run([sys.executable,str(ROOT/'app/recovery.py'),'--recover','--yes'],env=env,capture_output=True,text=True,timeout=60)
-                    self.assertNotEqual(refused.returncode,0)
-                    self.assertTrue(marker.exists());self.assertFalse(state.exists());self.assertFalse(launcher.exists())
-                    member.write_bytes(original)
+                    token=json.loads(marker.read_text())['token']
+                    staged_cfg=home/'config'/('.libra-stage-'+token+'-config')/'config.json'
+                    staged_db=home/'state'/('.libra-stage-'+token+'-state')/'library.sqlite3'
+                    def refused():
+                        journal=marker.read_bytes()
+                        result=subprocess.run([sys.executable,str(ROOT/'app/recovery.py'),'--recover','--yes'],env=env,capture_output=True,text=True,timeout=60)
+                        self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
+                        self.assertEqual(marker.read_bytes(),journal)
+                        self.assertFalse(state.exists());self.assertFalse(launcher.exists())
+                        self.assertFalse((home/'config/library').exists())
+                    # Independent changes that remain structurally valid, not just truncation.
+                    for member in (app/'core.js',app/'pdfjs/build/pdf.mjs',app/'pdfjs/build/pdf.worker.mjs',app/'pdfjs/web/pdf_viewer.css',staged_cfg,staged_db):
+                        with self.subTest(member=member.name):
+                            original=member.read_bytes()
+                            if member==staged_cfg:
+                                changed=json.loads(original);changed['instance']='different-valid-instance';member.write_text(json.dumps(changed))
+                            elif member==staged_db:
+                                with sqlite3.connect(member) as c:
+                                    c.execute('UPDATE items SET payload=?',(json.dumps({'title':'changed'}),))
+                                    self.assertEqual(c.execute('PRAGMA integrity_check').fetchall(),[('ok',)])
+                            else:member.write_bytes(original+b' altered')
+                            refused()
+                            member.write_bytes(original)
+                    added=app/'pdfjs/build/unexpected.mjs'
+                    added.write_bytes(b'additional asset');refused();added.unlink()
+                    member=app/'pdfjs/build/pdf.mjs'
+                    original=member.read_bytes();mode=member.stat().st_mode & 0o777
+                    member.unlink();refused()
+                    member.write_bytes(original);member.chmod(mode)
                 recovered=subprocess.run([sys.executable,str(ROOT/'app/recovery.py'),'--recover','--yes'],env=env,capture_output=True,text=True,timeout=60)
                 self.assertEqual(recovered.returncode,0,recovered.stdout+recovered.stderr)
                 self.assertFalse(marker.exists());self.assertTrue(app.is_dir());self.assertTrue(os.access(launcher,os.X_OK))
@@ -327,7 +351,7 @@ runpy.run_path(sys.argv[0],run_name='__main__')
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27','6.0.0-rc.28'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27','6.0.0-rc.28','6.0.0-rc.29'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

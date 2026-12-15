@@ -189,7 +189,8 @@ def begin(app,state,cfg,launcher,kind):
             entries[key]={'sha256':sha(out),'mode':p.stat().st_mode & 0o777}
         # Standalone trusted helper survives interruption while app code is replaced.
         atomic(temp/'recover.py',Path(__file__).read_bytes())
-        manifest={'format':1,'kind':kind,'entries':entries,'helper_sha256':sha(temp/'recover.py')}
+        manifest={'format':2,'kind':kind,'entries':entries,'helper_sha256':sha(temp/'recover.py'),
+                  'location_digest':rollback_location_digest(app,state,cfg,launcher)}
         atomic(temp/'manifest.json',json.dumps(manifest,sort_keys=True).encode()+b'\n')
         sync_dir(temp)
         if present(state/PENDING):
@@ -211,8 +212,10 @@ def validated(app,state,cfg,launcher):
     if (journal/'manifest.json').stat().st_size>65536:
         raise ValueError('Oversized recovery manifest')
     manifest=json.loads((journal/'manifest.json').read_text())
-    if not isinstance(manifest,dict) or manifest.get('format')!=1:
-        raise ValueError('Unsupported recovery manifest')
+    if not isinstance(manifest,dict) or manifest.get('format')!=2:
+        raise ValueError('Unbound legacy rollback journal; automatic recovery refused. Preserve the journal and obtain verified manual recovery.')
+    if set(manifest)!={'format','kind','entries','helper_sha256','location_digest'} or manifest['location_digest']!=rollback_location_digest(app,state,cfg,launcher):
+        raise ValueError('Rollback journal belongs to different installation locations')
     mapping=targets(app,state,cfg,launcher,manifest.get('kind'))
     entries=manifest.get('entries')
     if not isinstance(entries,dict) or set(entries)!=set(mapping):
@@ -395,9 +398,11 @@ def begin_moves(app,state,cfg,launcher,kind,token=None,shortcut=False):
         if identity['kind']!=move_kind(kind,index):raise ValueError('Invalid lifecycle member type')
         identities.append(identity)
         sync_dir(a.parent)
-    validate_move_payload(kind,[a for a,b in pairs],state,cfg)
-    manifest={'format':1,'kind':kind,'token':token,'shortcut':shortcut,'identities':identities,
-              'location_digest':location_digest(app,state,cfg,launcher)}
+    members=[a for a,b in pairs]
+    validate_move_payload(kind,members,state,cfg,app,launcher,shortcut)
+    manifest={'format':2,'kind':kind,'token':token,'shortcut':shortcut,'identities':identities,
+              'location_digest':location_digest(app,state,cfg,launcher),
+              'install_digest':install_digest(members) if kind=='install' else None}
     atomic(move_marker(state),json.dumps(manifest,sort_keys=True).encode()+b'\n')
 
 
@@ -405,7 +410,7 @@ def move_kind(kind,index):
     return 'directory' if index==0 or kind=='install' and index<3 else 'file'
 
 
-def validate_move_payload(kind,current,state,cfg):
+def validate_move_payload(kind,current,state,cfg,active_app,active_launcher,shortcut):
     if kind=='install':
         app,config_dir,db_dir,launcher=current
         config=config_dir/'config.json'
@@ -425,24 +430,73 @@ def validate_move_payload(kind,current,state,cfg):
         if sha(member)!=digest:raise ValueError('Lifecycle source changed: '+name)
     regular(launcher)
     if sha(launcher)!=record.get('launcher_hash'):raise ValueError('Lifecycle launcher changed')
+    if shortcut:
+        regular(current[2])
+        if current[2].read_bytes() not in desktop_contents(active_launcher,active_app,actual_app=app):
+            raise ValueError('Unrecognized managed desktop shortcut; not publishing')
     if kind=='install':
         for name in ('build/pdf.mjs','build/pdf.worker.mjs'):
             member=app/'pdfjs'/name;regular(member)
             if not member.stat().st_size:raise ValueError('Missing PDF.js member')
         if not any((app/'pdfjs'/name).is_file() and not (app/'pdfjs'/name).is_symlink() and (app/'pdfjs'/name).stat().st_size for name in ('web/pdf_viewer.css','web/viewer.css')):
             raise ValueError('Missing PDF.js stylesheet')
-        with contextlib.closing(ro(db_dir/'library.sqlite3')) as c:db_check(c)
+        db=db_dir/'library.sqlite3'
+        if any(present(Path(str(db)+suffix)) for suffix in ('-wal','-shm','-journal')):raise ValueError('Unexpected staged database sidecar')
+        with contextlib.closing(ro(db)) as c:db_check(c)
+
+
+def desktop_contents(launcher,app,actual_app=None):
+    executable=str(launcher)
+    if any(ch in executable for ch in ('\n','\r','\\','"','$',chr(96),'%')):raise ValueError('Unsupported desktop launcher path; use terminal launcher')
+    legacy=('[Desktop Entry]\nType=Application\nName=Либра.\nName[en]=Libra\nComment=Local personal library\nExec="'+executable+'"\nTerminal=false\nCategories=Education;Office;\nIcon=accessories-dictionary\n').encode()
+    icon=app/'libra.svg'
+    regular((actual_app if actual_app is not None else app)/'libra.svg')
+    if any(ch in str(icon) for ch in ('\n','\r','\\')):raise ValueError('Invalid installed Libra icon')
+    contents=legacy.replace(b'Icon=accessories-dictionary\n',('Icon='+str(icon)+'\nStartupWMClass=127.0.0.1_libra-desktop\nActions=Browser;\n\n[Desktop Action Browser]\nName=Open in browser\nName[ru]=Открыть в браузере\nExec="'+executable+'" --browser\n').encode())
+    return legacy,contents
+
+def install_digest(members):
+    """Bind the complete staged payload, not just receipt-listed source files."""
+    h=hashlib.sha256()
+    def feed(entry):
+        h.update(json.dumps(entry,ensure_ascii=True,separators=(',',':')).encode()+b'\n')
+    def walk(p,rel,index):
+        info=p.lstat()
+        mode=stat.S_IMODE(info.st_mode)
+        if stat.S_ISDIR(info.st_mode):
+            feed([index,rel,'dir',mode])
+            for child in sorted(p.iterdir(),key=lambda x:x.name):
+                walk(child,rel+'/'+child.name,index)
+        elif stat.S_ISREG(info.st_mode):
+            feed([index,rel,'file',mode,info.st_size,sha(p)])
+        else:raise ValueError('Unsafe staged installation member: '+str(p))
+    for index,p in enumerate(members):walk(p,'.',index)
+    return h.hexdigest()
+
+
+def binding_digest(paths,anchors):
+    identities=[]
+    for p in anchors:
+        info=p.stat()
+        if not stat.S_ISDIR(info.st_mode):raise ValueError('Invalid installation directory')
+        identities.append([str(p.resolve()),info.st_dev,info.st_ino])
+    value=[[str(p.resolve()) for p in paths],identities]
+    return hashlib.sha256(json.dumps(value,separators=(',',':')).encode()).hexdigest()
 
 
 def location_digest(app,state,cfg,launcher):
-    return hashlib.sha256(json.dumps([str(p) for p in (app,state,cfg,launcher)]).encode()).hexdigest()
+    return binding_digest((app,state,cfg,launcher),(app.parent,state.parent,cfg.parent.parent,launcher.parent))
+
+
+def rollback_location_digest(app,state,cfg,launcher):
+    return binding_digest((app,state,cfg,launcher),(app,state,cfg.parent,launcher.parent))
 
 
 def read_moves(app,state,cfg,launcher):
     marker=move_marker(state);regular(marker)
     if marker.stat().st_size>16384:raise ValueError('Oversized lifecycle journal')
     m=json.loads(marker.read_text())
-    if not isinstance(m,dict) or set(m)!={'format','kind','token','shortcut','identities','location_digest'} or m['format']!=1 or type(m['shortcut']) is not bool or m['location_digest']!=location_digest(app,state,cfg,launcher):
+    if not isinstance(m,dict) or set(m)!={'format','kind','token','shortcut','identities','location_digest','install_digest'} or m['format']!=2 or type(m['shortcut']) is not bool or m['location_digest']!=location_digest(app,state,cfg,launcher):
         raise ValueError('Invalid lifecycle journal or changed XDG locations')
     pairs=move_pairs(app,state,cfg,launcher,m['kind'],m['token'],m['shortcut'])
     identities=m['identities']
@@ -458,7 +512,10 @@ def read_moves(app,state,cfg,launcher):
         if move_identity(current)!=expected:raise ValueError('Lifecycle member identity changed: '+str(current))
         members.append(current)
         if current==a:pending.append((a,b,expected))
-    validate_move_payload(m['kind'],members,state,cfg)
+    if m['kind']=='install':
+        if m['install_digest']!=install_digest(members):raise ValueError('Staged installation payload checksum mismatch')
+    elif m['install_digest'] is not None:raise ValueError('Unexpected installation digest')
+    validate_move_payload(m['kind'],members,state,cfg,app,launcher,m['shortcut'])
     return m,pairs,pending
 
 
@@ -502,6 +559,9 @@ def recover_moves(app,state,cfg,launcher):
 
 def recover():
     app,state,cfg,launcher=locations()
+    # Refuse wrong locations and unbound legacy journals before opening locks.
+    if present(move_marker(state)):read_moves(app,state,cfg,launcher)
+    else:validated(app,state,cfg,launcher)
     with move_lock(state):
         if present(move_marker(state)):
             recover_moves(app,state,cfg,launcher)
@@ -510,6 +570,7 @@ def recover():
 
 
 def recover_data(app,state,cfg,launcher):
+    validated(app,state,cfg,launcher)
     with contextlib.ExitStack() as stack:
         launch=stack.enter_context((state/'launch.lock').open('a'))
         fcntl.flock(launch,fcntl.LOCK_EX)

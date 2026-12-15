@@ -254,6 +254,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.27': {f'6.0.0-rc.{i}' for i in range(1,27)},
             '6.0.0-rc.28': {f'6.0.0-rc.{i}' for i in range(1,28)},
             '6.0.0-rc.29': {f'6.0.0-rc.{i}' for i in range(1,29)},
+            '6.0.0-rc.30': {f'6.0.0-rc.{i}' for i in range(1,30)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
@@ -373,13 +374,8 @@ def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
     print('User data restored.' if source else 'Library location changed.','\nLibrary:',root,'\nOriginal book files unchanged. Open: library')
 
 def desktop_contents(launcher,app):
-    executable=str(launcher)
-    if any(ch in executable for ch in ('\n','\r','\\','"','$',chr(96),'%')):raise ValueError('Unsupported desktop launcher path; use terminal launcher')
-    legacy=('[Desktop Entry]\nType=Application\nName=Либра.\nName[en]=Libra\nComment=Local personal library\nExec="'+executable+'"\nTerminal=false\nCategories=Education;Office;\nIcon=accessories-dictionary\n').encode()
-    icon=app/'libra.svg'
-    if not icon.is_file() or icon.is_symlink() or any(ch in str(icon) for ch in ('\n','\r','\\')):raise ValueError('Invalid installed Libra icon')
-    contents=legacy.replace(b'Icon=accessories-dictionary\n',('Icon='+str(icon)+'\nStartupWMClass=127.0.0.1_libra-desktop\nActions=Browser;\n\n[Desktop Action Browser]\nName=Open in browser\nName[ru]=Открыть в браузере\nExec="'+executable+'" --browser\n').encode())
-    return legacy,contents
+    return recovery.desktop_contents(launcher,app)
+
 
 def desktop(launcher):
     state=locations()[1]
@@ -389,17 +385,25 @@ def desktop(launcher):
         return _desktop(launcher)
 
 def _desktop(launcher):
-    directory=xdg('XDG_DATA_HOME','.local/share')/'applications';directory.mkdir(parents=True,exist_ok=True)
+    directory=xdg('XDG_DATA_HOME','.local/share')/'applications';recovery.durable_mkdir(directory)
     target=directory/'libra-local.desktop'
     legacy,contents=desktop_contents(launcher,locations()[0])
     if target.is_symlink() or (target.exists() and not target.is_file()):raise ValueError('Unsafe desktop entry; not overwriting')
     if target.exists():
         previous=target.read_bytes()
-        if previous==legacy:atomic(target,contents,0o644)
+        if previous==legacy:recovery.atomic(target,contents,0o644)
         elif previous!=contents:raise ValueError('Desktop entry already exists; not overwriting')
     else:
-        fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644)
-        with os.fdopen(fd,'wb') as f:f.write(contents)
+        # Publish a fully synced file without ever replacing an occupied path.
+        with tempfile.NamedTemporaryFile(dir=directory,prefix='.libra-desktop-',delete=False) as f:
+            temp=Path(f.name)
+            try:
+                os.fchmod(f.fileno(),0o644)
+                f.write(contents);f.flush();os.fsync(f.fileno())
+                os.link(temp,target)
+                recovery.sync_dir(directory)
+            finally:temp.unlink(missing_ok=True)
+        recovery.sync_dir(directory)
     print('Desktop menu entry:',target)
 
 def installed_receipt(app,state,launcher):
@@ -467,7 +471,7 @@ def retire(app,state,cfg,launcher,restore=False):
             if retired_path(shortcut).exists() or retired_path(shortcut).is_symlink():
                 archived=retired_path(shortcut)
                 if archived.is_symlink() or not archived.is_file():raise ValueError('Unsafe retired shortcut')
-                # The icon in the shortcut refers to the original app path.
+                if archived.read_bytes() not in recovery.desktop_contents(launcher,app,actual_app=stored_app):raise ValueError('Unrecognized retired desktop shortcut; not publishing')
                 pairs.append((shortcut,archived))
         else:
             installed_receipt(app,state,launcher)

@@ -273,6 +273,90 @@ lifecycle.retire(*lifecycle.locations(),restore=sys.argv[2]=='yes')
                     if restore:self.assertEqual(shortcut.read_bytes(),original)
                     self.assert_prior()
 
+    def test_rollback_bound_to_original_installation_and_legacy_refused(self):
+        # A real rollback journal, with two disposable installations.
+        (self.app/'ui.css').unlink() # simulate a file absent from the older installation
+        self.inject("""import os,signal,recovery
+app,state,cfg,launcher=recovery.locations()
+recovery.begin(app,state,cfg,launcher,'update')
+os.kill(os.getpid(),signal.SIGKILL)
+""",source=True)
+        other=self.home/'other-home'
+        foreign_app=other/'data/library'
+        foreign_config=other/'config/library/config.json'
+        foreign_launcher=other/'.local/bin/library'
+        shutil.copytree(self.app,foreign_app)
+        foreign_config.parent.mkdir(parents=True)
+        foreign_config.write_text(json.dumps({'base':str(self.root),'port':19371,'instance':'other-installation'}))
+        foreign_launcher.parent.mkdir(parents=True)
+        foreign_launcher.write_bytes(b'other launcher')
+        # An absent-at-origin file must not be deleted in the other installation.
+        (foreign_app/'ui.css').write_bytes(b'other optional file')
+        protected=[foreign_config,foreign_launcher,foreign_app/'core.js',foreign_app/'server.py',foreign_app/'ui.css']
+        protected[2].write_bytes(b'other core')
+        before={p:p.read_bytes() for p in protected}
+        env={**self.env,'HOME':str(other),'XDG_DATA_HOME':str(other/'data'),'XDG_CONFIG_HOME':str(other/'config')}
+        journal_before=(self.pending/'manifest.json').read_bytes()
+        for helper in (ROOT/'app/recovery.py',self.pending/'recover.py',self.launcher):
+            with self.subTest(helper=helper.name):
+                result=self.cmd(helper,'--recover','--yes',ok=False,env=env)
+                self.assertIn('different installation locations',result.stderr)
+                self.assertEqual(before,{p:p.read_bytes() for p in protected})
+                self.assertEqual((self.pending/'manifest.json').read_bytes(),journal_before)
+        manifest=self.pending/'manifest.json'
+        old=json.loads(journal_before)
+        old['format']=1;old.pop('location_digest')
+        manifest.write_text(json.dumps(old))
+        try:
+            self.cmd(ROOT/'app/recovery.py','--recover','--yes',ok=False)
+            self.cli('--recover','--yes',ok=False)
+            self.assertTrue(self.pending.exists())
+            self.assertEqual(self.cfg.read_bytes(),self.prior)
+        finally:manifest.write_bytes(journal_before)
+        self.cli('--recover','--yes')
+        self.assert_prior()
+
+    def test_archived_shortcut_must_match_known_managed_entry(self):
+        self.cli('--desktop')
+        shortcut=self.home/'data/applications/libra-local.desktop'
+        original=shortcut.read_bytes()
+        self.cli('--uninstall','--yes')
+        retired=self.app.with_name(self.app.name+'.libra-retired')
+        archived=shortcut.with_name(shortcut.name+'.libra-retired')
+        archived.write_bytes(b'[Desktop Entry]\nType=Application\nName=Not Libra\nExec=/bin/false\n')
+        marker=self.state.parent/'.libra-moves-pending.json'
+        self.cmd(retired/'lifecycle.py','--reactivate','--yes',ok=False)
+        self.assertTrue(retired.is_dir());self.assertFalse(self.app.exists())
+        self.assertFalse(self.launcher.exists());self.assertFalse(shortcut.exists())
+        self.assertFalse(marker.exists())
+        self.assertIn(b'Not Libra',archived.read_bytes())
+        archived.write_bytes(original)
+        self.cmd(retired/'lifecycle.py','--reactivate','--yes')
+        self.assertEqual(shortcut.read_bytes(),original)
+        self.assert_prior()
+
+    def test_desktop_publication_interrupted_before_and_after_link(self):
+        shortcut=self.home/'data/applications/libra-local.desktop'
+        code="""import os,sys,signal,lifecycle
+original=os.link
+def crash(a,b,*args,**kwargs):
+    if str(b).endswith('/libra-local.desktop'):
+        if sys.argv[1]=='after':original(a,b,*args,**kwargs)
+        os.kill(os.getpid(),signal.SIGKILL)
+    return original(a,b,*args,**kwargs)
+os.link=crash
+lifecycle.desktop(lifecycle.locations()[3])
+"""
+        self.inject(code,'before')
+        self.assertFalse(shortcut.exists())
+        self.cli('--desktop')
+        expected=shortcut.read_bytes()
+        shortcut.unlink()
+        self.inject(code,'after')
+        self.assertEqual(shortcut.read_bytes(),expected)
+        self.cli('--desktop')
+        self.assertEqual(shortcut.read_bytes(),expected)
+
     def test_direct_refresh_serializes_with_launch_lock(self):
         with (self.state/'launch.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)

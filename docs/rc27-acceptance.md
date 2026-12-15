@@ -43,3 +43,7 @@ No license, tag, repository visibility or installed user data changed as part of
 ## RC29 additional manual acceptance
 
 The new lifecycle move journal completes a recorded installation, retirement or reactivation rather than undoing it. On a disposable test installation, verify recovery from trusted RC29 source using the original HOME/XDG locations, preservation of books and SQLite/config on retirement/reactivation, refusal on occupied destinations and interruption before/after journal publication. Do not simulate physical power loss on the sole copy of user data. The automated SIGKILL suite is separate evidence; do not mark this row accepted from CI alone.
+
+## RC30 acceptance gate
+
+The independent RC29 review rejected release. Verify all four findings on the exact RC30 commit, including wrong HOME/XDG with two installations, changed staged PDF.js/config/SQLite, retired shortcut substitution, interrupted shortcut publication and refusal of old unbound pending journals. Keep stable HOLD until independent acceptance and the remaining physical desktop, historical migration, privacy/history and licensing gates are satisfied.
