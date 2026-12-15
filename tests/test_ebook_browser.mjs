@@ -125,7 +125,7 @@ http.serve_forever()`],{env,cwd:app});
  await expect("document.getElementById('markBtn').getAttribute('aria-pressed')==='true'",'bookmark');
  await waitFor(async()=>{const b=await state(ebookState);return b.bookmarks.length===1&&b.position.offset>0},'persisted reflow position');
  // Select a real FB2 text range, save a quote, then verify the same anchor after reflow.
- await expect("CSS.highlights.has('libra-quote-yellow')",'annotation loaded');
+ await expect("document.body.dataset.annotationsReady==='true' && CSS.highlights.has('libra-quote-yellow')",'annotation loaded');
  await evaluate(`(()=>{const n=document.querySelector('#text p').firstChild;const r=new Range();r.setStart(n,0);r.setEnd(n,Math.min(12,n.length));const s=getSelection();s.removeAllRanges();s.addRange(r);document.getElementById('stage').dispatchEvent(new PointerEvent('pointerup',{button:0,bubbles:true}));})()`);
  await expect("!document.querySelector('.annotation-menu').hidden",'selection menu');
  await evaluate("[...document.querySelectorAll('.annotation-menu button')].find(x=>x.textContent==='Цитата').click()");
@@ -169,7 +169,7 @@ http.serve_forever()`],{env,cwd:app});
  await go('/reader?path=Books%2Fsample.pdf');
  await expect("document.querySelector('.pdf-page canvas')!==null && !document.getElementById('zoomPlus').disabled",'PDF fixture');
  await show();
- await expect("CSS.highlights.has('libra-quote-yellow')",'PDF annotation loaded');
+ await expect("document.body.dataset.annotationsReady==='true' && CSS.highlights.has('libra-quote-yellow')",'PDF annotation loaded');
  await evaluate(`(()=>{const n=document.querySelector('.textLayer').firstChild;const r=new Range();r.setStart(n,0);r.setEnd(n,10);const s=getSelection();s.removeAllRanges();s.addRange(r);document.getElementById('stage').dispatchEvent(new PointerEvent('pointerup',{button:0,bubbles:true}));})()`);
  await expect("!document.querySelector('.annotation-menu').hidden",'PDF selection menu');
  await evaluate("[...document.querySelectorAll('.annotation-menu button')].find(x=>x.textContent==='Цитата').click()");
