@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.2.3**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.2.4**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -113,3 +113,6 @@ Generated or manually edited PDF outlines save a separate local SQLite draft bef
 
 ## Find printed contents (5.2.3)
 In the PDF outline generator, Find contents scans the text layer of the first 40 and last 20 unique physical pages, never the entire book by default. An optional manual range searches at most 40 pages. The existing layout parser and heuristics rank up to five contiguous candidate groups (multilingual headings, numbered entries, ascending labels, dot leaders, density and negative index/bibliography headings). Scores are not probabilities; sparse or unusual contents may be missed. Candidate previews show parsed titles and printed numbers; open a candidate in the reader to inspect the actual page. Confirm the selected pages to fill the existing range, then explicitly start local recognition or authorize Codex. Search with OCR is a separate manual action over at most 12 physical pages, using cached OCR or Tesseract. Cancellation stops after the current operation; no automatic AI calls, whole-book OCR or new dependencies. The existing printed-number mapping and saved draft remain separate. Browser test startup timeout increased to 45 seconds; focus and assertion checks retained.
+
+## Verify outline destinations (5.2.4)
+The PDF outline editor offers explicit local destination checks, in batches of up to 60 entries. For each valid target, it reads the PDF.js text layer on the target and up to two pages in either direction, caching each page once per batch (at most 300 distinct pages). The check looks for a full normalized heading or a short consecutive multiline heading near the top of a page or in heading-like text, and excludes detected contents/index pages. Repeated matches are ambiguous, missing text is reported, and a nearby unique text match can be inspected and applied only by a user action. A text match does not prove a chapter begins there; different wording, equations, scans, or unusual layouts may not match. Checks are advisory, transient, invalidated on edits, and cancellable between page reads. The accepted outline is unchanged until normal draft acceptance; no AI, OCR, file edits or added dependencies.

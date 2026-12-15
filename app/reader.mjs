@@ -303,6 +303,50 @@ function groupContentsCandidates(results){
  return groups.sort((a,b)=>b.score-a.score||a.pages[0].page-b.pages[0].page).slice(0,5)
 }
 
+// Conservative heading evidence, not proof of a section's exact starting page.
+function normalizeDestinationTitle(value){
+ return String(value||'').normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/[\p{P}]/gu,c=>['-','/','\\','_','%','§','‐','–','—'].includes(c)?c:' ').replace(/\s+/g,' ').trim()
+}
+function destinationPageIndex(tokens,max){
+ const limited=tokens.slice(0,2400),rows=contentsRows(limited).filter(r=>r.y>=.025&&r.y<=.94);
+ if(!rows.length)return {readable:false,headings:new Set(),contents:false};
+ const heights=rows.map(r=>r.h).sort((a,b)=>a-b),median=heights[Math.floor(heights.length/2)]||.01;
+ const lines=rows.map(r=>({text:r.parts.map(p=>p.text).join(' ').trim(),y:r.y,h:r.h}));
+ const headings=new Set();
+ const toc=scoreContentsPage(limited,max);
+ // A detected contents/index page is not evidence that the actual chapter starts there.
+ const excluded=toc.candidate||toc.reasons.includes('указатель / библиография');
+ if(!excluded)for(let i=0;i<lines.length;i++){
+  const first=lines[i];
+  const numbered=/^(?:глава|часть|раздел|лекция|chapter|part|section|lecture|§)\b/iu.test(first.text)||/^(?:глава|часть|раздел|лекция)\s/iu.test(first.text)||/^\d+(?:\.\d+){1,4}\.?\s+\p{L}/u.test(first.text);
+  if(!(i<20&&first.y<.65||first.h>=median*1.22||numbered))continue;
+  if(/\.{2,}\s*(?:\d+|[IVXLCDM]+)\s*$/iu.test(first.text))continue;
+  let text=first.text;
+  for(let n=0;n<3&&i+n<lines.length;n++){
+   if(n){const a=lines[i+n-1],next=lines[i+n];if(next.y-a.y>Math.max(.035,2.4*Math.max(a.h,next.h))||/\.{2,}\s*(?:\d+|[IVXLCDM]+)\s*$/iu.test(next.text))break;text+=' '+next.text}
+   if(text.length>300)break;
+   const norm=normalizeDestinationTitle(text);
+   if(norm&&/\p{L}/u.test(norm))headings.add(norm)
+  }
+ }
+ return {readable:lines.some(l=>/\p{L}/u.test(l.text)),headings,contents:excluded}
+}
+function destinationWindow(page,max){
+ if(!Number.isInteger(page)||page<1||page>max)return [];
+ return [page,page-1,page+1,page-2,page+2].filter(n=>n>=1&&n<=max)
+}
+function classifyDestination(title,page,max,indexes){
+ const norm=normalizeDestinationTitle(title),window=destinationWindow(page,max);
+ if(!norm||!/\p{L}/u.test(norm)||!window.length)return {kind:'invalid',matches:[],missing:0};
+ const matches=[],missing=window.filter(n=>!indexes.get(n)?.readable).length;
+ for(const n of window)if(indexes.get(n)?.headings.has(norm))matches.push(n);
+ matches.sort((a,b)=>a-b);
+ if(matches.length>1)return {kind:'ambiguous',matches,missing};
+ if(matches[0]===page)return {kind:'match',matches,missing};
+ if(matches.length)return {kind:'near',matches,missing};
+ return {kind:indexes.get(page)?.readable?'unmatched':'unreadable',matches,missing}
+}
+
 let generatedEntries=null,outlineBusy=false,outlineRun=0,markedContents=new Set(),hasNativeOutline=false;
 const outlineRequest=(action,entries,expected,extra={})=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries}),...(expected===undefined?{}:{expected}),...extra},action==='draft-put'&&JSON.stringify(extra).length<12000);
 let storedDraft=null,draftLatest=null,draftSaved=null,draftBase=null,draftWriting=null,draftTimer=null,draftError='';
@@ -408,6 +452,81 @@ async function generateOutline(useOCR){
   editGeneratedOutline(entries,'Найдено разделов: '+entries.length+' · '+report+' · Проверь результат перед сохранением.')
  }catch(e){displayGeneratedOutline('Не удалось создать оглавление: '+e.message)}finally{outlineBusy=false}
 }
+let destinationCheckRun=null;
+function cancelDestinationCheck(){if(destinationCheckRun)destinationCheckRun.cancelled=true}
+function destinationVerification(rows,actions,capture){
+ const summary=el('p','','empty'),results=new Map();
+ summary.setAttribute('role','status');
+ const check=outlineButton('Проверить переходы',()=>run()),stop=outlineButton('Остановить проверку',cancelDestinationCheck);stop.disabled=true;
+ const help=el('p','Локальная сверка названий с текстом PDF · до 60 разделов за запуск, ±2 страницы. Без OCR и ИИ. Совпадение не доказывает начало главы.','empty');
+ function rowValue(row){return {title:row.children[0].value,page:row.children[1].value===''?null:Number(row.children[1].value)}}
+ function refreshSummary(prefix=''){
+  for(const row of results.keys())if(!rows.contains(row))results.delete(row);
+  const counts={match:0,near:0,ambiguous:0,unmatched:0,unreadable:0,invalid:0};
+  for(const r of results.values())counts[r.kind]++;
+  const done=results.size,total=rows.children.length;
+  summary.textContent=(prefix?prefix+' · ':'')+'Проверено '+done+' из '+total+(done?' · совпадений: '+counts.match+' · рядом: '+counts.near+' · требуют проверки: '+(done-counts.match-counts.near):'');
+  check.textContent=done&&done<total?'Проверить следующие разделы':done&&done===total?'Проверить заново':'Проверить переходы'
+ }
+ function clearRow(row){results.delete(row);row.querySelector('.destination-result')?.remove();delete row.dataset.destinationCheck}
+ function clearAll(){for(const row of results.keys())clearRow(row);results.clear()}
+ function show(row,result,original){
+  clearRow(row);results.set(row,result);row.dataset.destinationCheck=result.kind;
+  const labels={match:'Совпадение на указанной странице',near:'Совпадение рядом: PDF '+result.matches[0],ambiguous:'Несколько совпадений: PDF '+result.matches.join(', '),unmatched:'Заголовок не найден в проверенном диапазоне',unreadable:'Нет доступного текста на целевой странице',invalid:'Заполни название и корректную страницу PDF'};
+  const box=el('div','','destination-result'),label=el('span',labels[result.kind],'destination-label');
+  label.dataset.kind=result.kind;box.append(label);
+  if(result.missing&&result.kind!=='invalid')box.append(el('small','Без доступного текста: '+result.missing+' стр. из диапазона.','destination-note'));
+  if(Number.isInteger(original.page)&&original.page>=1&&original.page<=doc.numPages)box.append(outlineButton('Посмотреть PDF '+original.page,()=>render(original.page,'position'),'destination-action'));
+  for(const n of result.matches.filter(n=>n!==original.page)){
+   box.append(outlineButton('Посмотреть PDF '+n,()=>render(n,'position'),'destination-action'));
+   if(result.kind==='near')box.append(outlineButton('Использовать PDF '+n,()=>{
+    if(outlineBusy||!rows.contains(row)||rowValue(row).title!==original.title||rowValue(row).page!==original.page)return;
+    row.children[1].value=String(n);clearRow(row);capture(true);refreshSummary('Номер обновлён вручную')
+   },'destination-action destination-use'))
+  }
+  row.append(box)
+ }
+ async function run(){
+  if(outlineBusy||!rows.isConnected)return;
+  if(results.size===rows.children.length)clearAll();
+  const batch=[...rows.children].filter(row=>!results.has(row)).slice(0,60);
+  if(!batch.length){refreshSummary();return}
+  const job={cancelled:false},cache=new Map();destinationCheckRun=job;outlineBusy=true;
+  const disabled=[...rows.querySelectorAll('input,select,button'),...actions.querySelectorAll('button')].map(e=>[e,e.disabled]);
+  disabled.forEach(([e])=>e.disabled=true);stop.disabled=false;
+  async function get(n){
+   if(cache.has(n))return;
+   if(job.cancelled)return;
+   try{
+    const p=await doc.getPage(n);if(job.cancelled)return;
+    const c=await p.getTextContent();if(job.cancelled)return;
+    cache.set(n,destinationPageIndex(contentsPageTokens(c.items||[],p.getViewport({scale:1})),doc.numPages))
+   }catch{cache.set(n,{readable:false,headings:new Set(),contents:false})}
+  }
+  try{
+   for(let i=0;i<batch.length&&!job.cancelled&&rows.isConnected;i++){
+    const row=batch[i],value=rowValue(row),window=destinationWindow(value.page,doc.numPages);
+    if(normalizeDestinationTitle(value.title))for(const n of window){if(job.cancelled)break;await get(n)}
+    if(job.cancelled||!rows.isConnected)break;
+    show(row,classifyDestination(value.title,value.page,doc.numPages,cache),value);
+    // New controls on completed rows must not mutate the draft during the scan.
+    for(const button of row.querySelectorAll('.destination-result button')){disabled.push([button,button.disabled]);button.disabled=true}
+    refreshSummary('Сверка '+(i+1)+' из '+batch.length);
+    await new Promise(r=>setTimeout(r,0))
+   }
+  }finally{
+   if(destinationCheckRun===job)destinationCheckRun=null;
+   outlineBusy=false;disabled.forEach(([e,was])=>e.disabled=was);stop.disabled=true;
+   if(rows.isConnected)refreshSummary(job.cancelled?'Проверка остановлена':'Проверка завершена')
+  }
+ }
+ rows.addEventListener('input',e=>{const row=e.target.closest('.generated-outline-row');if(row){clearRow(row);refreshSummary()}});
+ rows.addEventListener('change',e=>{const row=e.target.closest('.generated-outline-row');if(row){clearRow(row);refreshSummary()}});
+ // Add/remove rows can invalidate the summary without changing input values.
+ new MutationObserver(()=>refreshSummary()).observe(rows,{childList:true});
+ actions.append(check,stop,help,summary);refreshSummary()
+}
+
 function editGeneratedOutline(preview=null,message='',expected=undefined){
  if(outlineBusy&&preview===null)return;const list=$('toc'),draft=(preview||generatedEntries||[]).map(e=>({...e}));list.replaceChildren();
  const rows=el('div','','generated-outline-edit'),status=el('p','','empty'),actions=el('div','','generated-outline-tools');
@@ -430,6 +549,7 @@ function editGeneratedOutline(preview=null,message='',expected=undefined){
   }catch(e){status.textContent=e.message}finally{outlineBusy=false;controls.forEach(b=>b.disabled=false)}
  });
  actions.append(outlineButton('+ Раздел',()=>{if(rows.children.length<1000){add({title:'',page:current});capture()}}),save,outlineButton('Отмена',()=>{if(!outlineBusy){capture(true);displayGeneratedOutline('Черновик оставлен для продолжения.')}}));if(message)list.append(el('p',message,'empty'));list.append(actions,el('p','Название · страница PDF · уровень','empty'),rows,draftStatusLine(),status);
+ destinationVerification(rows,actions,capture);
  rows.addEventListener('input',()=>capture());rows.addEventListener('change',()=>capture());capture(true)
 }
 
@@ -542,7 +662,7 @@ function cancelAI(){
  const job=aiJob;if(!job)return;job.cancelled=true;
  if(job.id)aiRequest('cancel',{job_id:job.id}).catch(()=>{});
 }
-window.addEventListener('pagehide',()=>{cancelContentsFind();cancelAI()});
+window.addEventListener('pagehide',()=>{cancelDestinationCheck();cancelContentsFind();cancelAI()});
 async function recognizeAIContents(pages){
  if(outlineBusy)return;
  outlineBusy=true;const job={id:null,cancelled:false};aiJob=job;
@@ -634,7 +754,7 @@ async function loadGeneratedOutline(){
 function tocNodes(items,parent,depth=0){if(depth>20)return;for(const item of items||[]){const node=el('div','','toc-node');const line=el('div','','toc-line');const nested=!!item.items?.length;const children=el('div','','toc-children');children.hidden=true;if(nested){const toggle=el('button','','toc-toggle');toggle.innerHTML=icon('right');toggle.setAttribute('aria-label','Раскрыть подразделы: '+(item.title||'Раздел'));toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>{children.hidden=!children.hidden;toggle.setAttribute('aria-expanded',String(!children.hidden));toggle.innerHTML=icon(children.hidden?'right':'down')};line.append(toggle)}else line.append(el('span','','toc-spacer'));const b=el('button','','toc-link');b.append(el('span',item.title||'Раздел','toc-label'));const num=el('span','','toc-number');b.append(num);b.disabled=!item.dest;if(item.dest){b.onclick=async()=>{await gotoDest(item.dest);closeOutline()};tocEntries.push({item,node,b,num})}line.append(b);node.append(line);if(nested){tocNodes(item.items,children,depth+1);node.append(children)}parent.append(node)}}
 function highlightToc(n){let active=null;for(const x of tocEntries){if(x.page!=null&&x.page<=n&&(!active||x.page>=active.page))active=x}for(const x of tocEntries){if(x===active)x.b.setAttribute('aria-current','location');else x.b.removeAttribute('aria-current')}return active}
 function revealToc(){const active=highlightToc(current);if(!active)return;let p=active.node.parentElement;while(p&&p.id!=='toc'){if(p.classList.contains('toc-children')&&p.hidden)p.parentElement.querySelector('.toc-toggle')?.click();p=p.parentElement}const sc=$('toc'),a=active.b.getBoundingClientRect(),b=sc.getBoundingClientRect();if(a.top<b.top)sc.scrollTop+=a.top-b.top;else if(a.bottom>b.bottom)sc.scrollTop+=a.bottom-b.bottom}
-function openTab(next,show=true){if(next!=='toc'){cancelContentsFind();cancelAI();}tab=next;closePopup();for(const n of ['toc','marks','search'])$(n).hidden=n!==tab;$('panelTitle').textContent={toc:'Оглавление',marks:'Закладки',search:'Поиск по тексту'}[tab];if(show){showControls(true);$('outline').hidden=false}$('outlineToggle').setAttribute('aria-expanded',String(!$('outline').hidden));if(next==='search'&&show)$('query').focus();if(next==='toc'&&show)revealToc()}
+function openTab(next,show=true){if(next!=='toc'){cancelDestinationCheck();cancelContentsFind();cancelAI();}tab=next;closePopup();for(const n of ['toc','marks','search'])$(n).hidden=n!==tab;$('panelTitle').textContent={toc:'Оглавление',marks:'Закладки',search:'Поиск по тексту'}[tab];if(show){showControls(true);$('outline').hidden=false}$('outlineToggle').setAttribute('aria-expanded',String(!$('outline').hidden));if(next==='search'&&show)$('query').focus();if(next==='toc'&&show)revealToc()}
 function showBookmark(){const mark=info?.bookmarks?.find(b=>b.page===current),button=$('marksToggle');button.innerHTML=icon(mark?'bookmarkfill':'bookmark');button.setAttribute('aria-pressed',String(!!mark));button.title=mark?'Удалить закладку':'Добавить закладку';button.setAttribute('aria-label',button.title);button.disabled=!ready||bookmarkBusy;$('bookmark').disabled=button.disabled;const add=$('marks').querySelector('.add-mark');if(add){add.disabled=button.disabled;add.textContent=mark?'Удалить закладку текущей страницы':'+ Добавить текущую страницу'}}
 function drawBookmarks(){const list=$('marks');list.replaceChildren();if(!info.bookmarks?.length){const p=document.createElement('p');p.className='empty';p.textContent='Закладок пока нет.';list.append(p);return}for(const mark of info.bookmarks){const row=document.createElement('div');row.className='markrow';const go=document.createElement('button');go.textContent='Страница '+mark.page;go.onclick=()=>render(mark.page,readingAction());const del=document.createElement('button');del.className='minor';del.innerHTML=icon('trash');del.title='Удалить';del.setAttribute('aria-label','Удалить закладку '+mark.page);del.onclick=()=>saveMark(mark.page,'remove','');row.append(go,del);list.append(row)}}
 async function saveMark(n,action,label){if(bookmarkBusy)return;bookmarkBusy=true;showBookmark();try{const result=await post('/api/reader-bookmark',{path,page:n,pages:doc.numPages,action,label});info.bookmarks=result.bookmarks;drawBookmarks();statusText(action==='put'?'Закладка сохранена':'Закладка удалена')}catch(e){statusText(e.message)}finally{bookmarkBusy=false;showBookmark()}}
@@ -715,7 +835,7 @@ $('menuProgress').addEventListener('input',e=>{const x=e.target;const min=Number
 
 function el(tag,txt='',cls=''){const e=document.createElement(tag);e.textContent=txt;if(cls)e.className=cls;return e}
 function closePopup(){panel='';$('popup').hidden=true;$('popup').replaceChildren();$('statusToggle').setAttribute('aria-expanded','false');$('identity').setAttribute('aria-expanded','false')}
-function closeOutline(){cancelContentsFind();cancelAI();$('outline').hidden=true;$('outlineToggle').setAttribute('aria-expanded','false')}
+function closeOutline(){cancelDestinationCheck();cancelContentsFind();cancelAI();$('outline').hidden=true;$('outlineToggle').setAttribute('aria-expanded','false')}
 function showControls(v){controls=v;$('readerNav').hidden=!v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePopup();closeOutline();stage.focus({preventScroll:true})}$('hint').classList.add('fade')}
 function toggleTab(t){if(!$('outline').hidden&&tab===t)closeOutline();else openTab(t)}
 function pop(name,title,left=false){if(panel===name){closePopup();return null}closePopup();closeOutline();showControls(true);panel=name;const p=$('popup');p.replaceChildren();p.className='popup'+(left?' left':'');p.dataset.panel=name;p.hidden=false;const h=el('div','','pophead');h.append(el('h2',title));const b=el('button','','icon');b.innerHTML=icon('close');b.setAttribute('aria-label','Закрыть');b.onclick=closePopup;h.append(b);p.append(h);return p}

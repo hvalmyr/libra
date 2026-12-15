@@ -348,3 +348,38 @@ assert.deepEqual(Array.from(groups[1].pages,p=>p.page),[700]);
 `,{assert});
 """
         subprocess.run(['node','-e',code],cwd=ROOT,check=True)
+
+
+    @unittest.skipUnless(shutil.which('node'),'node required for destination checks')
+    def test_outline_destination_evidence(self):
+        code=r"""const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const s=fs.readFileSync('app/reader.mjs','utf8'),start=s.indexOf('function printedPage('),end=s.indexOf('let generatedEntries=',start);
+vm.runInNewContext(s.slice(start,end)+
+String.raw`
+const t=(text,x,right,y,h=.012)=>({text,x,right,y,h});
+const body=t('Ordinary body sentence with more text.',.1,.8,.31);
+const page=title=>destinationPageIndex([t(title,.1,.7,.14,.025),body],100);
+const blank=destinationPageIndex([],100);
+const toc=destinationPageIndex([t('Contents',.1,.4,.05),t('Chapter 1 Introduction',.1,.55,.13),t('1',.88,.9,.13),t('Chapter 2 Results',.1,.55,.18),t('7',.88,.9,.18)],100);
+assert(toc.contents&&!toc.headings.has('chapter 1 introduction'));
+assert.equal(normalizeDestinationTitle('ГЛАВА 1: Ёлка'),'глава 1 елка');
+assert.notEqual(normalizeDestinationTitle('Chapter 1: x + y'),normalizeDestinationTitle('Chapter 1: x - y'));
+const a=page('Chapter 1 Introduction'),b=page('Chapter 2 Results');
+assert(a.headings.has('chapter 1 introduction'));
+assert(!a.headings.has('introduction'));
+const multi=destinationPageIndex([t('Глава 3',.1,.35,.1,.025),t('Теория множеств',.1,.65,.13,.025),body],100);
+assert(multi.headings.has('глава 3 теория множеств'));
+const idx=new Map([[1,a],[2,toc],[3,b],[4,blank],[5,page('Other heading')]]);
+assert.equal(classifyDestination('Chapter 1: Introduction',1,5,idx).kind,'match');
+const near=classifyDestination('Chapter 1 Introduction',2,5,idx);
+assert.equal(near.kind,'near');assert.deepEqual(Array.from(near.matches),[1]);
+idx.set(3,a);
+assert.equal(classifyDestination('Chapter 1 Introduction',2,5,idx).kind,'ambiguous');
+assert.equal(classifyDestination('Unknown',4,5,idx).kind,'unreadable');
+assert.equal(classifyDestination('Unknown',2,5,idx).kind,'unmatched');
+assert.equal(classifyDestination('Unknown',null,5,idx).kind,'invalid');
+assert.deepEqual(Array.from(destinationWindow(1,2)),[1,2]);
+assert.deepEqual(Array.from(destinationWindow(100,100)),[100,99,98]);
+`,{assert});
+"""
+        subprocess.run(['node','-e',code],cwd=ROOT,check=True)
