@@ -132,7 +132,7 @@ function choices(parent,label,options,selected,fn){
  for(const [v,t] of options){const b=button(t,()=>{fn(v);row.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))});b.setAttribute('aria-pressed',String(v===selected));row.append(b)}parent.append(row);
 }
 function appearance(){
- const p=openPanel('appearance','Вид чтения');if(!p)return;p.append(button('Учёба',()=>annotationUI.study(),'outline-tool'),button('Ввести формулу LaTeX',()=>annotationUI.formula(),'outline-tool'),button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));
+ const p=openPanel('appearance','Вид чтения');if(!p)return;
  choices(p,'Тема',[['white','Белая'],['light','Бумага'],['dark','Чернила'],['black','Чёрная']],document.documentElement.dataset.theme,theme);
  choices(p,'Шрифт',[['serif','Антиква'],['sans','Гротеск'],['mono','Моно']],prefs.font,v=>layoutChange(()=>prefs.font=v));
  choices(p,'Межстрочный интервал',[[1.35,'Плотно'],[1.6,'Обычно'],[1.9,'Свободно']],prefs.leading,v=>layoutChange(()=>prefs.leading=v));
@@ -140,6 +140,7 @@ function appearance(){
  choices(p,'Сторона панелей',[['left','Слева'],['right','Справа']],panelSide,setPanelSide);
  p.append(button('Полноэкранный режим',()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>{});closePanel()},'result'));
 }
+function additionalTools(){const p=openPanel('tools','Инструменты');if(!p)return;p.append(element('h3','Учёба и аннотации','reader-tool-heading'));p.append(button('Учёба',()=>annotationUI.study(),'outline-tool'),button('Ввести формулу LaTeX',()=>annotationUI.formula(),'outline-tool'),button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));}
 function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',true);if(!p)return;
  // Structural headings are derived from the sanitized tree without splitting chapters or shifting annotation units.
  function headings(v,out){if(!Array.isArray(v)||v[0]==='img')return;if(/^h[1-6]$/.test(v[0]))out.push(textOf(v).replace(/\s+/g,' ').trim());for(const x of v[1])headings(x,out)}
@@ -187,7 +188,7 @@ function search(){if(!ready)return;const p=openPanel('search','Поиск по �
  for(let i=0;i<info.chapters.length&&count<100;i++){const text=textOf(info.chapters[i].tree).replace(/\s+/g,' '),at=text.toLocaleLowerCase().indexOf(phrase);if(at<0)continue;count++;const b=button('',()=>{jumpChapter(i,0);closePanel()},'result');const m=element('span','','meta');m.append(element('strong',info.chapters[i].title),element('small',text.slice(Math.max(0,at-45),at+phrase.length+90)));b.append(m);list.append(b)}
  if(!count)list.append(element('p','Ничего не найдено.'))}};
 }
-$('library').onclick=()=>navigate(null);$('identity').onclick=quick;$('appearanceBtn').onclick=appearance;$('tocBtn').onclick=$('chapter').onclick=toc;
+$('library').onclick=()=>navigate(null);$('identity').onclick=quick;$('appearanceBtn').onclick=appearance;$('readerTools').onclick=additionalTools;$('tocBtn').onclick=$('chapter').onclick=toc;
 $('markBtn').onclick=mark;$('marksBtn').onclick=()=>annotationUI.notebook();$('statusBtn').onclick=statusMenu;$('searchBtn').onclick=search;$('close').onclick=()=>closePanel(true);
 $('smaller').onclick=()=>changeSize(-2);$('larger').onclick=()=>changeSize(2);$('fontReset').onclick=()=>layoutChange(()=>prefs.size=20);
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);

@@ -117,7 +117,7 @@ export function readerPanelFocus(stage){
  function capture(){
   let node=document.activeElement;
   if(inWorkspace()){
-   try{const parentNode=window.parent.document.activeElement;if(parentNode?.matches('[data-reader-control]'))node=parentNode}catch{}
+   try{const parentNode=window.parent.document.activeElement;if(parentNode?.matches('[data-reader-control],#workspaceMore'))node=parentNode}catch{}
   }
   if(node?.closest('.popup'))return;
   origin=usable(node)&&node!==document.body?node:stage

@@ -81,3 +81,7 @@ RC11 passed source/browser, real release-bundle and virtual desktop jobs (Action
 ## RC13 information architecture
 
 RC12 passed all three CI jobs (49607562971). RC13 groups folders, collections and indexed text discovery inside Library; the four main sections are Home, Library, Notebook and Learning. Ctrl+K and a visible search trigger open a non-destructive local search dialog for material metadata, notebook entries and indexed text. Requests are generation-guarded; results are capped and index scope is disclosed. Favorites can be combined with status, and home lists have progressive disclosure. Tests cover navigation, scope, result retrieval and preservation of the current view. Prior backup compatibility extends through RC12. Physical desktop, assistive-technology and stable release gates remain outstanding.
+
+## RC14 reader workflow
+
+RC13 passed all three CI jobs (49608350868). RC14 separates visual preferences from study and PDF tools, adds a responsive overflow for the single-row reader toolbar, and makes split panes resizable via pointer or keyboard (25–75%, double click resets). Session storage restores open books and split proportions on reload of the same window, using saved reading positions; a newly opened direct link takes priority. Browser assertions cover the narrow header, split controls and reload. Prior backup compatibility extends through RC13. Actual desktop and assistive-technology acceptance remain outstanding; closing the browser or opening a new window does not guarantee tab restoration.
