@@ -2,7 +2,7 @@
 
 Local-first personal library for Linux. Python standard-library server, SQLite, browser interface, local PDF.js reader and learning planner.
 
-## Clean installation — 6.0.0-rc.8
+## Clean installation — 6.0.0-rc.9
 
 Linux, Python 3, Chromium-compatible browser, xdg-utils, and a locally unpacked official generic PDF.js distribution. Libra does not download dependencies automatically.
 
@@ -195,3 +195,7 @@ The offline bundle builder and both installation paths check the manifest versio
 ## Real bundle integration (RC8)
 
 The release-bundle CI job fetches the official PDF.js 5.4.149 generic distribution and verifies its pinned SHA-256 before extraction. It builds and installs an archive without Git into a temporary HOME/XDG environment, opens a real two-page PDF in Chromium, checks rendered canvas pixels, selectable text and persisted page navigation, exports user data, imports it into a second isolated installation with a copied book, and checks the restored position. Run locally using `python3 tests/release_bundle_smoke.py --pdfjs-dir /path/to/official/pdfjs` (Python 3.12, Node 22, Chromium, Poppler). No network is needed by this test when PDF.js is supplied. CI-only dependency retrieval does not change application runtime requirements. This is a headless integration check, not certification of Tk, physical desktop, Yomitan or a fresh OS installation.
+
+## Desktop integration test (RC9)
+
+Official PDF.js generic releases can contain `web/viewer.css` instead of `web/pdf_viewer.css`; Libra accepts both and serves the compatible stylesheet at the existing reader URL. The desktop CI job uses Xvfb, actual Tk widgets and the unpacked release with official PDF.js. Test-driven file picker and confirmation responses exercise installation, backup and restore, including the confirmation gate. It also opens a real Chromium app-mode window through the installed launcher. Test-only browser flags and temporary profiles never enter the shipped launcher. This does not certify native picker visuals, physical desktop compositors or Yomitan.

@@ -61,9 +61,11 @@ def choose_port():
 
 def pdfjs_source(value):
     p=Path(value).expanduser().resolve()
-    for name in ('build/pdf.mjs','build/pdf.worker.mjs','web/pdf_viewer.css'):
+    for name in ('build/pdf.mjs','build/pdf.worker.mjs'):
         q=p/name
         if not q.is_file() or q.is_symlink() or q.stat().st_size==0:raise ValueError('PDF.js distribution missing '+name)
+    if not any((p/name).is_file() and not (p/name).is_symlink() and (p/name).stat().st_size>0 for name in ('web/pdf_viewer.css','web/viewer.css')):
+        raise ValueError('PDF.js distribution missing viewer stylesheet')
     for q in p.rglob('*'):
         if q.is_symlink() or not (q.is_dir() or q.is_file()):raise ValueError('Unsafe PDF.js file: '+str(q))
     return p
@@ -212,6 +214,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.6': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5'},
             '6.0.0-rc.7': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6'},
             '6.0.0-rc.8': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7'},
+            '6.0.0-rc.9': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
         if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')

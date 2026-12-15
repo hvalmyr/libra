@@ -128,6 +128,22 @@ class Lifecycle(unittest.TestCase):
         self.run_cmd(ROOT/'deploy.py')
         self.assertEqual(json.loads(receipt.read_text())['repository'],str(ROOT))
 
+    def test_official_viewer_stylesheet_name(self):
+        import urllib.request
+        original=self.pdfjs/'web/pdf_viewer.css'
+        modern=original.with_name('viewer.css')
+        original.rename(modern)
+        self.install()
+        self.run_cmd(ROOT/'deploy.py')
+        self.addCleanup(self.cli,'--stop')
+        self.cli('--serve-only')
+        conf=json.loads(self.cfg.read_text())
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open('http://127.0.0.1:'+str(conf['port'])+'/pdfjs/web/pdf_viewer.css',timeout=5) as r:
+            self.assertEqual(r.headers.get_content_type(),'text/css')
+            self.assertEqual(r.read(),modern.read_bytes())
+        self.cli('--stop')
+
     def test_invalid_pdfjs_leaves_installation_absent(self):
         (self.pdfjs/'build/pdf.mjs').unlink()
         self.run_cmd(ROOT/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',self.pdfjs,ok=False)
@@ -213,7 +229,7 @@ class Lifecycle(unittest.TestCase):
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

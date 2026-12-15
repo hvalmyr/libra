@@ -45,3 +45,7 @@ Bundle integrity verification at build and install, mandatory manifest for bundl
 ## RC8 official PDF.js bundle gate
 
 Separate CI job with pinned official generic PDF.js 5.4.149 distribution and SHA-256 verification. Builds and installs the actual archive into two isolated user environments, exercises real Chromium/PDF.js rendering and text, reading-position persistence, server start/stop and cross-installation export/import. No fabricated PDF.js implementation or AI provider is used. Synthetic PDF document generated locally for the test. Actual CI outcome must be checked before release; desktop/Tk/Yomitan and separate physical machine checks remain outstanding. Prior RC1–RC7 archives remain supported.
+
+## RC9 virtual desktop gate
+
+RC8 official archive download and checksum succeeded, but build exposed the `viewer.css` vs `pdf_viewer.css` mismatch. RC9 accepts both distributions and preserves old installations. Separate Xvfb job covers real Tk widgets with controlled dialog return values, installed backup and restore, and actual Chromium app-mode launch. Real-bundle and source jobs remain mandatory. Actual job outcomes must be verified; physical desktop window grouping/geometry and Yomitan still require manual checks.

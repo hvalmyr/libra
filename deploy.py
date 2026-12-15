@@ -39,8 +39,9 @@ def main():
     launcher=Path.home()/'.local/bin/library'
     if any(p.is_symlink() for p in (app,state,cfg.parent,receipt)):raise SystemExit('Unsafe installation path')
     if launcher.is_symlink() or (launcher.exists() and not launcher.is_file()): raise SystemExit('Unexpected launcher path: '+str(launcher))
-    for p in (cfg,db,*(app/n for n in BASE_NAMES),app/'pdfjs/build/pdf.mjs',app/'pdfjs/build/pdf.worker.mjs',app/'pdfjs/web/pdf_viewer.css'):
+    for p in (cfg,db,*(app/n for n in BASE_NAMES),app/'pdfjs/build/pdf.mjs',app/'pdfjs/build/pdf.worker.mjs'):
         if not p.is_file() or p.is_symlink(): raise SystemExit('Existing Libra 4.3.1/4.3.2 required: '+str(p))
+    if not any((app/name).is_file() and not (app/name).is_symlink() for name in ('pdfjs/web/pdf_viewer.css','pdfjs/web/viewer.css')):raise SystemExit('Existing PDF.js viewer stylesheet missing')
     def installed_hashes():
         result={}
         for n in NAMES:
