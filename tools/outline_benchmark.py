@@ -113,7 +113,8 @@ def worker(engine, pdf, case, work, source):
     if engine == "toc-forge":
         subprocess.run([sys.executable, "-m", "toc_forge", "--input", str(pdf),
                         "--output", str(work), "--device", "cpu",
-                        "--ocr_model_size", "mobile"], check=True, stdout=sys.stderr)
+                        "--ocr_model_size", "mobile", "--engine", "onnxruntime",
+                        "--model_dir", str(Path(os.environ.get("XDG_DATA_HOME", str(Path.home()/".local/share")))/"libra-outline-bench/models/toc-forge")], check=True, stdout=sys.stderr)
         import fitz
         with fitz.open(work/(pdf.stem+"_bookmarked.pdf")) as doc:
             return [{"title":t, "page":p if p>0 else None, "level":l} for l,t,p in doc.get_toc()]
