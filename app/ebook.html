@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Либра. · Читалка</title><link rel="stylesheet" href="/reader.css"></head>
+<body class="ebook">
+<header id="toolbar" class="toolbar off" inert aria-label="Управление чтением">
+<button class="brand" id="library" title="Вернуться в библиотеку"><strong>Либра.</strong></button>
+<button class="identity" id="identity" title="Быстрый доступ к книгам" aria-expanded="false"><strong id="title"></strong><small id="author"></small></button>
+<div class="tools">
+<div class="zoom-tools" aria-label="Размер текста"><button class="icon" id="smaller" title="Уменьшить текст" aria-label="Уменьшить текст">−</button><button class="zoom-reset" id="fontReset" title="Сбросить размер текста">Aa</button><button class="icon" id="larger" title="Увеличить текст" aria-label="Увеличить текст">+</button></div>
+<button class="icon" id="tocBtn" title="Оглавление" aria-label="Оглавление" data-glyph="list"></button>
+<button class="icon" id="searchBtn" title="Поиск по тексту" aria-label="Поиск по тексту" data-glyph="search"></button>
+<button class="icon" id="markBtn" title="Добавить закладку" aria-label="Добавить закладку" data-glyph="bookmark" disabled></button>
+<button class="icon marks-list" id="marksBtn" title="Список закладок" aria-label="Список закладок" data-glyph="down"></button>
+<button class="icon" id="appearanceBtn" title="Вид чтения" aria-label="Вид чтения" data-glyph="sliders"></button>
+<button class="icon" id="statusBtn" title="Статус книги" aria-label="Статус книги" disabled></button>
+</div></header>
+<main id="stage" class="ebook-stage" tabindex="0" aria-label="Текст книги"><article id="text" class="ebook-text"></article><p id="message" role="status">Загрузка книги…</p></main>
+<button class="edge prev" id="prev" title="Назад" aria-label="Назад" data-glyph="left" disabled></button>
+<button class="edge next" id="next" title="Вперёд" aria-label="Вперёд" data-glyph="right" disabled></button>
+<div class="bottom"><button id="chapter" title="Оглавление">—</button><span id="saved" role="status"></span><button id="position" title="Прогресс чтения">0%</button></div>
+<div class="progress" id="progress" role="slider" tabindex="0" aria-label="Позиция в книге" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="fill"></span></div>
+<aside id="panel" class="popup" hidden><div class="pophead"><h2 id="panelTitle"></h2><button class="icon" id="close" aria-label="Закрыть" data-glyph="close"></button></div><div id="panelBody" class="ebook-panel-body"></div></aside>
+<div id="hint" class="hint">Нажмите на страницу, чтобы показать управление</div>
+<script type="module" src="/ebook.mjs"></script></body></html>
