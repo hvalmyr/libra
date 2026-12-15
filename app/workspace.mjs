@@ -3,13 +3,13 @@ const $=id=>document.getElementById(id);
 const tabs=$('workspaceTabs'),panes=$('workspacePanes'),picker=$('workspacePicker'),results=$('workspaceResults'),query=$('workspaceQuery');
 const maxTabs=4,books=new Map(),opened=new Map();
 const tools=$('workspaceTools'),primaryTools=$('workspacePrimaryTools'),overflow=$('workspaceOverflow'),more=$('workspaceMore'),divider=$('workspaceDivider');
-const narrow=matchMedia('(max-width:760px)'),stacked=matchMedia('(max-width:720px)');
+const narrow=matchMedia('(max-width:760px)'),compact=matchMedia('(max-width:420px)'),stacked=matchMedia('(max-width:720px)');
 const essential=new Set(['outlineToggle','tocBtn','marksList','marksBtn','appearance','appearanceBtn']);
 function closeOverflow(){if(overflow.matches(':popover-open'))overflow.hidePopover()}
 function clearTools(){closeOverflow();primaryTools.replaceChildren();overflow.replaceChildren();more.hidden=true}
 function arrangeTools(){
  const wasFocused=document.activeElement,wasOverflow=overflow.contains(wasFocused);
- for(const [id,proxy] of toolButtons){const parent=narrow.matches&&!essential.has(id)?overflow:primaryTools;if(proxy.parentElement!==parent)parent.append(proxy)}
+ for(const [id,proxy] of toolButtons){const parent=compact.matches||(narrow.matches&&!essential.has(id))?overflow:primaryTools;if(proxy.parentElement!==parent)parent.append(proxy)}
  more.hidden=![...overflow.children].some(b=>!b.hidden);if(more.hidden)closeOverflow();
  if(wasFocused?.matches('[data-reader-control]')&&wasFocused.isConnected&&document.activeElement!==wasFocused){if(!overflow.contains(wasFocused)||overflow.matches(':popover-open'))wasFocused.focus({preventScroll:true});else more.focus({preventScroll:true})}
  if(wasOverflow&&more.hidden&&wasFocused?.isConnected&&!wasFocused.hidden)wasFocused.focus({preventScroll:true});
@@ -17,7 +17,7 @@ function arrangeTools(){
 more.onclick=()=>{if(overflow.matches(':popover-open')){closeOverflow();return}overflow.showPopover();const r=more.getBoundingClientRect();overflow.style.top=(r.bottom+6)+'px';overflow.style.left=Math.max(8,Math.min(innerWidth-overflow.offsetWidth-8,r.right-overflow.offsetWidth))+'px';overflow.querySelector('button:not(:disabled):not([hidden])')?.focus({preventScroll:true})};
 overflow.addEventListener('toggle',()=>more.setAttribute('aria-expanded',String(overflow.matches(':popover-open'))));
 overflow.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeOverflow();more.focus({preventScroll:true})}});
-narrow.addEventListener('change',arrangeTools);
+narrow.addEventListener('change',arrangeTools);compact.addEventListener('change',arrangeTools);
 let toolSource=null,toolObserver=null,toolButtons=new Map();
 function activeRecord(){return opened.get(active)}
 function refreshTools(){
@@ -193,9 +193,9 @@ async function leave(destination='/'){
 }
 function drawPicker(){
  results.replaceChildren();const words=query.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
- const found=[...books.values()].filter(b=>pickMode!=='split'||b.path!==primary).filter(b=>words.every(w=>(b.title+' '+b.author+' '+b.path).toLocaleLowerCase().includes(w))).slice(0,80);
+ const matches=[...books.values()].filter(b=>pickMode!=='split'||b.path!==primary).filter(b=>{const haystack=(b.title+' '+b.author+' '+b.path).toLocaleLowerCase();return words.every(w=>haystack.includes(w))}),found=matches.slice(0,80);
  for(const b of found){const n=button('',()=>{if(open(b.path,pickMode))picker.close()},'workspace-book');n.dataset.path=b.path;n.append(el('strong',b.title),el('small',b.author||b.path));results.append(n)}
- if(!found.length)results.append(el('p','Ничего не найдено.','empty'))
+ if(!found.length)results.append(el('p','Ничего не найдено.','empty'));else if(matches.length>found.length)results.append(el('p','Первые '+found.length+' из '+matches.length+' книг. Уточните запрос.','meta'))
 }
 function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
 $('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};

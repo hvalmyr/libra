@@ -28,3 +28,9 @@ Preserve the four themes, local-first architecture, selectable text/Yomitan, min
 | Acceptance | RC22 smoke includes 2,000 synthetic catalog records; RC23 adds computed-color matrix in actual Chromium documents | RC23 exact-candidate CI; actual desktop, screen reader, complete reflow/zoom and human usability review |
 
 The completed UI work is not a WCAG conformance claim or stable-release approval. Keep the release and security gates in release-6.md. Browser-local view/session state is not portable archive data.
+
+## RC24 follow-up UX review
+
+RC23 passed all three CI jobs (49625335729). Source review found three remaining friction points: lost indexed-search state on reader return, unbounded collection card creation, and limited space for essential reader controls in a 320px viewport. RC24 addresses these and adds regression assertions. Search state is scoped to the current browser session; editing the query invalidates in-flight results. Collection paging uses the existing 100-item limit. At widths up to 420px, all book-specific tools move into one overflow while the tabs and main navigation remain available. No persisted data schema changes.
+
+Remaining acceptance: actual screen-reader and desktop walkthrough, exact search-hit highlighting within a chapter/page (currently the correct unit opens), full empty-library and reflow testing across dialogs, performance of raw folder browsing and real storage/indexing, and final stable release gates. This is a follow-up source review, not independent human usability certification.
