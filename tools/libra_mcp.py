@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from typing import TypedDict, NotRequired
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"app"))
 import server
@@ -208,6 +209,12 @@ def apply_draft(ident,expected_hash,replace=False):
                   (book.key,book.signature,book.pages,server.encode(entries)))
     return {"applied":True,"entries":len(entries),"book":book.rel}
 
+class OutlineEntry(TypedDict):
+    title: str
+    page: int
+    level: NotRequired[int]
+    printed: NotRequired[str]
+
 def serve(selection):
     from mcp.server.fastmcp import FastMCP, Image
     book=Book(selection)
@@ -234,7 +241,7 @@ def serve(selection):
         return book.search(query,start,end)
 
     @mcp.tool()
-    def stage_outline(entries:list[dict]) -> dict:
+    def stage_outline(entries:list[OutlineEntry]) -> dict:
         """Stage a proposal (title, physical page, level 0–3, optional printed label). Does not modify saved outline."""
         return book.stage(entries)
 

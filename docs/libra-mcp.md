@@ -68,3 +68,5 @@ OCR 120 с. Текст и изображения книги считаются �
 Протокол и зависимые инструменты требуют живой проверки в локальном Codex;
 модульные тесты проверяют валидацию и транзакцию, но не качество ИИ.
 Основная Libra не меняется, новая версия приложения не требуется.
+
+CI includes an optional-dependency installation and real stdio client/server test using a synthetic one-page PDF. The main application continues to need neither SDK nor pypdf. CI does not test the Codex UI or an actual AI-generated outline.

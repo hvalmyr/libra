@@ -43,3 +43,70 @@ class OutlineMCPTests(unittest.TestCase):
                 self.assertTrue(m.apply_draft(ident,m.digest(data),True)["applied"])
                 with m.server.connect() as c:
                     self.assertIn("New",c.execute("SELECT payload FROM generated_outlines").fetchone()[0])
+
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp") and importlib.util.find_spec("pypdf"),"Optional MCP SDK and pypdf required")
+    def test_real_stdio_roundtrip(self):
+        import asyncio
+        import json
+        import shutil
+        import subprocess
+        import sys
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        if not (shutil.which("pdftotext") and shutil.which("pdftoppm")):
+            self.skipTest("Poppler required")
+        repo=Path(__file__).resolve().parents[1]
+        script=repo/"tools/libra_mcp.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"Books").mkdir();(root/"Courses").mkdir()
+            pdf=root/"Books/fixture.pdf"
+            # One page with a known text layer, no native outline.
+            stream=b"BT /F1 24 Tf 40 700 Td (Chapter One) Tj ET"
+            objects=[b"<< /Type /Catalog /Pages 2 0 R >>",
+                     b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+                     b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                     b"<< /Length "+str(len(stream)).encode()+b" >>\nstream\n"+stream+b"\nendstream"]
+            content=bytearray(b"%PDF-1.4\n");offsets=[]
+            for n,obj in enumerate(objects,1):
+                offsets.append(len(content));content.extend(str(n).encode()+b" 0 obj\n"+obj+b"\nendobj\n")
+            xref=len(content);content.extend(b"xref\n0 6\n0000000000 65535 f \n")
+            for offset in offsets:content.extend(f"{offset:010d} 00000 n \n".encode())
+            content.extend(f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+            pdf.write_bytes(content)
+            env={**os.environ,"XDG_STATE_HOME":str(root/"state"),"XDG_CONFIG_HOME":str(root/"config"),
+                 "PYTHONPATH":str(repo/"app")}
+            config=root/"config/library/config.json";config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"base":str(root),"port":18764,"instance":"fixture"}))
+            subprocess.run([sys.executable,"-c","import server;server.refresh()"],env=env,check=True)
+            async def interact():
+                params=StdioServerParameters(command=sys.executable,args=[str(script),"serve","--book",str(pdf)],env=env)
+                async with stdio_client(params) as (read,write):
+                    async with ClientSession(read,write) as session:
+                        await session.initialize()
+                        self.assertEqual({tool.name for tool in (await session.list_tools()).tools},
+                                         {"book_info","read_page","view_page","search_titles","stage_outline"})
+                        async def call(name,args):
+                            result=await session.call_tool(name,args)
+                            self.assertFalse(result.isError,str(result))
+                            return result
+                        async def obj(name,args):
+                            result=await call(name,args)
+                            return json.loads(result.content[0].text)
+                        self.assertEqual((await obj("book_info",{}))["pdf_pages"],1)
+                        self.assertIn("Chapter One",(await obj("read_page",{"page":1}))["text"])
+                        self.assertEqual((await obj("search_titles",{"query":"Chapter One","start":1,"end":1}))["hits"][0]["page"],1)
+                        image=await call("view_page",{"page":1})
+                        self.assertEqual(image.content[0].type,"image")
+                        self.assertEqual(image.content[0].mimeType,"image/jpeg")
+                        bad=await session.call_tool("read_page",{"page":2})
+                        self.assertTrue(bad.isError)
+                        draft=await obj("stage_outline",{"entries":[{"title":"Chapter One","page":1,"level":0}]})
+                        self.assertFalse(draft["saved_to_library"])
+                        self.assertIsNone((await obj("book_info",{}))["generated_outline"])
+                        return draft
+            draft=asyncio.run(asyncio.wait_for(interact(),timeout=60))
+            applied=subprocess.check_output([sys.executable,str(script),"apply",draft["draft_id"],"--sha256",draft["sha256"]],env=env,text=True)
+            self.assertTrue(json.loads(applied)["applied"])
+            self.assertEqual(pdf.read_bytes(),bytes(content))

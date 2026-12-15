@@ -17,3 +17,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils tesseract-ocr tesseract-ocr-eng
       - run: python3 -m unittest discover -s tests -v
       - run: node tests/test_ebook_browser.mjs
+      - name: Install optional MCP test dependencies
+        run: python3 -m pip install 'mcp>=1,<2' 'pypdf>=5,<8'
+      - name: Test real Libra MCP stdio roundtrip
+        run: python3 -m unittest discover -s tests -p test_libra_mcp.py -v
