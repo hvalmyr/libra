@@ -20,13 +20,13 @@ const allowed=new Set('div section article p h1 h2 h3 h4 h5 h6 blockquote pre co
 function node(value){
  if(typeof value==='string')return document.createTextNode(value);
  if(!Array.isArray(value)||!Array.isArray(value[1]))return document.createTextNode('');
- const [tag,children]=value;
+ const [tag,children,meta]=value;
  if(tag==='img'){
    const img=document.createElement('img');img.alt=String(children[1]||'');img.decoding='async';
    if(/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(children[0]))img.src=children[0];
    return img;
  }
- const e=document.createElement(allowed.has(tag)?tag:'span');for(const child of children)e.append(node(child));return e;
+ const e=document.createElement(meta?.link?'a':allowed.has(tag)?tag:'span');if(meta?.anchor)e.dataset.bookAnchor=meta.anchor;if(meta?.link){e.href='#';e.onclick=event=>{event.preventDefault();followLink(meta.link)}}for(const child of children)e.append(node(child));return e;
 }
 function textOf(value){return typeof value==='string'?value:value[0]==='img'?'':value[1].map(textOf).join(' ')}
 function button(text,fn,cls=''){const b=document.createElement('button');b.type='button';b.textContent=text;b.className=cls;b.onclick=fn;return b}
@@ -56,7 +56,7 @@ function update(){
  $('position').textContent=Math.floor(pct)+'%';$('chapter').textContent=info.chapters[current].title;
  $('chapter').title=info.chapters[current].title;$('prev').disabled=current===0&&stage.scrollTop<=1;
  $('next').disabled=current===info.chapters.length-1&&offset()>=.999;
- const marked=info.bookmarks.some(x=>x.chapter===current);
+ const marked=!!currentMark();
  $('markBtn').innerHTML=glyph(marked?'bookmarkfill':'bookmark');$('markBtn').setAttribute('aria-pressed',String(marked));
  $('markBtn').title=marked?'Удалить закладку':'Добавить закладку';$('markBtn').setAttribute('aria-label',$('markBtn').title);
  $('markBtn').disabled=markBusy;
@@ -77,6 +77,17 @@ function jumpOffset(f){
 }
 function layoutChange(fn){const f=ready?offset():0;fn();applyStyle();try{localStorage.setItem('libra-ebook-appearance',JSON.stringify(prefs))}catch{}if(ready){jumpOffset(f);requestAnimationFrame(()=>persist())}}
 function changeSize(d){layoutChange(()=>{prefs.size=clamp(prefs.size+d,14,36)})}
+let linkBack=[];
+const returnLink=button('← Назад к тексту',()=>{const p=linkBack.pop();if(!p)return;openChapter(p.chapter,p.offset);returnLink.hidden=!linkBack.length},'book-return-link');returnLink.hidden=true;document.body.append(returnLink);
+function followLink(target){
+ if(!ready)return;
+ function contains(v){return Array.isArray(v)&&(v[2]?.anchor===target||v[0]!=='img'&&v[1].some(contains))}
+ const candidates=[];for(let i=0;i<info.chapters.length;i++){const c=info.chapters[i];if(contains(c.tree)||c.source!==undefined&&target===c.source+'#')candidates.push(i)}
+ if(candidates.length!==1){$('saved').textContent='Внутренняя ссылка не найдена или неоднозначна';return}
+ linkBack.push({chapter:current,offset:offset()});if(linkBack.length>50)linkBack.shift();returnLink.hidden=false;
+ openChapter(candidates[0],0,false);
+ requestAnimationFrame(()=>{const dest=[...article.querySelectorAll('[data-book-anchor]')].find(x=>x.dataset.bookAnchor===target);if(dest){stage.scrollTop+=dest.getBoundingClientRect().top-stage.getBoundingClientRect().top-90}update();persist()});
+}
 function openChapter(n,f=0,save=true){
  if(!info)return;n=clamp(Math.round(n),0,info.chapters.length-1);current=n;restoring=true;
  article.dataset.annotationUnit=String(n);article.replaceChildren(node(info.chapters[n].tree));$('message').textContent='';ready=true;
@@ -112,8 +123,9 @@ function appearance(){
 function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',true);if(!p)return;
  info.chapters.forEach((c,i)=>p.append(button(c.title,()=>{openChapter(i);closePanel()},'result'+(i===current?' active':''))));
 }
+function currentMark(){return info?.bookmarks?.find(x=>x.chapter===current&&Math.abs(x.offset-offset())<=Math.max(.000002,1/Math.max(1,stage.scrollHeight-stage.clientHeight)))}
 async function mark(){
- if(!ready||markBusy)return;markBusy=true;update();const payload=position();payload.action=info.bookmarks.some(x=>x.chapter===current)?'remove':'put';
+ if(!ready||markBusy)return;markBusy=true;update();const payload=position();const existing=currentMark();payload.action=existing?'remove':'put';if(existing)payload.offset=existing.offset;
  try{const r=await post('/api/ebook-bookmark',payload);info.bookmarks=r.bookmarks;if(panel==='marks'){closePanel();marks()}}catch(e){$('saved').textContent=e.message}finally{markBusy=false;update()}
 }
 function marks(){if(!ready)return;const p=openPanel('marks','Закладки',true);if(!p)return;

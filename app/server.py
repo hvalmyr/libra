@@ -40,10 +40,20 @@ def connect():
         CREATE TABLE IF NOT EXISTS ebook_positions(id TEXT PRIMARY KEY,chapter INTEGER NOT NULL,offset REAL NOT NULL,progress REAL NOT NULL,updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS annotations(book TEXT NOT NULL,id TEXT NOT NULL,unit INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,quote TEXT NOT NULL,kind TEXT NOT NULL,color TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
+        CREATE TABLE IF NOT EXISTS ocr_pages(book TEXT NOT NULL,signature TEXT NOT NULL,page INTEGER NOT NULL,language TEXT NOT NULL,payload TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,signature,page));
+        CREATE TABLE IF NOT EXISTS annotation_segments(book TEXT NOT NULL,id TEXT NOT NULL,segments TEXT NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS bookmark_notes(book TEXT NOT NULL,unit INTEGER NOT NULL,note TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,unit));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
         c.executescript(features.SCHEMA)
+        c.executescript("""BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS ebook_marks_v2(id TEXT NOT NULL,chapter INTEGER NOT NULL,position INTEGER NOT NULL,created INTEGER NOT NULL,note TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL,PRIMARY KEY(id,chapter,position));
+        INSERT OR IGNORE INTO ebook_marks_v2
+        SELECT b.id,b.chapter,CAST(round(b.offset*1000000) AS INTEGER),b.created,coalesce(n.note,''),coalesce(n.updated,b.created)
+        FROM ebook_bookmarks b LEFT JOIN bookmark_notes n ON n.book=b.id AND n.unit=b.chapter
+        WHERE NOT EXISTS(SELECT 1 FROM settings WHERE key='ebook_marks_v2_migrated');
+        INSERT OR IGNORE INTO settings VALUES('ebook_marks_v2_migrated','1');
+        COMMIT;""")
         yield c
 
 def digest(p):
@@ -349,7 +359,7 @@ def ebook_state(rel):
         pos=c.execute('SELECT chapter,offset,progress FROM ebook_positions WHERE id=?',(key,)).fetchone()
         progress=c.execute('SELECT status FROM progress WHERE id=?',(key,)).fetchone() if row else None
         prefs=json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
-        marks=[dict(x) for x in c.execute('SELECT chapter,offset,created FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,)) if x['chapter']<len(book['chapters'])]
+        marks=[x for x in ebook_marks(c,key) if x['chapter']<len(book['chapters'])]
     rec=json.loads(row['payload']) if row else {}
     position=dict(pos) if pos and pos['chapter']<len(book['chapters']) else {'chapter':0,'offset':0,'progress':0}
     with connect() as c:override=features.overrides(c,key) if row else {}
@@ -385,18 +395,23 @@ def ebook_save(obj):
             c.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
     return {'ok':True,'status':status or STATUSES[0]}
 
+def ebook_marks(c,key):
+    return [dict(x) for x in c.execute('SELECT chapter,position/1000000.0 AS offset,created FROM ebook_marks_v2 WHERE id=? ORDER BY chapter,position',(key,))]
+
 def ebook_bookmark(obj):
     rel,row,key,chapter,offset=ebook_location(obj)
     action=obj.get('action')
     if action not in ('put','remove'):raise ValueError('Invalid bookmark action')
+    pos=round(offset*1000000)
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
         if action=='remove':
-            c.execute('DELETE FROM ebook_bookmarks WHERE id=? AND chapter=?',(key,chapter))
-            c.execute('DELETE FROM bookmark_notes WHERE book=? AND unit=?',(key,chapter))
+            c.execute('DELETE FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos))
         else:
-            c.execute('INSERT INTO ebook_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,chapter) DO UPDATE SET offset=excluded.offset',(key,chapter,offset,int(time.time()*1000)))
-        return {'bookmarks':[dict(x) for x in c.execute('SELECT chapter,offset,created FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,))]}
+            if c.execute('SELECT count(*) FROM ebook_marks_v2 WHERE id=?',(key,)).fetchone()[0]>=1000 and not c.execute('SELECT 1 FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos)).fetchone():raise ValueError('Максимум 1000 закладок на документ')
+            now=int(time.time()*1000)
+            c.execute('INSERT OR IGNORE INTO ebook_marks_v2 VALUES(?,?,?,?,?,?)',(key,chapter,pos,now,'',now))
+        return {'bookmarks':ebook_marks(c,key)}
 
 ANNOTATION_COLORS=('yellow','coral','blue','mint','gray')
 
@@ -406,13 +421,18 @@ def annotation_book(rel):
     return key,row,ebook_path(p)
 
 def annotation_list(c,key):
-    return [dict(r) for r in c.execute('SELECT id,unit,start,end,quote,kind,color,note,created,updated FROM annotations WHERE book=? ORDER BY unit,start,created',(key,))]
+    rows=[dict(r) for r in c.execute('SELECT id,unit,start,end,quote,kind,color,note,created,updated FROM annotations WHERE book=? ORDER BY unit,start,created',(key,))]
+    segments={r['id']:json.loads(r['segments']) for r in c.execute('SELECT id,segments FROM annotation_segments WHERE book=?',(key,))}
+    for r in rows:
+        if r['id'] in segments:r['segments']=segments[r['id']]
+    return rows
 
 def annotation_state(rel):
-    key,_,_=annotation_book(rel)
-    with connect() as c:return {'annotations':annotation_list(c,key),'bookmarkNotes':bookmark_notes(c,key)}
+    key,_,is_ebook=annotation_book(rel)
+    with connect() as c:return {'annotations':annotation_list(c,key),'bookmarkNotes':bookmark_notes(c,key,is_ebook)}
 
-def bookmark_notes(c,key):
+def bookmark_notes(c,key,is_ebook=False):
+    if is_ebook:return [dict(r) for r in c.execute("SELECT chapter AS unit,position/1000000.0 AS offset,note,updated FROM ebook_marks_v2 WHERE id=? AND note<>'' ORDER BY chapter,position",(key,))]
     return [dict(r) for r in c.execute('SELECT unit,note,updated FROM bookmark_notes WHERE book=? ORDER BY unit',(key,))]
 
 def bookmark_note_change(obj):
@@ -422,7 +442,19 @@ def bookmark_note_change(obj):
     note=features.clean_text(note,10000)
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
-        table,col=('ebook_bookmarks','chapter') if is_ebook else ('reader_bookmarks','page')
+        if is_ebook:
+            offset=obj.get('offset')
+            if offset is None:
+                positions=c.execute('SELECT position FROM ebook_marks_v2 WHERE id=? AND chapter=?',(key,unit)).fetchall()
+                if len(positions)!=1:raise ValueError('Укажи точную закладку')
+                pos=positions[0][0]
+            else:
+                if type(offset) not in (int,float) or not math.isfinite(offset) or not 0<=offset<=1:raise ValueError('Invalid offset')
+                pos=round(offset*1000000)
+            if not c.execute('SELECT 1 FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,unit,pos)).fetchone():raise ValueError('Закладка не найдена')
+            c.execute('UPDATE ebook_marks_v2 SET note=?,updated=? WHERE id=? AND chapter=? AND position=?',(note,int(time.time()*1000),key,unit,pos))
+            return {'bookmarkNotes':bookmark_notes(c,key,True)}
+        table,col=('reader_bookmarks','page')
         if not c.execute(f'SELECT 1 FROM {table} WHERE id=? AND {col}=?',(key,unit)).fetchone():raise ValueError('Закладка не найдена')
         now=int(time.time()*1000)
         if note:c.execute('INSERT INTO bookmark_notes VALUES(?,?,?,?) ON CONFLICT(book,unit) DO UPDATE SET note=excluded.note,updated=excluded.updated',(key,unit,note,now))
@@ -438,19 +470,32 @@ def annotation_change(obj):
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
         if action=='remove':
             c.execute('DELETE FROM annotations WHERE book=? AND id=?',(key,ident))
+            c.execute('DELETE FROM annotation_segments WHERE book=? AND id=?',(key,ident))
             return {'annotations':annotation_list(c,key)}
         unit,start,end,quote,kind,color,note=(obj.get(k) for k in ('unit','start','end','quote','kind','color','note'))
         if type(unit) is not int or not (0<=unit<MAX_CHAPTERS if is_ebook else 1<=unit<=100000):raise ValueError('Invalid location')
         if type(start) is not int or type(end) is not int or not 0<=start<end<=25000000:raise ValueError('Invalid range')
-        if not isinstance(quote,str) or not quote.strip() or len(quote)>4000 or len(quote.encode('utf-16-le'))//2!=end-start:raise ValueError('Invalid quote')
+        segments=obj.get('segments')
+        if not isinstance(quote,str) or not quote.strip() or len(quote)>4000:raise ValueError('Invalid quote')
+        if segments is None:
+            if len(quote.encode('utf-16-le'))//2!=end-start:raise ValueError('Invalid quote')
+        else:
+            if is_ebook or not isinstance(segments,list) or not 2<=len(segments)<=12:raise ValueError('Invalid segments')
+            for i,seg in enumerate(segments):
+                if not isinstance(seg,dict) or set(seg)!= {'unit','start','end','quote'}:raise ValueError('Invalid segment')
+                u,a,b,t=(seg[k] for k in ('unit','start','end','quote'))
+                if type(u) is not int or u!=unit+i or u>100000 or type(a) is not int or type(b) is not int or not 0<=a<b<=25000000 or not isinstance(t,str) or len(t)>4000 or len(t.encode('utf-16-le'))//2!=b-a:raise ValueError('Invalid segment')
+            if (start,end)!=(segments[0]['start'],segments[0]['end']) or quote!='\n'.join(x['quote'] for x in segments):raise ValueError('Invalid combined quote')
         if kind not in ('quote','note') or color not in ANNOTATION_COLORS or not isinstance(note,str) or len(note)>10000 or (kind=='quote' and note):raise ValueError('Invalid note')
         # Reject malformed Unicode before it reaches SQLite.
         quote.encode('utf-8');note.encode('utf-8')
         old=c.execute('SELECT unit,start,end,quote FROM annotations WHERE book=? AND id=?',(key,ident)).fetchone()
-        if old and tuple(old)!=(unit,start,end,quote):raise ValueError('Annotation anchor is immutable')
+        prior=c.execute('SELECT segments FROM annotation_segments WHERE book=? AND id=?',(key,ident)).fetchone()
+        if old and (tuple(old)!=(unit,start,end,quote) or (json.loads(prior[0]) if prior else None)!=segments):raise ValueError('Annotation anchor is immutable')
         if not old and c.execute('SELECT count(*) FROM annotations WHERE book=?',(key,)).fetchone()[0]>=1000:raise ValueError('Максимум 1000 аннотаций на книгу')
         now=int(time.time()*1000)
         c.execute('INSERT INTO annotations VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(book,id) DO UPDATE SET kind=excluded.kind,color=excluded.color,note=excluded.note,updated=excluded.updated',(key,ident,unit,start,end,quote,kind,color,note,now,now))
+        if segments is not None:c.execute('INSERT OR IGNORE INTO annotation_segments VALUES(?,?,?)',(key,ident,encode(segments)))
         return {'annotations':annotation_list(c,key)}
 
 INDEX_SLOT=threading.Lock()
@@ -549,6 +594,71 @@ def serve_document(self,rel,head=False):
                 self.wfile.write(chunk);remaining-=len(chunk)
         except (BrokenPipeError,ConnectionResetError):pass
 
+OCR_SLOT=threading.Lock()
+
+def ocr_search(obj):
+    rel=obj.get('path');p,row=reader_file(rel);key=row['id'] if row else 'path:'+rel
+    signature=features.file_signature(p.stat())
+    query=features.norm(features.plain(features.clean_text(obj.get('query'),300)))
+    if not query:return {'hits':{}}
+    hits={}
+    with connect() as c:
+        for r in c.execute('SELECT page,payload FROM ocr_pages WHERE book=? AND signature=? ORDER BY page',(key,signature)):
+            body=' '.join(w['text'] for w in json.loads(r['payload'])['words'])
+            normalized=features.norm(body);at=normalized.find(query)
+            if at>=0:hits[str(r['page'])]=normalized[max(0,at-50):at+len(query)+80]
+            if len(hits)>=200:break
+    return {'hits':hits}
+
+def ocr_page(obj):
+    rel=obj.get('path');page=obj.get('page');action=obj.get('action')
+    if type(page) is not int or not 1<=page<=100000 or action not in ('cached','recognize'):raise ValueError('Некорректная страница OCR')
+    p,row=reader_file(rel);key=row['id'] if row else 'path:'+rel
+    signature=features.file_signature(p.stat())
+    with connect() as c:
+        cached=c.execute('SELECT payload,language FROM ocr_pages WHERE book=? AND signature=? AND page=?',(key,signature,page)).fetchone()
+    if action=='cached':return {'result':json.loads(cached['payload']) if cached else None,'language':cached['language'] if cached else None}
+    # Keep one immutable text layer per source page so saved text anchors stay valid.
+    if cached:return {'result':json.loads(cached['payload']),'language':cached['language']}
+    lang=obj.get('language','rus+eng')
+    if lang not in ('rus+eng','eng','rus','spa+eng','fra+eng'):raise ValueError('Неподдерживаемый язык OCR')
+    if not shutil.which('tesseract') or not shutil.which('pdftoppm'):raise ValueError('Установи Tesseract и Poppler, включая выбранные языковые пакеты.')
+    if p.stat().st_size>512*1024*1024:raise ValueError('PDF превышает лимит OCR 512 МиБ')
+    if not OCR_SLOT.acquire(blocking=False):raise ValueError('OCR уже выполняется')
+    try:
+        with tempfile.TemporaryDirectory(prefix='libra-ocr-') as tmp:
+            image=Path(tmp)/'page'
+            try:
+                subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-r','180','-scale-to','2600','-cropbox','-singlefile','-png',str(p),str(image)],check=True,timeout=45,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                png=image.with_suffix('.png')
+                if not png.is_file() or png.stat().st_size>32*1024*1024:raise ValueError('Не удалось получить изображение страницы')
+                with png.open('rb') as stream:header=stream.read(24)
+                if len(header)!=24 or header[:8]!=b'\x89PNG\r\n\x1a\n':raise ValueError('Некорректное изображение')
+                width,height=int.from_bytes(header[16:20],'big'),int.from_bytes(header[20:24],'big')
+                if not 0<width<=2600 or not 0<height<=2600:raise ValueError('Размер страницы превышает лимит OCR')
+                output=subprocess.run(['tesseract',str(png),'stdout','-l',lang,'tsv'],check=True,timeout=120,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout
+            except subprocess.TimeoutExpired as exc:raise ValueError('Истекло время OCR') from exc
+            except subprocess.CalledProcessError as exc:raise ValueError('OCR не выполнен. Проверь страницу и языковые пакеты Tesseract.') from exc
+        if len(output)>4*1024*1024:raise ValueError('Слишком большой результат OCR')
+        words=[]
+        for line in csv.DictReader(output.decode('utf-8',errors='replace').splitlines(),delimiter='\t'):
+            if line.get('level')!='5':continue
+            word=(line.get('text') or '').strip()
+            if not word:continue
+            try:x,y,w,h=(int(line[k]) for k in ('left','top','width','height'))
+            except (ValueError,TypeError,KeyError):continue
+            if len(word)>500 or not (0<=x<width and 0<=y<height and 0<w<=width-x and 0<h<=height-y):continue
+            words.append({'text':word,'x':x/width,'y':y/height,'w':w/width,'h':h/height})
+            if len(words)>10000:raise ValueError('Слишком много слов на странице')
+        result={'words':words}
+        _,after=reader_file(rel)
+        if after!=row or features.file_signature(p.stat())!=signature:raise ValueError('PDF изменился во время OCR')
+        with connect() as c:
+            c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
+            c.execute('INSERT OR IGNORE INTO ocr_pages VALUES(?,?,?,?,?,?)',(key,signature,page,lang,encode(result),int(time.time()*1000)))
+        return {'result':result,'language':lang}
+    finally:OCR_SLOT.release()
+
 def reader_get(self,head=False):
     u=urlparse(self.path); path=u.path; rel=parse_qs(u.query).get('path',[''])[0]
     if not (path in ('/reader','/reader/state','/reader/document','/reader.css','/reader.mjs') or path.startswith('/pdfjs/')):return False
@@ -580,7 +690,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.7.1','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.8.0','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
@@ -622,6 +732,8 @@ class Handler(BaseHTTPRequestHandler):
                     elif self.path=='/api/text-status':result=features.index_status(c,search_root())
                     else:result=features.search(c,obj.get('query'),search_root())
                 return self.reply(200,result)
+            if self.path=='/api/ocr-search':return self.reply(200,ocr_search(obj))
+            if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))
             if self.path=='/api/annotation': return self.reply(200,annotation_change(obj))
             if self.path=='/api/ebook-position': return self.reply(200,ebook_save(obj))

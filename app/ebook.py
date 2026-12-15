@@ -93,7 +93,7 @@ def raster_mime(data):
 
 class Converter:
     def __init__(self):
-        self.nodes=0;self.text=0;self.images=0
+        self.nodes=0;self.text=0;self.images=0;self.origin=''
     def string(self,s):
         self.text+=len(s)
         if self.text>MAX_TEXT:raise ValueError("Слишком много текста в книге")
@@ -122,7 +122,18 @@ class Converter:
             item=self.convert(child,image,fb,depth+1)
             if item is not None:children.append(item)
             if child.tail:children.append(self.string(child.tail))
-        return [target,children]
+        meta={}
+        ident=attr(node,"id") or (attr(node,"name") if tag=="a" else "")
+        if ident and len(ident)<=512:meta["anchor"]=self.origin+"#"+ident
+        if tag=="a":
+            href=attr(node,"href")
+            try:
+                u=urlsplit(href)
+                if href and not u.scheme and not u.netloc and not u.query and len(href)<=2048:
+                    dest=archive_ref(self.origin,href) if u.path and not fb else self.origin if not u.path else None
+                    if dest is not None:meta["link"]=dest+"#"+unquote(u.fragment)
+            except ValueError:pass
+        return [target,children,meta] if meta else [target,children]
 
 def tree_text(node):
     if isinstance(node,str):return node
@@ -150,12 +161,14 @@ def epub(z):
     entries={attr(x,"id"):(archive_ref(opf,attr(x,"href")),attr(x,"media-type")) for x in manifest if local_name(x.tag)=="item"}
     sequence=[entries.get(attr(x,"idref")) for x in spine if local_name(x.tag)=="itemref"]
     if len(sequence)>MAX_CHAPTERS:raise ValueError("Слишком много разделов")
-    converter=Converter();chapters=[]
-    for entry in sequence:
-        if not entry or not entry[0] or entry[1] not in ("application/xhtml+xml","text/html"):continue
-        name=entry[0];root=parse_xml(archive.read(name))
+    converter=Converter();chapters=[];seen=set()
+    readable={name for name,mime in entries.values() if name and mime in ("application/xhtml+xml","text/html")}
+    def append_chapter(name):
+        if name in seen or name not in readable:return
+        if len(seen)>=MAX_CHAPTERS:raise ValueError("Слишком много разделов")
+        seen.add(name);converter.origin=name;root=parse_xml(archive.read(name))
         body=next(descendants(root,"body"),None)
-        if body is None:continue
+        if body is None:return
         def image(ref):
             path=archive_ref(name,ref)
             if path is None or path not in archive.entries or archive.entries[path].file_size>MAX_IMAGE:return None
@@ -163,7 +176,19 @@ def epub(z):
             except (ValueError,RuntimeError,zipfile.BadZipFile):return None
         heading=next((text_of(e) for e in body.iter() if local_name(e.tag) in ("h1","h2","h3","h4") and text_of(e)),"")
         value=chapter(body,converter,image,title=heading or text_of(next(descendants(root,"title"),None)) or "Раздел "+str(len(chapters)+1))
-        if value:chapters.append(value)
+        if value:value['source']=name;chapters.append(value)
+    for entry in sequence:
+        if entry:append_chapter(entry[0])
+    # Some EPUB footnotes live in manifest XHTML outside the reading spine.
+    # Follow only local references to manifest documents; no network or new file access.
+    def targets(tree):
+        if isinstance(tree,str) or tree[0]=="img":return
+        if len(tree)>2 and "link" in tree[2]:yield tree[2]["link"].rsplit("#",1)[0]
+        for child in tree[1]:yield from targets(child)
+    i=0
+    while i<len(chapters):
+        for name in targets(chapters[i]["tree"]):append_chapter(name)
+        i+=1
     return {"title":text_of(next(descendants(package,"title"),None))[:300],"author":text_of(next(descendants(package,"creator"),None))[:300],"chapters":chapters}
 
 def fb2(data):

@@ -1,0 +1,139 @@
+import os
+import pathlib
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+import zlib
+
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'app'))
+import ebook
+
+def pdf_bytes(objects):
+    pdf=bytearray(b'%PDF-1.4\n');offsets=[0]
+    for i,obj in enumerate(objects,1):
+        offsets.append(len(pdf));pdf+=str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n'
+    xref=len(pdf);pdf+=f'xref\n0 {len(offsets)}\n0000000000 65535 f \n'.encode()
+    for off in offsets[1:]:pdf+=f'{off:010d} 00000 n \n'.encode()
+    pdf+=f'trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode()
+    return pdf
+
+def stream(body,attrs=b''):
+    return b'<< '+attrs+b' /Length '+str(len(body)).encode()+b' >>\nstream\n'+body+b'\nendstream'
+
+class ReadingTools(unittest.TestCase):
+    def execute(self,code,**extra):
+        with tempfile.TemporaryDirectory() as tmp:
+            env={**os.environ,'XDG_STATE_HOME':str(pathlib.Path(tmp)/'state'),'XDG_CONFIG_HOME':str(pathlib.Path(tmp)/'config'),'TEST_ROOT':tmp,'PYTHONPATH':str(ROOT/'app'),**extra}
+            subprocess.run([sys.executable,'-c',code],env=env,check=True)
+
+    def test_bookmark_migration_and_independent_comments(self):
+        self.execute(r"""import server,sqlite3
+from pathlib import Path
+from unittest.mock import patch
+server.STATE.mkdir(parents=True)
+with sqlite3.connect(server.DB) as c:
+    c.executescript('CREATE TABLE ebook_bookmarks(id TEXT,chapter INTEGER,offset REAL,created INTEGER,PRIMARY KEY(id,chapter));CREATE TABLE bookmark_notes(book TEXT,unit INTEGER,note TEXT,updated INTEGER,PRIMARY KEY(book,unit));')
+    c.execute('INSERT INTO ebook_bookmarks VALUES(?,?,?,?)',('ebook-path:Books/a.fb2',0,.25,123))
+    c.execute('INSERT INTO bookmark_notes VALUES(?,?,?,?)',('ebook-path:Books/a.fb2',0,'old note',456))
+with patch.object(server,'reader_file',side_effect=lambda rel,ebook=False:(Path(rel),None)):
+    key='ebook-path:Books/a.fb2'
+    with server.connect() as c:
+        assert server.ebook_marks(c,key)==[{'chapter':0,'offset':.25,'created':123}]
+        assert server.bookmark_notes(c,key,True)==[{'unit':0,'offset':.25,'note':'old note','updated':456}]
+    payload={'path':'Books/a.fb2','chapter':0,'chapters':2,'offset':.75,'action':'put'}
+    assert len(server.ebook_bookmark(payload)['bookmarks'])==2
+    assert len(server.ebook_bookmark(payload)['bookmarks'])==2
+    notes=server.bookmark_note_change({'path':payload['path'],'unit':0,'offset':.75,'note':'second note'})['bookmarkNotes']
+    assert [n['note'] for n in notes]==['old note','second note']
+    try:server.bookmark_note_change({'path':payload['path'],'unit':0,'note':'ambiguous'})
+    except ValueError:pass
+    else:raise AssertionError('ambiguous bookmark edit')
+    assert len(server.ebook_bookmark({**payload,'action':'remove','offset':.25})['bookmarks'])==1
+    with server.connect() as c:
+        assert server.ebook_marks(c,key)[0]['offset']==.75
+        assert server.bookmark_notes(c,key,True)[0]['note']=='second note'
+        assert len(server.ebook_marks(c,key))==1
+""")
+
+    def test_cross_page_annotation_is_one_record(self):
+        self.execute(r"""import server,uuid
+from pathlib import Path
+from unittest.mock import patch
+with patch.object(server,'reader_file',side_effect=lambda rel,ebook=False:(Path(rel),None)):
+    seg=[{'unit':2,'start':7,'end':10,'quote':'end'},{'unit':3,'start':0,'end':5,'quote':'start'}]
+    a={'path':'Books/a.pdf','action':'put','id':str(uuid.uuid4()),'unit':2,'start':7,'end':10,'quote':'end\nstart','segments':seg,'kind':'quote','color':'yellow','note':''}
+    assert server.annotation_change(a)['annotations'][0]['segments']==seg
+    assert len(server.annotation_change({**a,'kind':'note','note':'both pages'})['annotations'])==1
+    assert server.annotation_state(a['path'])['annotations'][0]['quote']=='end\nstart'
+    for changes in ({'segments':[seg[0],{**seg[1],'unit':4}]},{'segments':[seg[0],{**seg[1],'quote':'alter'}]},{'quote':'wrong'}):
+        try:server.annotation_change({**a,**changes})
+        except ValueError:pass
+        else:raise AssertionError(changes)
+    assert server.annotation_change({**a,'action':'remove'})['annotations']==[]
+    with server.connect() as c:assert c.execute('SELECT count(*) FROM annotation_segments').fetchone()[0]==0
+""")
+
+    def test_epub_footnote_outside_spine_and_fb2_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=pathlib.Path(tmp)/'book.epub'
+            with zipfile.ZipFile(p,'w') as z:
+                z.writestr('META-INF/container.xml','<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+                z.writestr('OPS/book.opf','<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="notes.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
+                z.writestr('OPS/a.xhtml','<html><body><p id="a">Text <a href="notes.xhtml#n">1</a><a href="https://invalid.example/">outside</a></p></body></html>')
+                z.writestr('OPS/notes.xhtml','<html><body><p id="n">Footnote <a href="a.xhtml#a">back</a></p></body></html>')
+            book=ebook.read_book(p)
+            self.assertEqual(len(book['chapters']),2)
+            def meta(v):
+                if isinstance(v,str) or v[0]=='img':return []
+                return ([v[2]] if len(v)>2 else [])+[m for n in v[1] for m in meta(n)]
+            data=[m for ch in book['chapters'] for m in meta(ch['tree'])]
+            self.assertIn({'link':'OPS/notes.xhtml#n'},data)
+            self.assertIn({'anchor':'OPS/notes.xhtml#n'},data)
+            self.assertNotIn('invalid.example',str(data))
+            b=ebook.fb2(b'<FictionBook><body><section><p>Text <a href="#n">1</a></p></section></body><body><section id="n"><p>Footnote</p></section></body></FictionBook>')
+            self.assertIn({'link':'#n'},meta(b['chapters'][0]['tree']))
+            self.assertIn({'anchor':'#n'},meta(b['chapters'][1]['tree']))
+
+    @unittest.skipUnless(shutil.which('pdftoppm') and shutil.which('tesseract') and shutil.which('pdftotext'),'Poppler and Tesseract required')
+    def test_real_image_only_pdf_ocr_and_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);(root/'Books').mkdir();(root/'Courses').mkdir()
+            vector=root/'vector.pdf';scan=root/'Books/scan.pdf'
+            page=b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] '
+            content=b'BT /F1 28 Tf 40 700 Td (Linear algebra fixture) Tj ET'
+            common=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>']
+            vector.write_bytes(pdf_bytes(common+[page+b'/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',stream(content)]))
+            subprocess.run(['pdftoppm','-gray','-r','150','-singlefile',str(vector),str(root/'image')],check=True)
+            pgm=(root/'image.pgm').read_bytes()
+            # Poppler P5 output uses a fixed three-line header.
+            magic,dimensions,maxval,raster=pgm.split(b'\n',3)
+            self.assertEqual(magic,b'P5');self.assertEqual(maxval,b'255')
+            w,h=map(int,dimensions.split())
+            self.assertEqual(len(raster),w*h)
+            attrs=f'/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode'.encode()
+            scan.write_bytes(pdf_bytes(common+[page+b'/Resources << /XObject << /Im 4 0 R >> >> /Contents 5 0 R >>',stream(zlib.compress(raster),attrs),stream(b'q 612 0 0 792 0 0 cm /Im Do Q')]))
+            env={**os.environ,'XDG_STATE_HOME':str(root/'state'),'XDG_CONFIG_HOME':str(root/'config'),'TEST_ROOT':tmp,'PYTHONPATH':str(ROOT/'app')}
+            code=r"""import server,library_features as f,os,json
+from pathlib import Path
+root=Path(os.environ['TEST_ROOT'])
+server.CONFIG.parent.mkdir(parents=True);server.CONFIG.write_text(json.dumps({'base':str(root),'port':18764,'instance':'test'}))
+server.refresh()
+assert not any(t.strip() for _,t in f.pdf_text(root/'Books/scan.pdf')[0])
+obj={'path':'Books/scan.pdf','page':1,'action':'recognize','language':'eng'}
+assert server.ocr_page({**obj,'action':'cached'})['result'] is None
+result=server.ocr_page(obj)
+words=result['result']['words']
+assert 'linear algebra fixture' in ' '.join(x['text'] for x in words).lower(),words
+assert all(0<=x['x']<1 and 0<x['w']<=1 for x in words)
+assert server.ocr_page({**obj,'action':'cached'})==result
+assert server.ocr_search({'path':obj['path'],'query':'algebra'})['hits']['1']
+with server.connect() as c:
+    assert f.search(c,'algebra',root)['hits'][0]['ocr']
+assert server.ocr_page({**obj,'action':'recognize','language':'rus'})==result
+"""
+            subprocess.run([sys.executable,'-c',code],env=env,check=True)

@@ -48,8 +48,8 @@ export function annotations(api){
      const unit=Number(root.dataset.annotationUnit);
      if(!Number.isInteger(unit))continue;
      for(const a of items){
-       if(a.unit!==unit)continue;
-       const range=locate(root,a);if(!range)continue;
+       const anchor=a.segments?a.segments.find(x=>x.unit===unit):a.unit===unit?a:null;if(!anchor)continue;
+       const range=locate(root,anchor);if(!range)continue;
        groups.get(a.kind+'-'+a.color).push(range);painted.push({a,range});
      }
    }
@@ -58,13 +58,20 @@ export function annotations(api){
  function hide(){menu.hidden=true;active=null}
  function selection(){
    const s=getSelection();if(!s||s.rangeCount!==1||s.isCollapsed)return null;
-   const r=s.getRangeAt(0);const roots=api.roots();
-   const root=roots.find(x=>x.contains(r.startContainer)&&x.contains(r.endContainer));
-   if(!root)return null;
-   const prefix=new Range();prefix.selectNodeContents(root);prefix.setEnd(r.startContainer,r.startOffset);
-   const start=prefix.toString().length,quote=r.toString(),end=start+quote.length;
-   if(!quote.trim()||quote.length>4000||root.textContent.slice(start,end)!==quote)return null;
-   return {id:crypto.randomUUID(),unit:Number(root.dataset.annotationUnit),start,end,quote,kind:'quote',color:lastColor,note:'',range:r.cloneRange()};
+   const r=s.getRangeAt(0),roots=api.roots();
+   const first=roots.findIndex(x=>x.contains(r.startContainer)),last=roots.findIndex(x=>x.contains(r.endContainer));
+   if(first<0||last<first||last-first>=12)return null;
+   const segments=[];
+   for(let i=first;i<=last;i++){
+     const root=roots[i],unit=Number(root.dataset.annotationUnit),part=new Range();part.selectNodeContents(root);
+     if(i===first)part.setStart(r.startContainer,r.startOffset);if(i===last)part.setEnd(r.endContainer,r.endOffset);
+     const prefix=new Range();prefix.selectNodeContents(root);prefix.setEnd(part.startContainer,part.startOffset);
+     const start=prefix.toString().length,quote=part.toString(),end=start+quote.length;
+     if(!quote.length||root.textContent.slice(start,end)!==quote||i>first&&unit!==segments.at(-1).unit+1){error('Выделение должно проходить по соседним загруженным страницам');return null}
+     segments.push({unit,start,end,quote});
+   }
+   const quote=segments.map(x=>x.quote).join('\n');if(!quote.trim()||quote.length>4000){error('Максимум 4000 символов в цитате');return null}
+   return {id:crypto.randomUUID(),...segments[0],quote,...(segments.length>1?{segments}:{}),kind:'quote',color:lastColor,note:'',range:r.cloneRange()};
  }
  function positionMenu(range){
    const b=range.getBoundingClientRect();menu.hidden=false;
@@ -91,6 +98,7 @@ export function annotations(api){
    try{
      const payload={path:api.path,action:operation,id:a.id};
      if(operation==='put')for(const k of ['unit','start','end','quote','kind','color','note'])payload[k]=a[k];
+     if(operation==='put'&&a.segments)payload.segments=a.segments;
      const result=await api.post('/api/annotation',payload);items=result.annotations;refresh();drawPanel?.();
    }finally{busy=false}
  }
@@ -127,7 +135,7 @@ export function annotations(api){
    const end=Date.now()+7000;
    while(Date.now()<end){
      const root=api.roots().find(r=>Number(r.dataset.annotationUnit)===a.unit);
-     if(root){const r=locate(root,a);if(r){const box=r.getBoundingClientRect(),stage=api.stage.getBoundingClientRect();api.stage.scrollTop+=box.top-stage.top-stage.height*.35;api.stage.scrollLeft+=Math.min(0,box.left-stage.left);refresh();return}}
+     if(root){const r=locate(root,a.segments?.[0]||a);if(r){const box=r.getBoundingClientRect(),stage=api.stage.getBoundingClientRect();api.stage.scrollTop+=box.top-stage.top-stage.height*.35;api.stage.scrollLeft+=Math.min(0,box.left-stage.left);refresh();return}}
      await new Promise(resolve=>setTimeout(resolve,80));
    }
    error('Фрагмент не найден в текущей версии книги');
@@ -151,10 +159,10 @@ export function annotations(api){
      colors.querySelectorAll('button').forEach(b=>{b.disabled=tab==='marks';b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor))});const query=q.value.trim().toLocaleLowerCase();
      if(tab==='marks'){
        for(const mark of api.marks()){
-         const label=api.markLabel(mark),unit=mark.page??mark.chapter,note=markNotes.find(n=>n.unit===unit)?.note||'';if(!(label+' '+note).toLocaleLowerCase().includes(query))continue;
+         const label=api.markLabel(mark),unit=mark.page??mark.chapter,note=markNotes.find(n=>n.unit===unit&&(mark.chapter===undefined||n.offset===mark.offset))?.note||'';if(!(label+' '+note).toLocaleLowerCase().includes(query))continue;
          const card=el('div','','notebook-card');card.append(btn(label,()=>{api.closePanel();api.goMark(mark)},'notebook-open'));if(note)card.append(el('p',note,'notebook-note'));
          const footer=el('div','','notebook-footer');footer.append(el('span',dateTime(mark.created)));
-         footer.append(btn(note?'Изменить запись':'Добавить запись',()=>{if(card.querySelector('textarea'))return;const form=el('div','','bookmark-note-form'),input=el('textarea');input.value=note;input.maxLength=10000;input.setAttribute('aria-label','Запись к закладке');const save=btn('Сохранить',async()=>{save.disabled=cancel.disabled=true;busy=true;try{const result=await api.post('/api/bookmark-note',{path:api.path,unit,note:input.value});markNotes=result.bookmarkNotes;draw()}catch(e){error(e);save.disabled=cancel.disabled=false}finally{busy=false}},'notebook-action'),cancel=btn('Отмена',()=>form.remove(),'notebook-action');form.append(input,save,cancel);card.append(form);input.focus()},'notebook-action'),btn('Удалить',async()=>{try{await api.removeMark(mark);markNotes=markNotes.filter(n=>n.unit!==unit);draw()}catch(e){error(e)}},'notebook-action'));card.append(footer);list.append(card);
+         footer.append(btn(note?'Изменить запись':'Добавить запись',()=>{if(card.querySelector('textarea'))return;const form=el('div','','bookmark-note-form'),input=el('textarea');input.value=note;input.maxLength=10000;input.setAttribute('aria-label','Запись к закладке');const save=btn('Сохранить',async()=>{save.disabled=cancel.disabled=true;busy=true;try{const result=await api.post('/api/bookmark-note',{path:api.path,unit,offset:mark.offset,note:input.value});markNotes=result.bookmarkNotes;draw()}catch(e){error(e);save.disabled=cancel.disabled=false}finally{busy=false}},'notebook-action'),cancel=btn('Отмена',()=>form.remove(),'notebook-action');form.append(input,save,cancel);card.append(form);input.focus()},'notebook-action'),btn('Удалить',async()=>{try{await api.removeMark(mark);markNotes=markNotes.filter(n=>n.unit!==unit||(mark.chapter!==undefined&&n.offset!==mark.offset));draw()}catch(e){error(e)}},'notebook-action'));card.append(footer);list.append(card);
        }
      }else for(const a of items){
        if(a.kind!==tab||selectedColor&&selectedColor!==a.color||!(a.quote+' '+a.note+' '+api.label(a.unit)).toLocaleLowerCase().includes(query))continue;
