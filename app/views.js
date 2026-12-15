@@ -26,12 +26,58 @@ function dashSection(out,title,count,build){
  sec.append(h,body);build(body);sec.addEventListener('toggle',()=>{try{localStorage.setItem(key,sec.open?'open':'closed')}catch{}});out.append(sec);return sec
 }
 function dashboardRow(r,active){const a=el('article','dashrow'),d=detail(r),info=el('div','info'),name=btn(r.title,()=>openMaterial(r),'textbutton name');info.append(name,el('div','meta',[r.kind==='Course'?'Курс':'Книга',r.author,d.nextAction].filter(Boolean).join(' · ')));info.append(progressBar(r));if(!active&&d.opened)info.append(el('div','meta',new Date(d.opened).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));a.append(makeCover(r),info,cardActions(r));return clickableCard(a,()=>openMaterial(r))}
-function renderDashboard(){$('heading').textContent='Дашборд';const books=data.filter(r=>r.kind!=='Course').length;$('summary').textContent=`${books} ${plural(books,['книга','книги','книг'])} · ${data.length-books} ${plural(data.length-books,['курс','курса','курсов'])}`;const out=$('items');out.className='dashboard';out.replaceChildren();const active=data.filter(r=>status(r)===statuses[1]).sort((a,b)=>(detail(a).targetDate||'9999').localeCompare(detail(b).targetDate||'9999')||(detail(b).opened||0)-(detail(a).opened||0));const planned=data.filter(r=>!active.includes(r)&&status(r)!==statuses[2]&&(detail(r).nextAction||detail(r).targetDate));const excluded=new Set([...active,...planned].map(r=>r.id));dashSection(out,'Продолжить',active.length,s=>{if(!active.length)s.append(el('p','empty','Выбери материал и начни обучение через подробности.'));else active.forEach(r=>s.append(dashboardRow(r,true)))});const due=planList().flatMap(p=>p.tasks.filter(t=>!t.done&&t.due&&t.due<=today()).map(t=>({p,t}))).sort((a,b)=>a.t.due.localeCompare(b.t.due));dashSection(out,'На сегодня',due.length,s=>{if(!due.length)s.append(el('p','empty','Нет задач со сроком на сегодня.'));for(const {p,t} of due){const row=el('div','plan-quick'),check=el('input'),info=el('div');check.type='checkbox';check.setAttribute('aria-label','Выполнить '+t.title);check.onchange=()=>setTaskDone(p,t,check.checked);info.append(el('div','name',t.title),el('div','meta'+(t.due<today()?' overdue':''),p.title+' · '+dueLabel(t.due)));row.append(check,info);s.append(row)}});const plans=planList().filter(p=>!p.tasks.length||planPct(p)<100);dashSection(out,'Планы обучения',plans.length,s=>{for(const p of plans)s.append(planCard(p));s.append(btn(plans.length?'Все планы':'+ Создать план',()=>plans.length?setMode('planner'):editPlan(null),'textbutton accent'))});if(planned.length)dashSection(out,'Запланировано',planned.length,s=>planned.forEach(r=>s.append(dashboardRow(r,false))));const recent=data.filter(r=>detail(r).opened&&!excluded.has(r.id)).sort((a,b)=>detail(b).opened-detail(a).opened).slice(0,8);if(recent.length)dashSection(out,'Недавно открытые',recent.length,s=>recent.forEach(r=>s.append(dashboardRow(r,false))))}
-function renderPlanner(){ $('heading').textContent='Планы';$('summary').textContent='';const out=$('items');out.className='planner';out.replaceChildren();const head=el('div','planner-top');head.append(btn('+ Новый план',()=>editPlan(null),'primary'));out.append(head);if(!planList().length){out.append(el('div','empty','Создай первый план и добавь к нему этапы, книги или курсы.'));return}if(!currentPlan())selectedPlan=planList()[0].id;const list=el('div','tree');for(const plan of planList())list.append(branch(plan.title,'plan:'+plan.id,`${plan.tasks.filter(t=>t.done).length}/${plan.tasks.length}`,b=>b.append(makePlanWork(plan)),plan.id===selectedPlan,'check'));out.append(list)}
-
-
-
-
+function renderDashboard(){$('heading').textContent='Дашборд';const books=data.filter(r=>r.kind!=='Course').length;$('summary').textContent=`${books} ${plural(books,['книга','книги','книг'])} · ${data.length-books} ${plural(data.length-books,['курс','курса','курсов'])}`;const out=$('items');out.className='dashboard';out.replaceChildren();const active=data.filter(r=>status(r)===statuses[1]).sort((a,b)=>(detail(a).targetDate||'9999').localeCompare(detail(b).targetDate||'9999')||(detail(b).opened||0)-(detail(a).opened||0));const planned=data.filter(r=>!active.includes(r)&&status(r)!==statuses[2]&&(detail(r).nextAction||detail(r).targetDate));const excluded=new Set([...active,...planned].map(r=>r.id));dashSection(out,'Продолжить',active.length,s=>{if(!active.length)s.append(el('p','empty','Выбери материал и начни обучение через подробности.'));else active.forEach(r=>s.append(dashboardRow(r,true)))});const due=scheduleEntries(today(),true).filter(x=>x.deadline?!x.p.tasks.length||planPct(x.p)<100:!occurrenceDone(x.t,x.day));dashSection(out,'На сегодня',due.length,s=>{if(!due.length)s.append(el('p','empty','Нет занятий и просроченных задач.'));else due.forEach(x=>s.append(scheduleRow(x)));s.append(btn('Открыть календарь',()=>{plannerView='calendar';calendarDay=today();calendarMonth=calendarDay.slice(0,7);setMode('planner')},'textbutton accent'))});const plans=planList().filter(p=>!p.tasks.length||planPct(p)<100);dashSection(out,'Планы обучения',plans.length,s=>{for(const p of plans)s.append(planCard(p));s.append(btn(plans.length?'Все планы':'+ Создать план',()=>plans.length?setMode('planner'):editPlan(null),'textbutton accent'))});if(planned.length)dashSection(out,'Запланировано',planned.length,s=>planned.forEach(r=>s.append(dashboardRow(r,false))));const recent=data.filter(r=>detail(r).opened&&!excluded.has(r.id)).sort((a,b)=>detail(b).opened-detail(a).opened).slice(0,8);if(recent.length)dashSection(out,'Недавно открытые',recent.length,s=>recent.forEach(r=>s.append(dashboardRow(r,false))))}
+let plannerView='calendar',calendarDay=today(),calendarMonth=calendarDay.slice(0,7);
+function localDay(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function calendarDate(s){return new Date(s+'T12:00:00')}
+function scheduleEntries(day,overdue=false){
+ const rows=[];
+ for(const p of planList()){
+  if(p.due===day||overdue&&p.due&&p.due<day&&(!p.tasks.length||planPct(p)<100))rows.push({p,day:p.due,deadline:true});
+  for(const t of p.tasks){
+   if(scheduleOccurs(t,day)&&(!scheduleRepeat(t)||!t.done||(t.completedDates||[]).includes(day)))rows.push({p,t,day});
+   else if(overdue&&!scheduleRepeat(t)&&!t.done&&t.due&&t.due<day)rows.push({p,t,day:t.due});
+  }
+ }
+ return rows.sort((a,b)=>a.day.localeCompare(b.day)||(a.t?.time||'99:99').localeCompare(b.t?.time||'99:99')||a.p.title.localeCompare(b.p.title));
+}
+function scheduleRow(x){
+ const {p,t,day,deadline}=x,row=el('div','schedule-row');
+ if(deadline){row.append(el('span','deadline-mark','◆'));const info=el('div','schedule-info');info.append(btn(p.title,()=>{selectedPlan=p.id;rememberBranch('plan:'+p.id,true);plannerView='plans';setMode('planner')},'textbutton name'),el('div','meta'+(day<today()?' overdue':''),'Срок завершения плана · '+dueLabel(day)));row.append(info);return row}
+ const ch=el('input');ch.type='checkbox';ch.checked=occurrenceDone(t,day);ch.disabled=scheduleRepeat(t)&&t.done;ch.setAttribute('aria-label','Выполнить '+t.title+' '+day);ch.onchange=()=>toggleOccurrence(p,t,day,ch.checked);
+ const info=el('div','schedule-info');const title=btn(t.title,()=>editTask(p,t),'textbutton name');info.append(title,el('div','meta'+(!ch.checked&&day<today()?' overdue':''),[p.title,t.time,t.minutes?t.minutes+' мин':'',day<today()?'Срок '+dueLabel(day):'',scheduleRepeat(t)?(t.repeat==='daily'?'Ежедневно':'Еженедельно'):''].filter(Boolean).join(' · ')));
+ const rec=catalogById.get(t.material);if(rec)info.append(btn(rec.title+(taskLocation(t)?' · '+taskLocation(t):''),()=>openTaskMaterial(t),'task-link'));else if(t.material)info.append(el('div','meta','Материал не найден'));
+ row.classList.toggle('done',ch.checked);row.append(ch,info);return row;
+}
+function renderCalendar(out){
+ const month=calendarDate(calendarMonth+'-01'),head=el('div','calendar-head');
+ const prev=btn('Предыдущий месяц',()=>shift(-1),'iconbtn','left'),next=btn('Следующий месяц',()=>shift(1),'iconbtn','right');
+ function shift(delta){const d=new Date(month.getFullYear(),month.getMonth()+delta,1,12);calendarMonth=localDay(d).slice(0,7);calendarDay=calendarMonth+'-01';render()}
+ head.append(prev,el('h2','calendar-month',month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})),next,btn('Сегодня',()=>{calendarDay=today();calendarMonth=calendarDay.slice(0,7);render()},'textbutton'));out.append(head);
+ const grid=el('div','calendar-grid');for(const day of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(el('div','calendar-weekday',day));
+ const first=new Date(month);first.setDate(1-(first.getDay()+6)%7);
+ const last=new Date(month.getFullYear(),month.getMonth()+1,0,12),weeks=Math.ceil(((month.getDay()+6)%7+last.getDate())/7);
+ for(let i=0;i<weeks*7;i++){
+  const d=new Date(first);d.setDate(first.getDate()+i);const iso=localDay(d),entries=scheduleEntries(iso),open=entries.filter(x=>x.deadline||!occurrenceDone(x.t,iso)).length;
+  const cell=btn('',()=>{calendarDay=iso;calendarMonth=iso.slice(0,7);render()},'calendar-day');cell.dataset.day=iso;cell.classList.toggle('outside',d.getMonth()!==month.getMonth());cell.classList.toggle('today',iso===today());cell.setAttribute('aria-pressed',String(iso===calendarDay));cell.setAttribute('aria-label',dueLabel(iso)+', занятий: '+entries.length+', осталось: '+open);
+  cell.append(el('span','calendar-number',String(d.getDate())));if(entries.length){const dots=el('span','calendar-dots');for(const x of entries.slice(0,4))dots.append(el('span','calendar-dot'+(x.deadline?' deadline':occurrenceDone(x.t,iso)?' finished':'')));if(entries.length>4)dots.append(el('small','', '+'+(entries.length-4)));cell.append(dots)}grid.append(cell);
+ }
+ out.append(grid);
+ const dayHead=el('div','schedule-day-head');dayHead.append(el('h2','',calendarDate(calendarDay).toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'})));
+ const add=btn('+ Занятие',()=>{const p=planList().find(p=>p.id===planSelect.value);if(!p)return;editTask(p,null);$('taskDate').value=calendarDay},'primary');
+ const planSelect=el('select');planSelect.setAttribute('aria-label','План для нового занятия');for(const p of planList()){const o=el('option','',p.title);o.value=p.id;planSelect.append(o)}if(selectedPlan)planSelect.value=selectedPlan;if(!planSelect.value&&planList().length)planSelect.value=planList()[0].id;
+ if(planList().length)dayHead.append(planSelect,add);else dayHead.append(btn('+ План',()=>editPlan(null),'primary'));out.append(dayHead);
+ const entries=scheduleEntries(calendarDay);const list=el('div','schedule-agenda');if(!entries.length)list.append(el('p','empty','На этот день ничего не запланировано.'));else entries.forEach(x=>list.append(scheduleRow(x)));out.append(list);
+ const active=entries.filter(x=>!x.deadline);const minutes=active.reduce((n,x)=>n+(x.t.minutes||0),0),done=active.filter(x=>occurrenceDone(x.t,x.day)).length;if(active.length)out.append(el('div','meta',done+' из '+active.length+' выполнено'+(minutes?' · '+minutes+' мин запланировано':'')));
+ const overdue=scheduleEntries(today(),true).filter(x=>x.day<today()&&(x.deadline||!scheduleRepeat(x.t)&&!x.t.done));if(overdue.length)dashSection(out,'Просрочено',overdue.length,body=>overdue.forEach(x=>body.append(scheduleRow(x))));
+ const undated=planList().flatMap(p=>p.tasks.filter(t=>!t.done&&!t.due).map(t=>({p,t,day:today()})));if(undated.length)dashSection(out,'Без даты',undated.length,body=>undated.forEach(x=>body.append(scheduleRow(x))));
+}
+function renderPlanner(){
+ $('heading').textContent='Планы';$('summary').textContent='Календарь и цели обучения';const out=$('items');out.className='planner';out.replaceChildren();
+ const head=el('div','planner-top');for(const [v,label] of [['calendar','Календарь'],['plans','Планы']]){const b=btn(label,()=>{plannerView=v;render()},'tab');b.setAttribute('aria-pressed',String(plannerView===v));head.append(b)}head.append(btn('+ Новый план',()=>editPlan(null),'primary'));out.append(head);
+ if(plannerView==='calendar'){renderCalendar(out);return}
+ if(!planList().length){out.append(el('div','empty','Создай первый план и добавь к нему этапы, книги или курсы.'));return}if(!currentPlan())selectedPlan=planList()[0].id;const list=el('div','tree');for(const plan of planList())list.append(branch(plan.title,'plan:'+plan.id,plan.tasks.filter(t=>t.done).length+'/'+plan.tasks.length,b=>b.append(makePlanWork(plan)),plan.id===selectedPlan,'check'));out.append(list)
+}
 
 let groups=initial.collections||[],chosenGroup='',chosenTag='',indexRunning=false,indexStop=false;
 let discoveryGeneration=0;
