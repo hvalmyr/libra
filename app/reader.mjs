@@ -254,6 +254,13 @@ function parseContentsPages(value,max){
   for(let n=a;n<=b;n++){pages.add(n);if(pages.size>40)throw Error('До 40 страниц за запуск.')}
  }if(!pages.size)throw Error('Укажи страницы оглавления.');return [...pages].sort((a,b)=>a-b);
 }
+function printedAnchor(printed,pdf,kind,max){
+ const a=String(printed).trim(),b=String(pdf).trim();
+ if(!a&&!b)return null;
+ const p=printedPage(a),n=Number(b);
+ if(!p||p.kind!==kind||!b||!Number.isInteger(n)||n<1||n>max)throw Error('Укажи оба номера одной страницы: на самой странице книги и в PDF.');
+ return n-p.n+1;
+}
 function mapPrintedPage(label,labels,arabic,roman,max){
  const p=printedPage(label);if(!p)return null;
  const anchor=p.kind==='roman'?roman:arabic;
@@ -405,18 +412,35 @@ async function recognizeContentsPages(pages,useOCR,forceOCR=false){
  }catch(e){displayGeneratedOutline('Не удалось распознать оглавление: '+e.message)}finally{outlineBusy=false}
 }
 function showContentsMapping(entries,labels,message,expected=undefined){
- const list=$('toc'),box=el('div','','generated-outline-tools'),arabic=el('input'),roman=el('input'),summary=el('p','','empty');
- list.replaceChildren();box.append(el('p',message,'empty'),el('p','Укажи физический номер страницы PDF, на которой в книге напечатаны 1 и I. Если PDF содержит корректные метки страниц, поля можно оставить пустыми.','empty'));
- for(const [input,text] of [[arabic,'Страница PDF для печатной 1'],[roman,'Страница PDF для печатной I']]){
-  input.type='number';input.min='1';input.max=String(doc.numPages);input.step='1';input.setAttribute('aria-label',text);const label=el('label',text);label.append(input);box.append(label)
+ const list=$('toc'),box=el('div','','generated-outline-tools'),summary=el('p','','empty'),groups=new Map();
+ list.replaceChildren();box.append(el('p',message,'empty'),el('h3','Проверка номеров страниц','outline-mapping-title'),
+  el('p','Номер, напечатанный в книге, может отличаться от номера страницы PDF. Выбери любую страницу, где виден её номер, и укажи оба значения.','empty'));
+ for(const kind of ['arabic','roman']){
+  const numbered=entries.map(e=>printedPage(e.printed)).filter(p=>p?.kind===kind);
+  if(!numbered.length)continue;
+  const group=el('div','','outline-anchor-group'),printed=el('input'),pdf=el('input');
+  const roman=kind==='roman',example=numbered[0].label;
+  const title=roman?'Римские номера (I, II, III…)':'Обычные номера (1, 2, 3…)';
+  if(roman||entries.some(e=>printedPage(e.printed)?.kind==='roman'))group.append(el('h4',title,'outline-mapping-title'));
+  printed.type='text';printed.maxLength=15;printed.inputMode=roman?'text':'numeric';printed.placeholder=example;
+  pdf.type='number';pdf.min='1';pdf.max=String(doc.numPages);pdf.step='1';pdf.placeholder=String(current);
+  const a=roman?'Номер на странице книги (римский)':'Номер на странице книги',b=roman?'Номер этой страницы PDF (римский)':'Номер этой страницы PDF';
+  for(const [input,text] of [[printed,a],[pdf,b]]){input.setAttribute('aria-label',text);const label=el('label',text,'outline-anchor-field');label.append(input);group.append(label)}
+  const auto=numbered.every(p=>mapPrintedPage(p.label,labels,null,null,doc.numPages)!==null);
+  if(auto)group.append(el('p','В PDF есть метки страниц. Они уже сопоставлены; поля можно оставить пустыми или уточнить привязку.','empty'));
+  else if(!roman)group.append(el('p','Например: если на странице PDF 38 напечатано 3, введи 3 и 38.','empty'));
+  if(!roman)group.append(outlineButton('Номера книги и PDF совпадают',()=>{printed.value='1';pdf.value='1';update()}));
+  group.append(outlineButton('Использовать текущую страницу PDF ('+current+')',()=>{pdf.value=String(current);printed.focus();update()}));
+  printed.oninput=pdf.oninput=update;groups.set(kind,{printed,pdf});box.append(group)
  }
- function anchor(input){const s=input.value.trim();if(!s)return null;const n=Number(s);if(!Number.isInteger(n)||n<1||n>doc.numPages)throw Error('Неверная страница PDF');return n}
- function mapped(){const a=anchor(arabic),r=anchor(roman),out=entries.map(e=>({...e,page:mapPrintedPage(e.printed,labels,a,r,doc.numPages)}));
+ if(!groups.size)box.append(el('p','Номера в оглавлении не распознаны. Укажи страницы в следующем редакторе.','empty'));
+ function anchor(kind){const g=groups.get(kind);return g?printedAnchor(g.printed.value,g.pdf.value,kind,doc.numPages):null}
+ function mapped(){const a=anchor('arabic'),r=anchor('roman'),out=entries.map(e=>({...e,page:mapPrintedPage(e.printed,labels,a,r,doc.numPages)}));
   for(let i=0;i<out.length;i++)if(!out[i].printed)out[i].page=out.slice(i+1).find(e=>e.page!=null)?.page??null;return out
  }
- function update(){try{const out=mapped();summary.textContent='Сопоставлено '+out.filter(e=>e.page!==null).length+' из '+out.length+'. Остальные страницы укажи при проверке.'}catch(e){summary.textContent=e.message}}
- arabic.oninput=roman.oninput=update;update();
- box.append(summary,outlineButton('Проверить разделы',()=>{try{editGeneratedOutline(mapped(),'Проверь названия, физические страницы и уровни. Пустые страницы нужно заполнить перед сохранением.',expected)}catch(e){summary.textContent=e.message}}),outlineButton('Отмена',()=>displayGeneratedOutline()));list.append(box)
+ function update(){try{const out=mapped();summary.textContent='Готово переходов: '+out.filter(e=>e.page!==null).length+' из '+out.length+'. Проверь их перед сохранением.'}catch(e){summary.textContent=e.message}}
+ summary.setAttribute('role','status');update();
+ box.append(summary,outlineButton('Проверить разделы',()=>{try{editGeneratedOutline(mapped(),'Проверь названия, номера страниц PDF и уровни. Пустые страницы нужно заполнить перед сохранением.',expected)}catch(e){summary.textContent=e.message}}),outlineButton('Отмена',()=>displayGeneratedOutline()));list.append(box)
 }
 
 async function loadGeneratedOutline(){

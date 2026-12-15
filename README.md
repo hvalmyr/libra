@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.1.7**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.1.8**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -92,3 +92,6 @@ For a PDF without a native outline, select physical PDF pages containing the pri
 
 ## Explicit AI outline (5.1.7)
 The PDF outline panel defaults to local recognition (no AI). Select **Распознавание с ИИ**, select 1–8 physical contents pages, check the per-run consent and click **Запустить Codex**. An already installed Codex CLI logged in via ChatGPT is required (no API-key fallback); Poppler renders only the selected pages as JPEGs. A single ephemeral read-only Codex invocation uses low reasoning effort, disables user config, shell, agents, apps, hooks and web search via CLI settings, and returns structured printed titles/numbers/levels. These settings are not an OS-level confidentiality sandbox; managed CLI requirements may differ. The exact quota/credit cost cannot be predicted. The chosen page images are sent to the model. No application-level retry or automatic invocation, no MCP catalog access is needed for this path. One active job, 5-minute total deadline, cancellation on closing the outline or leaving the page, 35-second polling lease; cancellation cannot undo tokens already used. If the CLI reports token counts they are shown, otherwise usage is explicitly unknown. Verify physical page anchors and edit the draft before saving. Concurrent changes to the existing outline are rejected at save. No full-book AI verification or automatic page mapping in this release. No changes to the PDF. Legacy standalone MCP remains available.
+
+## Clear page-number mapping (5.1.8)
+For local and AI-generated printed contents, match any visible printed page number to its physical PDF page, not necessarily page 1/I. An explicit button confirms equal numbering. Roman controls are shown only when Roman page labels occur in the recognized contents. Existing unique PDF page labels are reused unless a manual anchor is supplied. The UI displays coverage and requires review; it does not guess the offset from a single screenshot or call AI again. A separate constant offset is used for each numbering style; irregular numbering still needs individual corrections.

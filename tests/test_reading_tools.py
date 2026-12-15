@@ -189,6 +189,14 @@ assert.equal(printedPage('XXVII').n,27);assert.equal(printedPage('IIII'),null);
 assert.equal(mapPrintedPage('V',null,40,2,800),6);assert.equal(mapPrintedPage('34',null,40,2,800),73);
 assert.equal(mapPrintedPage('1',null,null,null,800),null);
 assert.equal(mapPrintedPage('I',['I','1'],null,null,2),1);
+assert.equal(printedAnchor('3','38','arabic',800),36);
+assert.equal(mapPrintedPage('34',null,printedAnchor('3','38','arabic',800),null,800),69);
+assert.equal(mapPrintedPage('V',null,null,printedAnchor('V','6','roman',800),800),6);
+assert.equal(printedAnchor('100','1','arabic',800),-98);
+assert.equal(mapPrintedPage('101',null,-98,null,800),2);
+assert.equal(printedAnchor('','','roman',800),null);
+assert.throws(()=>printedAnchor('I','4','arabic',800));
+assert.throws(()=>printedAnchor('3','','arabic',800));
 assert.deepEqual(Array.from(parseContentsPages('18-19, 21',100)),[18,19,21]);assert.throws(()=>parseContentsPages('1-41',100));
 `,{assert});
 """
