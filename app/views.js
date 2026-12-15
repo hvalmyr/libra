@@ -39,6 +39,8 @@ function cycleInfo(day,start){
  const n=Math.floor((Date.parse(day)-Date.parse(start))/(7*cycleDayMs)),year=Math.floor(n/52)+1,week=n%52+1,quarter=Math.floor((week-1)/13),within=(week-1)%13;
  return {year,week,rest:within===12,cycle:within===12?null:quarter*3+Math.floor(within/4)+1,cycleWeek:within===12?null:within%4+1,monday:cycleShift(start,n*7)};
 }
+function cycleWeekText(c){return c?(c.rest?'Rest':String(c.cycleWeek)):'—'}
+function cycleMonthAlternate(iso,start){return iso.slice(0,7)!==start.slice(0,7)}
 function cycleLabel(c){return c?'Год '+c.year+' · Неделя '+c.week+'/52 · '+(c.rest?'Rest week':'Цикл '+c.cycle+'/12 · '+c.cycleWeek+'/4'):'До начала отсчёта'}
 let cycleOverview=false;
 function renderCalendarSettings(){
@@ -103,8 +105,8 @@ function renderCycleCalendar(out,setting){
  const title=el('div','cycle-period');title.append(el('h2','calendar-month',info.rest?'Rest week':'Цикл '+info.cycle+' из 12'),el('span','meta',dueLabel(start)+' — '+dueLabel(end)));
  head.append(prev,title,next,btn('Сегодня',calendarToday,'textbutton'));out.append(head);cycleControls(out);
  const grid=el('div','calendar-grid with-cycles cycle-period-grid');grid.append(el('div','calendar-weekday','Нед.'));for(const d of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(el('div','calendar-weekday',d));
- for(let w=0;w<weeks;w++){const monday=cycleShift(start,w*7),ci=cycleInfo(monday,setting.start),label=el('div','calendar-cycle-label'+(ci.rest?' rest':''),String(ci.week));label.title=cycleLabel(ci);label.append(el('small','',ci.rest?'Rest':(w+1)+'/4'));grid.append(label);
- for(let d=0;d<7;d++){const iso=cycleShift(monday,d);const cell=calendarCell(iso,false,ci.rest);if(d===0||iso.endsWith('-01'))cell.querySelector('.calendar-number').textContent=calendarDate(iso).toLocaleDateString('ru-RU',{day:'numeric',month:'short'});grid.append(cell)}}
+ for(let w=0;w<weeks;w++){const monday=cycleShift(start,w*7),ci=cycleInfo(monday,setting.start),label=el('div','calendar-cycle-label'+(ci.rest?' rest':''),cycleWeekText(ci));label.title=cycleLabel(ci);label.setAttribute('aria-label',cycleLabel(ci));grid.append(label);
+ for(let d=0;d<7;d++){const iso=cycleShift(monday,d);const cell=calendarCell(iso,false,ci.rest);cell.classList.toggle('month-alternate',cycleMonthAlternate(iso,start));if(d===0||iso.endsWith('-01'))cell.querySelector('.calendar-number').textContent=calendarDate(iso).toLocaleDateString('ru-RU',{day:'numeric',month:'short'});grid.append(cell)}}
  out.append(grid)
 }
 function renderCalendar(out){
