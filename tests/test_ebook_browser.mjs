@@ -1,0 +1,128 @@
+// Real browser integration without a runtime or npm dependency.
+// EPUB/FB2 is parsed by the real server; PDF.js is explicitly a deterministic fixture.
+import {spawn,spawnSync} from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+
+const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'libra-browser-'));
+const children=[];
+let ws;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function waitFor(fn,label,timeout=15000){
+ const end=Date.now()+timeout;let error;
+ while(Date.now()<end){try{const result=await fn();if(result)return result}catch(e){error=e}await sleep(100)}
+ throw Error('Timed out: '+label+(error?' ('+error.message+')':''));
+}
+function launch(bin,args,opts={}){
+ const p=spawn(bin,args,{...opts,stdio:['ignore','pipe','pipe']});children.push(p);
+ let log='';p.stdout.on('data',x=>log+=x);p.stderr.on('data',x=>log+=x);p.on('error',e=>log+=e.message);
+ p.log=()=>log;return p;
+}
+const chrome=process.env.CHROME_BIN||['google-chrome','chromium','chromium-browser'].find(x=>spawnSync('which',[x]).status===0);
+assert(chrome,'A Chromium browser is required for the browser test');
+try{
+ const app=path.join(tmp,'app'),library=path.join(tmp,'library');
+ await fs.cp(path.join(root,'app'),app,{recursive:true});
+ await fs.mkdir(path.join(library,'Books'),{recursive:true});await fs.mkdir(path.join(library,'Courses'));
+ const paragraph='<p>'+('A long test paragraph with selectable text and stable layout. '.repeat(24))+'</p>';
+ const fb2='<FictionBook><description><title-info><book-title>Browser fixture</book-title></title-info></description><body><section><title><p>Chapter one</p></title>'+paragraph.repeat(18)+'</section><section><title><p>Chapter two</p></title><p>Second section.</p></section></body></FictionBook>';
+ await fs.writeFile(path.join(library,'Books','long.fb2'),fb2);
+ await fs.writeFile(path.join(library,'Books','sample.pdf'),'%PDF-1.4 fixture');
+ await fs.mkdir(path.join(app,'pdfjs','build'),{recursive:true});await fs.mkdir(path.join(app,'pdfjs','web'));
+ await fs.writeFile(path.join(app,'pdfjs','web','pdf_viewer.css'),'.textLayer{position:absolute}');
+ await fs.writeFile(path.join(app,'pdfjs','build','pdf.worker.mjs'),'');
+ await fs.writeFile(path.join(app,'pdfjs','build','pdf.mjs'),`
+export const GlobalWorkerOptions={};
+export class TextLayer{constructor(opts){this.container=opts.container}async render(){this.container.textContent='Selectable PDF fixture'}cancel(){}}
+const page={userUnit:1,getViewport({scale}){return {width:600*scale,height:800*scale}},streamTextContent(){return {}},render({canvas}){const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,canvas.width,canvas.height);return {promise:Promise.resolve(),cancel(){}}}};
+const doc={numPages:12,getPage:async()=>page,getOutline:async()=>[]};
+export function getDocument(){return {promise:Promise.resolve(doc)}}
+`);
+ const env={...process.env,PYTHONPATH:app,XDG_STATE_HOME:path.join(tmp,'state'),XDG_CONFIG_HOME:path.join(tmp,'config'),LIBRA_TEST_ROOT:library,LIBRA_TEST_PORT:path.join(tmp,'port')};
+ const py=launch('python3',['-c',`import os,json,server
+from pathlib import Path
+from http.server import ThreadingHTTPServer
+http=ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+port=http.server_address[1]
+server.CONFIG.parent.mkdir(parents=True)
+server.CONFIG.write_text(json.dumps({'base':os.environ['LIBRA_TEST_ROOT'],'port':port,'instance':'browser-fixture'}))
+server.refresh()
+Path(os.environ['LIBRA_TEST_PORT']).write_text(str(port))
+http.serve_forever()`],{env,cwd:app});
+ const port=await waitFor(async()=>Number(await fs.readFile(path.join(tmp,'port'),'utf8')),'fixture server');
+ const url='http://127.0.0.1:'+port;
+ const browser=launch(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-proxy-server','--remote-debugging-port=0','--user-data-dir='+path.join(tmp,'chrome'),'--window-size=1280,900','about:blank']);
+ const debug=await waitFor(async()=>Number((await fs.readFile(path.join(tmp,'chrome','DevToolsActivePort'),'utf8')).split('\n')[0]),'Chromium startup');
+ const target=await waitFor(async()=>{const r=await fetch('http://127.0.0.1:'+debug+'/json/list');return (await r.json()).find(t=>t.type==='page')},'page target');
+ ws=new WebSocket(target.webSocketDebuggerUrl);
+ await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
+ let seq=0;const inflight=new Map(),errors=[];
+ ws.addEventListener('message',e=>{
+   const m=JSON.parse(e.data);if(m.id){const p=inflight.get(m.id);if(p){inflight.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}
+   if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);
+ });
+ function cdp(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;inflight.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
+ await cdp('Runtime.enable');await cdp('Page.enable');
+ async function evaluate(expression){
+   const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+   if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);
+   return r.result.value;
+ }
+ async function go(route){await cdp('Page.navigate',{url:url+route})}
+ async function expect(expr,label){return waitFor(()=>evaluate(expr),label)}
+ async function click(id){await evaluate("document.getElementById("+JSON.stringify(id)+").click()")}
+ async function show(){await evaluate(`(()=>{const s=document.getElementById('stage');s.dispatchEvent(new PointerEvent('pointerdown',{clientX:400,clientY:300}));s.dispatchEvent(new MouseEvent('click',{button:0,clientX:400,clientY:300,bubbles:true}));return true})()`)}
+ async function state(route){return (await fetch(url+route)).json()}
+ const ebookState='/ebook/state?path=Books%2Flong.fb2',pdfState='/reader/state?path=Books%2Fsample.pdf';
+ await go('/');
+ await expect("document.querySelector('#nav button')!==null",'library initialized');
+ await click('menu');
+ await expect("document.querySelector('.shell').classList.contains('sidebar-hidden')",'collapsed sidebar');
+ const rect=await evaluate("(()=>{const r=document.getElementById('themeTop').getBoundingClientRect();return [r.width,r.height]})()");
+ assert.equal(rect[0],rect[1],'collapsed buttons must be square');
+ await evaluate("document.querySelector('#nav button[aria-label=\"Библиотека\"]').click()");
+ await evaluate("(()=>{const q=document.getElementById('q');q.value='long';q.dispatchEvent(new Event('input',{bubbles:true}))})()");
+ await expect("document.querySelector('#items a.name')!==null",'book card');
+ await evaluate("document.querySelector('#items a.name').click()");
+ await expect("location.pathname==='/ebook' && document.querySelector('#text p')!==null",'direct FB2 reading');
+ await show();
+ await expect("!document.getElementById('toolbar').classList.contains('off')",'reader controls');
+ await click('larger');
+ await expect("getComputedStyle(document.getElementById('text')).fontSize==='22px'",'direct font size');
+ await click('fontReset');
+ await expect("getComputedStyle(document.getElementById('text')).fontSize==='20px'",'font reset');
+ const before=await evaluate("parseFloat(document.getElementById('fill').style.width)");
+ await evaluate("document.getElementById('stage').scrollTop=800");
+ await expect("parseFloat(document.getElementById('fill').style.width)>"+before,'continuous progress');
+ await click('markBtn');
+ await expect("document.getElementById('markBtn').getAttribute('aria-pressed')==='true'",'bookmark');
+ await waitFor(async()=>{const b=await state(ebookState);return b.bookmarks.length===1&&b.position.offset>0},'persisted reflow position');
+ await click('appearanceBtn');
+ await evaluate("[...document.querySelectorAll('#panelBody button')].find(x=>x.textContent==='Белая').click()");
+ await expect("document.documentElement.dataset.theme==='white'",'theme switch');
+ await click('close');
+ await click('tocBtn');
+ await evaluate("[...document.querySelectorAll('#panelBody button')].find(x=>x.textContent==='Chapter two').click()");
+ await expect("document.getElementById('text').textContent.includes('Second section.')",'chapter navigation');
+ await waitFor(async()=> (await state(ebookState)).position.chapter===1,'chapter saved');
+ await click('library');
+ await expect("location.pathname==='/' && document.getElementById('nav').childElementCount>0",'return to library');
+ await go('/reader?path=Books%2Fsample.pdf');
+ await expect("document.querySelector('.pdf-page canvas')!==null && !document.getElementById('zoomPlus').disabled",'PDF fixture');
+ await show();
+ await click('zoomPlus');
+ await expect("document.getElementById('zoomFit').textContent.endsWith('%')",'direct PDF zoom');
+ await waitFor(async()=> /^\d+$/.test((await state(pdfState)).zoom),'PDF zoom persisted');
+ await click('zoomMinus');
+ await expect("document.getElementById('zoomFit').textContent.endsWith('%')",'PDF zoom down');
+ await click('zoomFit');
+ await expect("document.getElementById('zoomFit').textContent==='Вся'",'fit page reset');
+ await waitFor(async()=> (await state(pdfState)).zoom==='page','fit page persisted');
+ assert.deepEqual(errors,[],'no uncaught browser errors');
+ console.log('Chromium: square sidebar, direct FB2 reading, typography, scroll progress, bookmark, theme, chapter navigation, PDF zoom fixture passed.');
+}catch(e){for(const p of children)console.error(p.log());throw e}
+finally{ws?.close();for(const p of children)p.kill();await sleep(200);await fs.rm(tmp,{recursive:true,force:true,maxRetries:4})}

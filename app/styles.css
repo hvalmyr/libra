@@ -69,3 +69,11 @@ svg{width:15px;height:15px}
 .iconbtn svg,.actions .iconbtn svg,.folder-actions svg,.compact-menu button svg{width:14px;height:14px}
 .cover svg{width:15px;height:15px}
 .gridview .cover svg{width:26px;height:26px}
+
+/* Compact navigation: the collapsed button itself is a square, not only its glyph. */
+.sidebar-hidden .sidebar:not(.open){padding-inline:6px;scrollbar-gutter:auto}
+.sidebar-hidden .sidebar:not(.open) .navbutton{width:34px;height:34px;min-height:34px;min-width:34px;padding:0;justify-content:center;align-items:center;margin-inline:auto;flex:none;border-radius:6px}
+.sidebar-hidden .sidebar:not(.open) .navbutton .label{display:none}
+.sidebar-hidden .sidebar:not(.open) .navbutton>span:first-child{width:18px;height:18px;display:grid!important;place-items:center;line-height:0}
+.sidebar-hidden .sidebar:not(.open) .sidefoot{justify-items:center}
+@media(max-width:650px){.sidebar:not(.open){padding-inline:6px;scrollbar-gutter:auto}.sidebar:not(.open) .navbutton{width:34px;height:34px;min-height:34px;min-width:34px;padding:0;justify-content:center;align-items:center;margin-inline:auto;border-radius:6px}.sidebar:not(.open) .navbutton .label{display:none}.sidebar:not(.open) .sidefoot{justify-items:center}.sidebar:not(.open) .navbutton>span:first-child{width:18px;height:18px;display:grid!important;place-items:center;line-height:0}}

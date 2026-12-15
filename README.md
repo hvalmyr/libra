@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **4.3.5**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **4.5.0**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -20,6 +20,12 @@ library --update
 This requires a clean checkout of `main` and the official `hvalmyr/libra` origin. It fetches and fast-forwards only, then deploys. Close old browser tabs before updating. If deployment fails, the checkout stays updated and you can retry after resolving the reported issue. Manual `git pull --ff-only && python3 deploy.py` remains supported.
 
 Close the app's old browser tabs before deployment. `deploy.py` checks the installed code, takes a consistent SQLite backup, stops only the existing Library server, and copies tracked application files into XDG_DATA_HOME (default `~/.local/share/library`). It installs the tracked launcher at `~/.local/bin/library` and records the checkout location in the deployment receipt. Modified launchers are rejected rather than overwritten. User data and PDF.js are never committed. Unmodified installations of 4.3.1 and 4.3.2 can be adopted; the existing launcher must match the known source or be absent.
+
+## Reading formats
+
+PDF uses local PDF.js. EPUB (XML/XHTML spine), FB2 and single-file FB2.ZIP use a separate reflowable, selectable-text reader without additional runtime dependencies. Use the toolbar minus/plus and the center reset button to change PDF scale or text size. EPUB/FB2 supports four themes, fonts, line spacing, column width, chapter navigation, text search, one bookmark per chapter and saved reading position. The parser renders a restricted reading tree, not original publication HTML/CSS; scripts, external resources, SVG, DRM and arbitrary publication styling are unsupported. Raster illustrations are bounded; search results navigate to chapters. Reflow position is stored as chapter and scroll fraction, and progress is estimated by chapter text lengths rather than PDF page numbers.
+
+Upgrading from a recorded 4.3.x deployment adds the new reader files and tables. The backup/rollback path preserves the prior code and database. Close old browser tabs before updating.
 
 ## Layout
 

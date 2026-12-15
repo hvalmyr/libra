@@ -51,3 +51,35 @@ svg{width:16px;height:16px}
 .tools .icon svg,.status .icon svg,.status-option svg,.pophead .icon svg{width:15px;height:15px}
 .edge svg{width:17px;height:17px}
 .tools .marks-list svg{width:10px;height:10px}
+
+/* Direct zoom controls and reflowable book typography. */
+.zoom-tools{display:inline-flex;align-items:center;gap:0;flex:none;margin-right:8px}
+.zoom-tools .icon{width:25px;height:30px;font-size:19px;line-height:1;font-weight:400}
+.zoom-reset{min-width:42px;height:30px;border:1px solid transparent;border-radius:5px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--sub);padding:0 3px}
+.zoom-reset:focus-visible{outline:none;border-color:var(--accent)}
+.ebook-stage{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;outline:none}
+.ebook-text{max-width:min(var(--reading-width,70ch),calc(100% - 72px));margin:0 auto;padding:86px 0 64px;font-family:var(--reading-font,Georgia,serif);font-size:var(--reading-size,20px);line-height:var(--reading-leading,1.6);color:var(--fg);overflow-wrap:anywhere;user-select:text}
+.ebook-text p{margin:0 0 .8em}
+.ebook-text h1,.ebook-text h2,.ebook-text h3,.ebook-text h4,.ebook-text h5,.ebook-text h6{font-family:inherit;font-weight:600;line-height:1.28;margin:1.2em 0 .8em}
+.ebook-text h1{font-size:1.65em}.ebook-text h2{font-size:1.35em}.ebook-text h3{font-size:1.15em}
+.ebook-text h1:first-child,.ebook-text h2:first-child{margin-top:0}
+.ebook-text img{display:block;max-width:100%;max-height:75vh;object-fit:contain;margin:1.3em auto}
+.ebook-text blockquote{margin:1em 0;padding-left:1.15em;border-left:2px solid var(--line);color:var(--sub)}
+.ebook-text pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.ebook-text table{width:100%;border-collapse:collapse;font-size:.88em;table-layout:fixed}
+.ebook-text td,.ebook-text th{padding:.35em;border:1px solid var(--line);vertical-align:top}
+.ebook-text hr{border:0;border-top:1px solid var(--line);margin:1.7em 0}
+.ebook-text ::selection{background:#a99b6b55}
+.ebook #message{text-align:center;padding:0 20px}
+.ebook #panel{display:flex;flex-direction:column;overflow:hidden;padding:0}
+.ebook #panel .pophead{padding:10px 14px;flex:none;background:var(--panel)}
+.ebook #panel .pophead h2{margin:0}
+.ebook-panel-body{min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 14px 14px}
+.ebook-panel-body .result{white-space:normal;overflow-wrap:anywhere;border:1px solid transparent}
+.ebook-panel-body .status-option{border:1px solid transparent}
+.ebook-panel-body .status-option:focus-visible{outline:none;border-color:var(--accent)}
+.ebook-panel-body .searchbox{box-sizing:border-box;min-width:0}
+.ebook #markBtn[aria-pressed=true]{color:var(--accent)}
+.ebook .progress span{transition:width .14s linear}
+@media(max-width:650px){.zoom-tools{margin-right:2px}.zoom-tools .icon{width:23px}.zoom-reset{min-width:34px;font-size:11px}.ebook-text{max-width:calc(100% - 44px);padding-top:95px}.toolbar{flex-wrap:wrap}.toolbar .identity{min-width:0}.toolbar .tools{margin-left:auto}.popup{top:94px}}
+@media(prefers-reduced-motion:reduce){.ebook .progress span{transition:none}}

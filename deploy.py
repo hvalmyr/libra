@@ -3,7 +3,9 @@
 import datetime, fcntl, hashlib, json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 REPO = Path(__file__).resolve().parent
-NAMES = ('server.py','indexer.py','reader.html','reader.css','reader.mjs','template-v3.html','styles.css','core.js','views.js')
+BASE_NAMES = ('server.py','indexer.py','reader.html','reader.css','reader.mjs','template-v3.html','styles.css','core.js','views.js')
+NEW_NAMES = ('ebook.py','ebook.html','ebook.mjs')
+NAMES = BASE_NAMES+NEW_NAMES
 def xdg(key, fallback):
     p = Path(os.environ.get(key) or Path.home()/fallback)
     return p if p.is_absolute() else Path.home()/fallback
@@ -20,8 +22,17 @@ def main():
     app=xdg('XDG_DATA_HOME','.local/share')/'library'; state=xdg('XDG_STATE_HOME','.local/state')/'library'; cfg=xdg('XDG_CONFIG_HOME','.config')/'library/config.json'; db=state/'library.sqlite3'; receipt=state/'git-deployment.json'
     launcher=Path.home()/'.local/bin/library'
     if launcher.is_symlink() or (launcher.exists() and not launcher.is_file()): raise SystemExit('Unexpected launcher path: '+str(launcher))
-    for p in (cfg,db,*(app/n for n in NAMES),app/'pdfjs/build/pdf.mjs',app/'pdfjs/build/pdf.worker.mjs',app/'pdfjs/web/pdf_viewer.css'):
+    for p in (cfg,db,*(app/n for n in BASE_NAMES),app/'pdfjs/build/pdf.mjs',app/'pdfjs/build/pdf.worker.mjs',app/'pdfjs/web/pdf_viewer.css'):
         if not p.is_file() or p.is_symlink(): raise SystemExit('Existing Libra 4.3.1/4.3.2 required: '+str(p))
+    def installed_hashes():
+        result={}
+        for n in NAMES:
+            p=app/n
+            if p.is_symlink() or (p.exists() and not p.is_file()):
+                raise SystemExit('Unexpected installed file: '+str(p))
+            if p.is_file():result[n]=digest(p)
+            elif n in BASE_NAMES:raise SystemExit('Missing installed file: '+str(p))
+        return result
     version=(REPO/'VERSION').read_text().strip(); payload={n:(REPO/'app'/n).read_bytes() for n in NAMES}; desired={n:hashlib.sha256(b).hexdigest() for n,b in payload.items()}
     launcher_data=(REPO/'launcher.py').read_bytes()
     launcher_hash=hashlib.sha256(launcher_data).hexdigest()
@@ -45,10 +56,10 @@ def main():
         except (OSError,ValueError): return False
     with (state/'launch.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        current={n:digest(app/n) for n in NAMES}
+        current=installed_hashes()
         previous=json.loads(receipt.read_text()) if receipt.is_file() else {}
         known=previous.get('hashes',json.loads((REPO/'baseline-4.3.1.json').read_text()))
-        if current!=desired and current!=known and not (not previous and all(blob_digest(app/n)==baseline432[n] for n in NAMES)):
+        if current!=desired and current!=known and not (not previous and set(current)==set(BASE_NAMES) and all(blob_digest(app/n)==baseline432[n] for n in BASE_NAMES)):
             raise SystemExit('Installed code differs from known baseline; no changes made. Keep local modifications and inspect first.')
         old_launcher=launcher.read_bytes() if launcher.exists() else None
         old_mode=launcher.stat().st_mode & 0o777 if launcher.exists() else 0o700
@@ -68,9 +79,9 @@ def main():
                 time.sleep(.1)
             else:raise SystemExit('Server did not stop')
         if health():raise SystemExit('Service still responding')
-        if {n:digest(app/n) for n in NAMES}!=current or launcher.is_symlink() or (launcher.read_bytes() if launcher.exists() else None)!=old_launcher:raise SystemExit('Files changed; retry')
+        if installed_hashes()!=current or launcher.is_symlink() or (launcher.read_bytes() if launcher.exists() else None)!=old_launcher:raise SystemExit('Files changed; retry')
         backup=state/'backups'/('git-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'));backup.mkdir(parents=True,mode=0o700)
-        for n in NAMES:shutil.copy2(app/n,backup/n)
+        for n in current:shutil.copy2(app/n,backup/n)
         shutil.copy2(cfg,backup/'config.json')
         if old_launcher is not None: shutil.copy2(launcher,backup/'launcher.py')
         with sqlite3.connect(db) as src,sqlite3.connect(backup/'library.sqlite3') as dst:
@@ -82,7 +93,9 @@ def main():
             atomic(launcher,launcher_data,0o700)
             record()
         except BaseException:
-            for n in NAMES:atomic(app/n,(backup/n).read_bytes())
+            for n in NAMES:
+                if n in current:atomic(app/n,(backup/n).read_bytes())
+                else:(app/n).unlink(missing_ok=True)
             if old_launcher is None: launcher.unlink(missing_ok=True)
             else: atomic(launcher,old_launcher,old_mode)
             # Restore DB using SQLite backup API, not raw copying over WAL.
