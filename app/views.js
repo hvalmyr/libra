@@ -19,7 +19,12 @@ function renderFileTree(out,path){out.className='tree';out.replaceChildren();con
  function addLevel(dest,p){const rows=sorted(p);if(!rows.length){dest.append(el('div','empty',search?'Ничего не найдено':'Папка пуста'));return}const leaf=el('div','items'+(view==='grid'?' gridview':''));for(const r of rows){if(r.folder){const rec=catalogByPath.get(r.path);const d=branch(r.name,'folder:'+r.path,r.count,b=>{if(rec)b.append(progressBar(rec));addLevel(b,r.path)},search);const tools=el('span','folder-actions');const action=(label,i,fn)=>{const x=btn(label,e=>{e.preventDefault();e.stopPropagation();fn()},'iconbtn',i);x.title=label;return x};tools.append(action('Перейти в папку','folderopen',()=>enterFolder(r.path)),action('Открыть в файловом менеджере','external',()=>openPath(r.path)));if(rec)tools.append(action('Подробности курса','more',()=>openDetail(rec)));d.firstElementChild.append(tools);dest.append(d)}else leaf.append(fileRow(r))}if(leaf.childElementCount)dest.append(leaf)}
  const all=children.get(path)||[],rows=sorted(path);$('count').textContent=search?`${rows.length} ветвей и файлов · поиск по подпапкам`:`${rows.length} объектов · ${rows.filter(r=>r.folder).length} папок`;addLevel(out,path)
 }
-function dashSection(out,title,count,build){const sec=el('section','dashsection'),h=el('div','sectionhead');h.append(el('h2','',title));if(count!==null)h.append(el('span','meta',String(count)));sec.append(h);build(sec);out.append(sec);return sec}
+function dashSection(out,title,count,build){
+ const sec=el('details','dashsection'),h=el('summary','sectionhead'),body=el('div','dashbody'),key='libra-dashboard:'+title;
+ let collapsed=false;try{collapsed=localStorage.getItem(key)==='closed'}catch{}sec.open=!collapsed;
+ const arrow=el('span','dash-chevron');arrow.append(icon('down'));h.append(arrow,el('h2','',title));if(count!==null)h.append(el('span','meta',String(count)));
+ sec.append(h,body);build(body);sec.addEventListener('toggle',()=>{try{localStorage.setItem(key,sec.open?'open':'closed')}catch{}});out.append(sec);return sec
+}
 function dashboardRow(r,active){const a=el('article','dashrow'),d=detail(r),info=el('div','info'),name=btn(r.title,()=>openMaterial(r),'textbutton name');info.append(name,el('div','meta',[r.kind==='Course'?'Курс':'Книга',r.author,d.nextAction].filter(Boolean).join(' · ')));info.append(progressBar(r));if(!active&&d.opened)info.append(el('div','meta',new Date(d.opened).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));a.append(makeCover(r),info,cardActions(r));return clickableCard(a,()=>openMaterial(r))}
 function renderDashboard(){$('heading').textContent='Дашборд';const books=data.filter(r=>r.kind!=='Course').length;$('summary').textContent=`${books} ${plural(books,['книга','книги','книг'])} · ${data.length-books} ${plural(data.length-books,['курс','курса','курсов'])}`;const out=$('items');out.className='dashboard';out.replaceChildren();const active=data.filter(r=>status(r)===statuses[1]).sort((a,b)=>(detail(a).targetDate||'9999').localeCompare(detail(b).targetDate||'9999')||(detail(b).opened||0)-(detail(a).opened||0));const planned=data.filter(r=>!active.includes(r)&&status(r)!==statuses[2]&&(detail(r).nextAction||detail(r).targetDate));const excluded=new Set([...active,...planned].map(r=>r.id));dashSection(out,'Продолжить',active.length,s=>{if(!active.length)s.append(el('p','empty','Выбери материал и начни обучение через подробности.'));else active.forEach(r=>s.append(dashboardRow(r,true)))});const due=planList().flatMap(p=>p.tasks.filter(t=>!t.done&&t.due&&t.due<=today()).map(t=>({p,t}))).sort((a,b)=>a.t.due.localeCompare(b.t.due));dashSection(out,'На сегодня',due.length,s=>{if(!due.length)s.append(el('p','empty','Нет задач со сроком на сегодня.'));for(const {p,t} of due){const row=el('div','plan-quick'),check=el('input'),info=el('div');check.type='checkbox';check.setAttribute('aria-label','Выполнить '+t.title);check.onchange=()=>setTaskDone(p,t,check.checked);info.append(el('div','name',t.title),el('div','meta'+(t.due<today()?' overdue':''),p.title+' · '+dueLabel(t.due)));row.append(check,info);s.append(row)}});const plans=planList().filter(p=>!p.tasks.length||planPct(p)<100);dashSection(out,'Планы обучения',plans.length,s=>{for(const p of plans)s.append(planCard(p));s.append(btn(plans.length?'Все планы':'+ Создать план',()=>plans.length?setMode('planner'):editPlan(null),'textbutton accent'))});if(planned.length)dashSection(out,'Запланировано',planned.length,s=>planned.forEach(r=>s.append(dashboardRow(r,false))));const recent=data.filter(r=>detail(r).opened&&!excluded.has(r.id)).sort((a,b)=>detail(b).opened-detail(a).opened).slice(0,8);if(recent.length)dashSection(out,'Недавно открытые',recent.length,s=>recent.forEach(r=>s.append(dashboardRow(r,false))))}
 function renderPlanner(){ $('heading').textContent='Планы';$('summary').textContent='';const out=$('items');out.className='planner';out.replaceChildren();const head=el('div','planner-top');head.append(btn('+ Новый план',()=>editPlan(null),'primary'));out.append(head);if(!planList().length){out.append(el('div','empty','Создай первый план и добавь к нему этапы, книги или курсы.'));return}if(!currentPlan())selectedPlan=planList()[0].id;const list=el('div','tree');for(const plan of planList())list.append(branch(plan.title,'plan:'+plan.id,`${plan.tasks.filter(t=>t.done).length}/${plan.tasks.length}`,b=>b.append(makePlanWork(plan)),plan.id===selectedPlan,'check'));out.append(list)}
@@ -40,11 +45,8 @@ async function featureOpen(rel,unit,annotation,offset){
  const q=new URLSearchParams({path:rel});if(Number.isInteger(unit))q.set('at',String(unit));if(annotation)q.set('annotation',annotation);if(Number.isFinite(offset))q.set('offset',String(offset));
  location.href=(isEbook(rel)?'/ebook':'/reader')+'?'+q;
 }
-function editMetadata(r,draft){
- function reopen(){openDetail(r);if(draft){$('note').value=draft.note;$('percent').value=draft.percent}}
- const dialog=el('dialog','metadata-dialog'),head=el('div','dialoghead');
- const close=control('','iconbtn');close.append(icon('close'));close.setAttribute('aria-label','Закрыть');
- head.append(el('h2','','Метаданные'),close);
+function editMetadata(r){
+ const host=$('metadataHost');host.replaceChildren();const close=$('editMetadata');
  const fields=el('div','fields'),inputs={};
  for(const [k,label,max] of [['title','Название',500],['author','Автор',500],['year','Год издания',32],['publisher','Издательство',300],['language','Язык',80]]){
    const i=textInput(label,r[k],max);inputs[k]=i;if(k==='title')i.required=true;fields.append(field(label,i));
@@ -58,9 +60,7 @@ function editMetadata(r,draft){
  for(const g of groups){const c=el('input');c.type='checkbox';c.checked=(r.collections||[]).includes(g.id);boxes.push([c,g.id]);memberships.append(field(g.name,c))}
  if(!groups.length)memberships.append(el('p','meta','Создай коллекцию в отдельном разделе.'));
  fields.append(memberships);
- const feedback=errorLine(),saveButton=control('Сохранить','primary'),form=el('form');form.append(fields,feedback,saveButton);saveButton.type='submit';dialog.append(head,form);
- function dismiss(){if(!busy&&!coverLoading){dialog.close();dialog.remove();reopen()}}
- close.onclick=dismiss;dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
+ const feedback=errorLine(),saveButton=control('Сохранить','primary'),form=el('form');form.append(fields,feedback,saveButton);saveButton.type='submit';host.append(form);
  file.onchange=async()=>{const f=file.files[0];if(!f)return;if(f.size>4*1024*1024){feedback.textContent='Обложка должна быть до 4 МиБ.';file.value='';return}coverLoading=true;saveButton.disabled=reset.disabled=true;
  try{const url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});const img=el('img');img.alt='Предпросмотр обложки';img.src=url;await img.decode();coverValue=url.split(',')[1];preview.replaceChildren(img);feedback.textContent='';}
  catch{feedback.textContent='Не удалось открыть изображение.';file.value=''}finally{coverLoading=false;saveButton.disabled=reset.disabled=false}};
@@ -68,9 +68,9 @@ function editMetadata(r,draft){
  try{const metadata=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value.trim()]));metadata.tags=tags.value.split(',').map(t=>t.trim()).filter(Boolean);
  const result=await api('/api/metadata',{id:r.id,metadata,collections:boxes.filter(([c])=>c.checked).map(([,id])=>id),cover:coverValue});
  // Retain position fields from the current browser snapshot.
- Object.assign(r,result.record);groups=result.groups;dialog.close();dialog.remove();render();reopen();
+ Object.assign(r,result.record);groups=result.groups;render();if(selected===r&&$('detail').open&&host.contains(form)){const draft={note:$('note').value,percent:$('percent').value};openDetail(r);$('note').value=draft.note;$('percent').value=draft.percent;}close.disabled=false;
  }catch(e){feedback.textContent=e.message;busy=false;saveButton.disabled=close.disabled=false}};
- document.body.append(dialog);dialog.showModal();inputs.title.focus();
+
 }
 function renderDiscovery(){
  const generation=++discoveryGeneration,out=$('items');out.className='discovery';out.replaceChildren();$('summary').textContent='';
@@ -101,17 +101,18 @@ function renderCollections(out){
 }
 async function renderGlobalNotebook(out,current){
  $('heading').textContent='Блокнот';$('summary').textContent='Цитаты, заметки и закладки всех книг';
- const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=selectField('Цвет',[['','Все цвета'],['yellow','Жёлтый'],['coral','Коралловый'],['blue','Голубой'],['mint','Мятный'],['gray','Серый']],'');toolbar.append(q,filter);
+ const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';toolbar.append(q,filter);
  const tabs=el('div','feature-filters'),list=el('div','global-notebook'),feedback=errorLine();out.append(toolbar,tabs,feedback,list);feedback.textContent='Загрузка…';
  const colors={yellow:'#FFD675',coral:'#FF8676',blue:'#86E1FF',mint:'#75F1DA',gray:'#D3D3D3'};
+ const labels={yellow:'Жёлтый',coral:'Коралловый',blue:'Голубой',mint:'Мятный',gray:'Серый'};for(const [k,v] of [['','Все'],...Object.entries(labels)]){const b=control(k?'':v,k?'global-color-dot':'global-color-all');b.dataset.color=k;b.title=v;b.setAttribute('aria-label',v);if(k)b.style.setProperty('--swatch',colors[k]);filter.append(b)}
  try{const {entries}=await api('/api/notebook',{});if(!current())return;feedback.textContent='';let tab='all';const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];
- function draw(){tabs.replaceChildren();list.replaceChildren();for(const [k,label] of keys){const b=control(label+' · '+entries.filter(a=>k==='all'||a.kind===k).length);b.setAttribute('aria-pressed',String(tab===k));b.onclick=()=>{tab=k;draw()};tabs.append(b)}
- const needle=normalize(q.value.trim());for(const a of entries.filter(a=>(tab==='all'||tab===a.kind)&&(!filter.value||a.color===filter.value)&&normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(needle)).slice(0,200)){
+ function draw(){filter.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor));b.disabled=tab==='mark'});tabs.replaceChildren();list.replaceChildren();for(const [k,label] of keys){const b=control(label+' · '+entries.filter(a=>k==='all'||a.kind===k).length);b.setAttribute('aria-pressed',String(tab===k));b.onclick=()=>{tab=k;if(k==='mark')selectedColor='';draw()};tabs.append(b)}
+ const needle=normalize(q.value.trim());for(const a of entries.filter(a=>(tab==='all'||tab===a.kind)&&(!selectedColor||a.color===selectedColor)&&normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(needle)).slice(0,200)){
  const card=el('article','global-note');if(a.color)card.style.borderLeftColor=colors[a.color];const link=control(a.title,'textbutton name');link.onclick=()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset);
- card.append(link,el('div','meta',[a.author,(isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit),new Date(a.updated).toLocaleDateString('ru-RU')].filter(Boolean).join(' · ')));
- if(a.quote){const quote=control(a.quote,'global-quote');quote.onclick=link.onclick;card.append(quote)}if(a.note)card.append(el('p','global-note-body',a.note));if(a.kind==='mark'){const b=control('Перейти к закладке','textbutton');b.onclick=link.onclick;card.append(b)}list.append(card)}
+ card.append(link,el('div','meta',[a.author,(isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit),new Date(a.updated).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})].filter(Boolean).join(' · ')));
+ if(a.quote){const quote=control(a.quote,'global-quote');quote.onclick=link.onclick;card.append(quote)}if(a.note)card.append(el('p','global-note-body',a.note));if(a.kind==='mark'){const b=control('Перейти к закладке','textbutton');b.onclick=link.onclick;const edit=control(a.note?'Изменить запись':'Добавить запись','textbutton');edit.onclick=()=>{if(card.querySelector('textarea'))return;const input=el('textarea');input.value=a.note||'';input.maxLength=10000;input.rows=3;input.setAttribute('aria-label','Запись к закладке');const save=control('Сохранить','primary'),cancel=control('Отмена','textbutton'),form=el('div','bookmark-note-form');form.append(input,save,cancel);card.append(form);input.focus();cancel.onclick=()=>form.remove();save.onclick=async()=>{save.disabled=cancel.disabled=true;try{const result=await api('/api/bookmark-note',{path:a.path,unit:a.unit,note:input.value});a.note=result.bookmarkNotes.find(n=>n.unit===a.unit)?.note||'';draw()}catch(e){feedback.textContent=e.message;save.disabled=cancel.disabled=false}}};card.append(b,edit)}list.append(card)}
  if(!list.childElementCount)list.append(el('p','empty','Нет записей.'));else if(list.childElementCount===200)list.append(el('p','meta','Первые 200 записей. Уточни поиск.'));}
- q.oninput=filter.onchange=draw;draw();
+ q.oninput=draw;filter.querySelectorAll('button').forEach(b=>b.onclick=()=>{selectedColor=b.dataset.color;draw()});draw();
  }catch(e){if(current())feedback.textContent=e.message}
 }
 function renderTextSearch(out,current){
