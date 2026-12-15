@@ -173,3 +173,9 @@ html[data-panel-side=right] .popup{right:18px;left:auto}
 html[data-panel-side=left] .annotation-editor{margin:auto auto auto 18px}
 html[data-panel-side=right] .annotation-editor{margin:auto 18px auto auto}
 @media(max-width:650px){.edge{width:30px;height:30px}.zoom-tools .icon{width:27px;height:27px}.reader-nav{width:min(460px,calc(100vw - 20px))}.reader-nav-head{gap:7px}}
+
+.notebook-color-filter .annotation-color{width:22px;height:22px;min-width:22px}
+.notebook-color-filter .annotation-color[aria-pressed=true]::after{font-size:14px}
+.bookmark-note-form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.bookmark-note-form textarea{width:100%;min-height:64px;box-sizing:border-box;resize:vertical;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:7px;font:inherit}
+.bookmark-note-form textarea:focus{outline:none;border-color:var(--accent)}
