@@ -40,6 +40,40 @@ function compactMenu(trigger,entries,getValue,selectValue){
 }
 function decorateSelect(select,svg){if(!select||select.dataset.compact)return;select.dataset.compact='1';const b=document.createElement('button');b.className='select-button';b.setAttribute('aria-label',select.getAttribute('aria-label')||'Выбор');select.after(b);select.hidden=true;select.tabIndex=-1;const update=()=>{b.replaceChildren(document.createTextNode(select.selectedOptions[0]?.textContent||''));const s=document.createElement('span');s.innerHTML=svg;b.append(s);b.hidden=select.dataset.hideCompact==='1'};compactMenu(b,()=>[...select.options].map(o=>[o.value,o.textContent]),()=>select.value,v=>{select.value=v;update();select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}))});select.addEventListener('input',update);select.addEventListener('change',update);update();return update}
 
+// Shared themed date picker. The native date input remains the form value/validator.
+const dateFields=new WeakMap();
+function decorateDate(input){
+ if(dateFields.has(input))return dateFields.get(input);
+ const wrap=el('span','date-field'),trigger=el('button','date-trigger'),popup=el('div','date-popup');trigger.type='button';trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-expanded','false');
+ trigger.setAttribute('aria-label',input.getAttribute('aria-label')||input.parentElement.textContent.trim()||'Выбрать дату');
+ popup.setAttribute('popover','auto');popup.setAttribute('role','dialog');popup.setAttribute('aria-label','Выбор даты');input.before(wrap);wrap.append(input,trigger,popup);input.classList.add('date-native');input.tabIndex=-1;
+ let month='';
+ function update(){trigger.replaceChildren(el('span','',input.value?new Date(input.value+'T12:00:00').toLocaleDateString('ru-RU'):'Выбрать дату'));const glyph=el('span','date-icon');glyph.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="15" rx="2"/><path d="M8 3v6m8-6v6M4 11h16"/></svg>';trigger.append(glyph);trigger.disabled=input.disabled;trigger.setAttribute('aria-invalid',String(!input.validity.valid))}
+ function position(){const r=trigger.getBoundingClientRect(),w=Math.min(300,innerWidth-16);popup.style.width=w+'px';popup.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+'px';const h=popup.offsetHeight;popup.style.top=Math.max(8,Math.min(r.bottom+6+h<=innerHeight?r.bottom+6:r.top-h-6,innerHeight-h-8))+'px'}
+ function choose(value){input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));update();popup.hidePopover();trigger.focus({preventScroll:true})}
+ function valid(day){return (!input.min||day>=input.min)&&(!input.max||day<=input.max)&&(!input.dataset.monday||new Date(day+'T12:00:00').getDay()===1)}
+ function draw(){
+  popup.replaceChildren();const d=new Date(month+'-01T12:00:00'),head=el('div','date-head');
+  function shift(n){d.setMonth(d.getMonth()+n);month=localDay(d).slice(0,7);draw();position()}
+  const prev=btn('Предыдущий месяц',()=>shift(-1),'date-arrow'),next=btn('Следующий месяц',()=>shift(1),'date-arrow');
+  for(const [b,path] of [[prev,'m15 6-6 6 6 6'],[next,'m9 6 6 6-6 6']])b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+  const label=el('div','date-month'),months=el('select'),years=el('input');months.setAttribute('aria-label','Месяц');years.type='number';years.min='1';years.max='9999';years.value=d.getFullYear();years.setAttribute('aria-label','Год');
+  for(let m=0;m<12;m++){const o=el('option','',new Date(2024,m,1).toLocaleDateString('ru-RU',{month:'long'}));o.value=m;months.append(o)}months.value=d.getMonth();
+  function change(){const y=Number(years.value);if(!Number.isInteger(y)||y<1||y>9999)return;month=String(y).padStart(4,'0')+'-'+String(Number(months.value)+1).padStart(2,'0');draw();position()}
+  months.onchange=years.onchange=change;label.append(months,years);head.append(prev,label,next);popup.append(head);
+  const grid=el('div','date-grid');for(const day of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(el('span','date-weekday',day));
+  const first=new Date(d);first.setDate(1-(first.getDay()+6)%7);
+  for(let n=0;n<42;n++){const date=new Date(first);date.setDate(first.getDate()+n);const iso=localDay(date),b=btn(String(date.getDate()),()=>choose(iso),'date-day');b.dataset.date=iso;b.disabled=!valid(iso);b.classList.toggle('outside',date.getMonth()!==d.getMonth());b.classList.toggle('today',iso===today());b.setAttribute('aria-label',date.toLocaleDateString('ru-RU',{dateStyle:'full'}));b.setAttribute('aria-pressed',String(iso===input.value));grid.append(b)}popup.append(grid);
+  const foot=el('div','date-footer'),clear=btn('Очистить',()=>choose(''),'textbutton'),now=btn('Сегодня',()=>choose(today()),'textbutton');clear.disabled=input.required;now.disabled=!valid(today());foot.append(clear,now);popup.append(foot);
+ }
+ function open(){if(popup.matches(':popover-open')){popup.hidePopover();return}month=(input.value||today()).slice(0,7);draw();popup.showPopover();position();(popup.querySelector('.date-day[aria-pressed=true]:not(:disabled)')||popup.querySelector('.date-day:not(:disabled)'))?.focus({preventScroll:true})}
+ trigger.onclick=open;input.addEventListener('input',update);input.addEventListener('change',update);input.addEventListener('invalid',e=>{e.preventDefault();trigger.focus();if(!popup.matches(':popover-open'))open()});
+ popup.addEventListener('toggle',()=>trigger.setAttribute('aria-expanded',String(popup.matches(':popover-open'))));
+ popup.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();popup.hidePopover();trigger.focus();return}const b=e.target.closest('.date-day');if(!b)return;const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[e.key];if(!delta)return;e.preventDefault();const all=[...popup.querySelectorAll('.date-day')],i=all.indexOf(b);let j=i+delta;while(all[j]?.disabled)j+=Math.sign(delta);all[j]?.focus()});
+ dateFields.set(input,update);update();return update;
+}
+function syncDateFields(){document.querySelectorAll('input[type=date]').forEach(i=>decorateDate(i)())}
+
 function el(tag,cls='',txt=''){const e=document.createElement(tag);if(cls)e.className=cls;e.textContent=txt;return e}
 function btn(label,fn,cls='',i){const b=el('button',cls);b.type='button';b.setAttribute('aria-label',label);if(i)b.append(icon(i));else b.textContent=label;b.onclick=fn;return b}
 let state=initial.statuses,extra=initial.details,prefs=initial.preferences,revision=initial.revision,mode='dashboard',category='',subject='',view=['list','grid','table'].includes(prefs.view)?prefs.view:'list',selected=null;
