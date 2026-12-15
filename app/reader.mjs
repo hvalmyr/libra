@@ -4,7 +4,7 @@ const $=id=>document.getElementById(id), path=new URL(location.href).searchParam
 const statusText=s=>{$('saved').textContent=/^(Сохранено|Сохранение…)$/.test(s)?'':s};
 let slots=[],jobs=new Map(),painted=new Set(),dimensions=new Map(),scrollTimer,scrollFrame=0,settleTimer,ignoreScroll=false,scrollDirty=false,requested=1,rendering=false;
 function buttons(on){ready=on;for(const id of ['prev','next','page','zoom','mode','start','find','bookmark','zoomMinus','zoomFit','zoomPlus'])$(id).disabled=!on;$('statusToggle').disabled=!on||!info?.tracked;if(on){$('prev').disabled=current<=1;$('next').disabled=current>=doc.numPages;showStatus();showBookmark()}}
-async function post(route,body){const r=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json','X-Library-Token':info.token},body:JSON.stringify(body),keepalive:true});const o=await r.json();if(!r.ok)throw Error(o.error||'Ошибка сервера');return o}
+async function post(route,body,keepalive=true){const r=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json','X-Library-Token':info.token},body:JSON.stringify(body),keepalive});const o=await r.json();if(!r.ok)throw Error(o.error||'Ошибка сервера');return o}
 function showStatus(){const key=Object.keys(statusNames).find(k=>statusNames[k]===info.status)||'unread',b=$('statusToggle'),label='Статус: '+statusNames[key];if(b.dataset.current!==key){b.dataset.current=key;b.innerHTML=icon(statusIcons[key]);b.title=label;b.setAttribute('aria-label',label)}b.disabled=!ready||!info.tracked;const s=info.status;$('start').hidden=!info.tracked;$('start').textContent=s==='Завершено'?'Завершено':s==='В процессе'?'Завершить':'Начать чтение';$('start').disabled=!ready||s==='Завершено';if(panel==='status')$('popup').querySelectorAll('[data-status]').forEach(x=>x.setAttribute('aria-checked',String(x.dataset.status===key)))}
 function persist(action='position'){
  if(!doc||!info)return Promise.resolve();
@@ -173,7 +173,7 @@ function cleanOutlineCandidates(entries){
  const seen=new Set();return entries.filter(e=>{const key=e.title.toLocaleLowerCase(),id=e.page+'|'+key;if(seen.has(id)||pages.get(key).size>2)return false;seen.add(id);return true}).slice(0,1000)
 }
 let generatedEntries=null,outlineBusy=false,outlineRun=0;
-const outlineRequest=(action,entries)=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries})});
+const outlineRequest=(action,entries)=>post('/api/generated-outline',{path,signature:info.sourceSignature,pages:doc.numPages,action,...(entries===undefined?{}:{entries})},false);
 function outlineButton(label,fn,cls='outline-tool'){const b=el('button',label,cls);b.type='button';b.onclick=fn;return b}
 function displayGeneratedOutline(message=''){
  const list=$('toc');list.replaceChildren();tocEntries.length=0;chapters=[];
