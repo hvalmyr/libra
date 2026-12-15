@@ -107,7 +107,7 @@ async function renderGlobalNotebook(out,current){
  let body;if(format==='json')body=JSON.stringify({version:1,exportedAt:new Date().toISOString(),entries:data},null,2);
  else{const books=new Map();for(const a of data){if(!books.has(a.path))books.set(a.path,[]);books.get(a.path).push(a)}
  body='# Блокнот Либры\n\n';for(const rows of books.values()){body+='## '+safe(rows[0].title)+'\n\n'+safe(rows[0].author)+'\n\n';
- for(const a of rows){const location=isEbook(a.path)?'Раздел '+(a.unit+1)+(a.kind==='mark'?' · '+Math.round((a.offset||0)*100)+'%':''):'Страница '+a.unit;
+ for(const a of rows){const location=isEbook(a.path)?'Раздел '+(a.unit+1)+(a.kind==='mark'?' · '+Math.round((a.offset||0)*100)+'%':''):'Страница '+a.unit+(a.segments?'–'+a.segments.at(-1).unit:'');
  body+='### '+({quote:'Цитата',note:'Заметка',mark:'Закладка'}[a.kind]||a.kind)+' · '+location+'\n\n'+new Date(a.updated).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})+'\n\n';
  if(a.quote)body+=safe(a.quote).split('\n').map(l=>'> '+l).join('\n')+'\n\n';if(a.note)body+=safe(a.note)+'\n\n';}}
  }
