@@ -66,7 +66,7 @@ export function annotations(api){
    }
    for(const [key,ranges] of groups){const h=new Highlight(...ranges);h.priority=key.startsWith('note')?2:1;CSS.highlights.set('libra-'+key,h)}
  }
- function hide(){menu.hidden=true;active=null}
+ function hide(restore=false){const focused=menu.contains(document.activeElement);menu.hidden=true;active=null;if(restore===true&&focused)api.stage.focus({preventScroll:true})}
  function selection(){
    const s=getSelection();if(!s||s.rangeCount!==1||s.isCollapsed)return null;
    const r=s.getRangeAt(0),roots=api.roots();
@@ -93,13 +93,13 @@ export function annotations(api){
    menu.style.top=Math.max(8,Math.min(innerHeight-height-8,b.bottom+8+height<=innerHeight?b.bottom+8:b.top-height-8))+'px';
  }
  function showSelection(){
-   if(!loaded||busy||editor||document.body.classList.contains('ink-mode'))return;const a=selection();if(!a){hide();return}
-   if(!enabled){error('Для разметки нужен браузер с CSS Custom Highlights');return}active=a;menu.replaceChildren();
+   if(!loaded||busy||editor||document.body.classList.contains('ink-mode'))return false;const a=selection();if(!a){hide();return false}
+   if(!enabled){error('Для разметки нужен браузер с CSS Custom Highlights');return false}active=a;menu.replaceChildren();
    const first=el('div','','annotation-menu-row');
    first.append(btn('Цитата',()=>commitSelection('quote'),'annotation-action'),palette(a.color,c=>{lastColor=c;commitSelection('quote',c)}),el('kbd','Q'));
-   menu.append(first,action('Заметка','N',()=>commitSelection('note')),action('Копировать','C',async()=>{try{await navigator.clipboard.writeText(a.quote);hide()}catch(e){error(e)}}));
-   if(api.signature){const use=fn=>{hide();getSelection()?.removeAllRanges();fn()};menu.append(action('Формула → LaTeX','',()=>use(()=>study.formula(a.quote))),action('В словарь','',()=>use(()=>study.edit('term',a))),action('Карточка Anki / самопроверка','',()=>use(()=>study.edit('card',a))),action('Скрыть ответ','',()=>use(()=>conceal(a))))}
-   positionMenu(a.range);
+   menu.append(first,action('Заметка','N',()=>commitSelection('note')),action('Копировать','C',async()=>{try{await navigator.clipboard.writeText(a.quote);hide(true)}catch(e){error(e)}}));
+   if(api.signature){const use=fn=>{hide(true);getSelection()?.removeAllRanges();fn()};menu.append(action('Формула → LaTeX','',()=>use(()=>study.formula(a.quote))),action('В словарь','',()=>use(()=>study.edit('term',a))),action('Карточка Anki / самопроверка','',()=>use(()=>study.edit('card',a))),action('Скрыть ответ','',()=>use(()=>conceal(a))))}
+   positionMenu(a.range);return true;
  }
  function action(label,key,fn){const b=btn('',fn,'annotation-menu-row annotation-action');b.append(el('span',label),el('kbd',key));return b}
  // Preserve the text selection when a mouse clicks a palette or a menu action.
@@ -116,12 +116,12 @@ export function annotations(api){
  }
  function commitSelection(kind,color){
    const a=active;if(!a||busy)return;
-   a.kind=kind;a.color=color||a.color;hide();getSelection()?.removeAllRanges();
+   a.kind=kind;a.color=color||a.color;hide(true);getSelection()?.removeAllRanges();
    if(kind==='note')edit(a);else save(a).catch(error);
  }
  function edit(a){
    if(editor||busy)return;hide();const draft={...a};
-   const dialog=el('dialog','','annotation-editor');editor=dialog;
+   const dialog=el('dialog','','annotation-editor');dialog.setAttribute('aria-label',a.kind==='quote'?'Редактировать цитату':'Редактировать заметку');editor=dialog;
    const head=el('div','','annotation-editor-head');
    const close=btn('×',()=>finish(),'annotation-close');close.setAttribute('aria-label','Закрыть и сохранить');
    head.append(el('h2',a.kind==='quote'?'Цитата':'Заметка'),close);dialog.append(head);
@@ -201,12 +201,21 @@ export function annotations(api){
  document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))hide()},true);
  document.addEventListener('keydown',e=>{
    if(editor){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();editor.querySelector('.annotation-close').click()}return}
-   if(e.key==='Escape'&&!menu.hidden){e.preventDefault();e.stopImmediatePropagation();hide();return}
+   if(e.key==='Escape'&&!menu.hidden){e.preventDefault();e.stopImmediatePropagation();hide(true);return}
+    if(e.key==='F2'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&!document.querySelector('dialog[open]')&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){
+      if((!menu.hidden&&active)||showSelection()){e.preventDefault();e.stopImmediatePropagation();menu.querySelector('button')?.focus({preventScroll:true})}return
+    }
+    if(!menu.hidden&&menu.contains(document.activeElement)&&['ArrowDown','ArrowUp','ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+      const buttons=[...menu.querySelectorAll('button:not(:disabled)')],i=buttons.indexOf(document.activeElement);if(i<0||!buttons.length)return;
+      const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(['ArrowRight','ArrowDown'].includes(e.key)?1:-1)+buttons.length)%buttons.length;
+      e.preventDefault();e.stopImmediatePropagation();buttons[next].focus({preventScroll:true});return
+    }
    if(e.shiftKey&&e.key.startsWith('Arrow'))setTimeout(showSelection,0);
    if(menu.hidden||!active||e.ctrlKey||e.altKey||e.metaKey||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
-   const k=e.key.toLowerCase();if(k==='q'||k==='n'||k==='c'){e.preventDefault();e.stopImmediatePropagation();if(k==='c'){navigator.clipboard.writeText(active.quote).then(hide).catch(error)}else commitSelection(k==='q'?'quote':'note')}
+   const k=e.key.toLowerCase();if(k==='q'||k==='n'||k==='c'){e.preventDefault();e.stopImmediatePropagation();if(k==='c'){navigator.clipboard.writeText(active.quote).then(()=>hide(true)).catch(error)}else commitSelection(k==='q'?'quote':'note')}
  },true);
- api.stage.addEventListener('scroll',hide,{passive:true});window.addEventListener('resize',hide);
+ menu.addEventListener('focusout',e=>{if(e.relatedTarget&&!menu.contains(e.relatedTarget))hide()});
+  api.stage.addEventListener('scroll',()=>hide(true),{passive:true});window.addEventListener('resize',()=>hide(true));
  window.addEventListener('beforeunload',e=>{if(busy||editor||study.blocked()){e.preventDefault();e.returnValue=''}});
  const observer=new MutationObserver(refresh);observer.observe(api.stage,{childList:true,subtree:true,characterData:true});
  return {load,refresh,notebook,hide,study:()=>{const p=api.openStudy();if(p)study.panel(p)},formula:()=>study.formula(''),openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor||study.blocked()};

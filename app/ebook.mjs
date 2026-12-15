@@ -1,9 +1,10 @@
 import {annotations} from '/annotations.mjs';
-import {previewDialog,attachLoupe,inWorkspace,workspaceVisible,workspaceNavigate,workspaceMenu,connectWorkspace} from '/reader-extras.mjs';
+import {previewDialog,attachLoupe,inWorkspace,workspaceVisible,workspaceNavigate,workspaceMenu,connectWorkspace,readerPanelFocus} from '/reader-extras.mjs';
 import {attachJumpHistory} from '/reader-history.mjs';
 import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 // Reflowable reader. Publication data is rendered as DOM text and allowlisted nodes.
 const $=id=>document.getElementById(id),stage=$('stage'),article=$('text');
+const panelFocus=readerPanelFocus(stage);
 const path=new URL(location.href).searchParams.get('path')||'';
 const qs='?path='+encodeURIComponent(path);
 const icons={list:'<path d="M8 5h12M8 12h12M8 19h12"/><circle cx="4" cy="5" r=".7"/><circle cx="4" cy="12" r=".7"/><circle cx="4" cy="19" r=".7"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',bookmark:'<path d="M6 3h12v18l-6-4-6 4z"/>',bookmarkfill:'<path d="M6 3h12v18l-6-4-6 4z" fill="currentColor"/>',down:'<path d="m6 9 6 6 6-6"/>',left:'<path d="m15 5-7 7 7 7"/>',right:'<path d="m9 5 7 7-7 7"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',sliders:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--bg)"/><circle cx="16" cy="12" r="2" fill="var(--bg)"/><circle cx="10" cy="18" r="2" fill="var(--bg)"/>',unread:'<circle cx="12" cy="12" r="8.5"/>',reading:'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',done:'<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/>',paused:'<circle cx="12" cy="12" r="8.5"/><path d="M10 8v8m4-8v8"/>'};
@@ -119,11 +120,11 @@ function step(d){
  if(d>0&&current<info.chapters.length-1)openChapter(current+1,0);
  else if(d<0&&current>0)openChapter(current-1,1);
 }
-function showControls(v,focusStage=true){controls=v;$('readerNav').hidden=!v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePanel();if(focusStage)stage.focus({preventScroll:true})}$('hint').classList.add('fade');workspaceMenu(v)}
-function closePanel(){panel='';$('panel').hidden=true;$('panelBody').replaceChildren();$('identity').setAttribute('aria-expanded','false')}
+function showControls(v,focusStage=true){controls=v;$('readerNav').hidden=!v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePanel();panelFocus.clear();if(focusStage)stage.focus({preventScroll:true})}$('hint').classList.add('fade');workspaceMenu(v)}
+function closePanel(restore=false){const wasOpen=!$('panel').hidden;panel='';$('panel').hidden=true;$('panelBody').replaceChildren();$('identity').setAttribute('aria-expanded','false');if(restore===true&&wasOpen)panelFocus.restore()}
 function openPanel(name,title,left=false){
- if(panel===name){closePanel();return null}
- closePanel();showControls(true);panel=name;$('panel').className='popup'+(left?' left':'');$('panelTitle').textContent=title;$('panel').hidden=false;
+ if(panel===name){closePanel(true);return null}
+ panelFocus.capture();closePanel();showControls(true);panel=name;$('panel').className='popup'+(left?' left':'');$('panelTitle').textContent=title;$('panel').hidden=false;panelFocus.enter($('close'));
  return $('panelBody');
 }
 function choices(parent,label,options,selected,fn){
@@ -187,7 +188,7 @@ function search(){if(!ready)return;const p=openPanel('search','Поиск по �
  if(!count)list.append(element('p','Ничего не найдено.'))}};
 }
 $('library').onclick=()=>navigate(null);$('identity').onclick=quick;$('appearanceBtn').onclick=appearance;$('tocBtn').onclick=$('chapter').onclick=toc;
-$('markBtn').onclick=mark;$('marksBtn').onclick=()=>annotationUI.notebook();$('statusBtn').onclick=statusMenu;$('searchBtn').onclick=search;$('close').onclick=closePanel;
+$('markBtn').onclick=mark;$('marksBtn').onclick=()=>annotationUI.notebook();$('statusBtn').onclick=statusMenu;$('searchBtn').onclick=search;$('close').onclick=()=>closePanel(true);
 $('smaller').onclick=()=>changeSize(-2);$('larger').onclick=()=>changeSize(2);$('fontReset').onclick=()=>layoutChange(()=>prefs.size=20);
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
 function seekFraction(f){if(!ready)return;const value=clamp(f,0,1)*total;let i=weights.length-1;while(i>0&&weights[i]>value)i--;jumpChapter(i,(value-weights[i])/info.chapters[i].weight)}
@@ -197,7 +198,7 @@ $('progress').onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.pre
 stage.addEventListener('scroll',()=>{if(!ready||restoring)return;update();dirty=true;clearTimeout(timer);timer=setTimeout(()=>persist(),450)},{passive:true});
 stage.addEventListener('pointerdown',e=>pointer={x:e.clientX,y:e.clientY});
 stage.addEventListener('click',e=>{if(e.button!==0||e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||getSelection()?.toString().trim()||!pointer||Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>6||e.target.closest('button,a,input'))return;showControls(!controls)});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){panel?closePanel():showControls(!controls);return}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();search();return}if(e.ctrlKey||e.metaKey||e.altKey||/INPUT|BUTTON|TEXTAREA|SELECT/.test(e.target.tagName)||getSelection()?.toString())return;
+document.addEventListener('keydown',e=>{if(e.defaultPrevented||document.querySelector('dialog[open]'))return;if(e.key==='Escape'){if(panel){e.preventDefault();closePanel(true)}else showControls(!controls);return}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();search();return}if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||/INPUT|BUTTON|TEXTAREA|SELECT/.test(e.target.tagName)||getSelection()?.toString())return;
  if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}
  else if(['+','=','-','0'].includes(e.key)){e.preventDefault();e.key==='0'?layoutChange(()=>prefs.size=20):changeSize(e.key==='-'?-2:2)}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&dirty)persist()});

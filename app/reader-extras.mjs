@@ -108,3 +108,28 @@ export function connectWorkspace(prepare,setMenu){
  const focus=()=>{try{window.parent.libraWorkspaceFocus(window)}catch{}};
  window.addEventListener('focus',focus);document.addEventListener('pointerdown',focus,true)
 }
+
+// Non-modal reader panels must support keyboard entry and a predictable way back.
+// The visible toolbar may live in the parent workspace, rather than in this frame.
+export function readerPanelFocus(stage){
+ let origin=null;
+ const usable=node=>!!node?.isConnected&&!node.disabled&&!node.closest('[hidden],[inert]')&&node.getClientRects().length>0;
+ function capture(){
+  let node=document.activeElement;
+  if(inWorkspace()){
+   try{const parentNode=window.parent.document.activeElement;if(parentNode?.matches('[data-reader-control]'))node=parentNode}catch{}
+  }
+  if(node?.closest('.popup'))return;
+  origin=usable(node)&&node!==document.body?node:stage
+ }
+ function enter(node){if(usable(node))node.focus({preventScroll:true})}
+ function restore(){
+  const target=origin;origin=null;
+  if(target?.ownerDocument!==document&&inWorkspace()){
+   try{if(window.parent.libraWorkspaceVisible(window)&&usable(target)){target.focus({preventScroll:true});return}}catch{}
+  }else if(usable(target)){target.focus({preventScroll:true});return}
+  if(workspaceVisible())stage.focus({preventScroll:true})
+ }
+ function clear(){origin=null}
+ return {capture,enter,restore,clear}
+}

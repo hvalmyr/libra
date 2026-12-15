@@ -73,3 +73,7 @@ All three RC10 jobs passed. Stable remains on HOLD: see `docs/rc10-acceptance-au
 ## RC11 UI foundation
 
 Shared interface tokens are loaded in both catalog and reader without a new runtime dependency. Paper theme secondary text is darker; controls have consistent focus colors, and the reading stage has a visible keyboard focus contour. Search preserves the selected catalog view. Navigation buttons remain stable across renders; themed date grids use one sequential tab stop, and reader tabs support arrows, Home/End and Delete. Dialogs have accessible names. Browser regression assertions cover these changes. Backup compatibility extends through RC10. This is the first UI/UX implementation slice, not a WCAG conformance claim; physical desktop and assistive-technology tests are still required. All stable publication gates apply to the exact candidate.
+
+## RC12 keyboard and panel accessibility
+
+RC11 passed source/browser, real release-bundle and virtual desktop jobs (Actions run 49606758178). RC12 adds explicit focus entry/return for reader panels, including the shared toolbar across frames; F2 opens annotation actions for an existing selection, with arrow and Home/End navigation. Escape respects open native dialogs. Catalog table exposes row/column semantics without changing its layout. Browser assertions cover the new behavior; prior backup compatibility extends through RC11. This does not certify screen-reader operation, keyboard text selection in all PDF documents, or WCAG conformance. All stable publication gates apply to the exact candidate.
