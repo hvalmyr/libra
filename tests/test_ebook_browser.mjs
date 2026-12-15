@@ -80,8 +80,31 @@ http.serve_forever()`],{env,cwd:app});
  const ebookState='/ebook/state?path=Books%2Flong.fb2',pdfState='/reader/state?path=Books%2Fsample.pdf';
  await go('/');
  await expect("document.querySelector('#nav button')!==null",'library initialized');
+ // Dashboard and heading share a centered reading-width column in both sidebar states.
+ const centered="(()=>{const s=document.querySelector('.sidebar').getBoundingClientRect(),sh=document.querySelector('.shell').getBoundingClientRect(),d=document.querySelector('.dashboard').getBoundingClientRect(),h=document.querySelector('.top').getBoundingClientRect();return Math.abs((d.left+d.right)/2-(s.right+sh.right)/2)<1 && Math.abs(h.left-d.left)<1 && Math.abs(h.right-d.right)<1})()";
+ await expect(centered,'expanded dashboard centered');
+ const motion=await evaluate(`(async()=>{const shell=document.querySelector('.shell'),side=document.querySelector('.sidebar'),before=side.getBoundingClientRect().width;document.getElementById('menu').click();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const animations=shell.getAnimations();return {before,width:side.getBoundingClientRect().width,transition:animations.some(a=>a.transitionProperty==='grid-template-columns')}})()`);
+ assert(motion.transition,'sidebar width transition is running');
+ assert(motion.width>48&&motion.width<=motion.before,'intermediate sidebar width');
+ await expect("document.querySelector('.shell').classList.contains('sidebar-hidden') && Math.abs(document.querySelector('.sidebar').getBoundingClientRect().width-48)<.1",'collapsed sidebar');
+ await expect(centered,'collapsed dashboard centered');
  await click('menu');
- await expect("document.querySelector('.shell').classList.contains('sidebar-hidden')",'collapsed sidebar');
+ await expect("!document.querySelector('.shell').classList.contains('sidebar-hidden') && Math.abs(document.querySelector('.sidebar').getBoundingClientRect().width-208)<.1",'reopened sidebar');
+ await expect(centered,'reopened dashboard centered');
+ await click('menu');
+ await expect("document.querySelector('.shell').classList.contains('sidebar-hidden') && Math.abs(document.querySelector('.sidebar').getBoundingClientRect().width-48)<.1",'collapse again');
+ // Narrow screens use an animated overlay instead of squeezing the workspace.
+ await cdp('Emulation.setDeviceMetricsOverride',{width:600,height:850,deviceScaleFactor:1,mobile:false});
+ await expect("innerWidth===600 && getComputedStyle(document.querySelector('.sidebar')).position==='fixed'",'mobile layout');
+ const mobileLeft=await evaluate("document.querySelector('.workspace').getBoundingClientRect().left");
+ await click('menu');
+ await expect("document.querySelector('.sidebar').classList.contains('open') && Math.abs(document.querySelector('.sidebar').getBoundingClientRect().width-208)<.1",'mobile overlay opened');
+ assert.equal(await evaluate("document.querySelector('.workspace').getBoundingClientRect().left"),mobileLeft,'mobile content stays put');
+ await click('menu');
+ await expect("!document.querySelector('.sidebar').classList.contains('open') && Math.abs(document.querySelector('.sidebar').getBoundingClientRect().width-48)<.1",'mobile overlay closed');
+ await cdp('Emulation.clearDeviceMetricsOverride');
+ await expect("innerWidth>850 && getComputedStyle(document.querySelector('.sidebar')).position==='sticky'",'desktop restored');
+ await expect(centered,'restored dashboard centered');
  const rect=await evaluate("(()=>{const r=document.getElementById('themeTop').getBoundingClientRect();return [r.width,r.height]})()");
  assert.equal(rect[0],rect[1],'collapsed buttons must be square');
  await evaluate("document.querySelector('#nav button[aria-label=\"Библиотека\"]').click()");
@@ -162,6 +185,6 @@ http.serve_forever()`],{env,cwd:app});
  await expect("document.getElementById('zoomFit').textContent==='Вся'",'fit page reset');
  await waitFor(async()=> (await state(pdfState)).zoom==='page','fit page persisted');
  assert.deepEqual(errors,[],'no uncaught browser errors');
- console.log('Chromium: sidebar, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture passed.');
+ console.log('Chromium: animated sidebar, centered dashboard, mobile overlay, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture passed.');
 }catch(e){for(const p of children)console.error(p.log());throw e}
 finally{ws?.close();for(const p of children)p.kill();await sleep(200);await fs.rm(tmp,{recursive:true,force:true,maxRetries:4})}
