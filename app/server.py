@@ -433,17 +433,27 @@ def annotation_change(obj):
 
 INDEX_SLOT=threading.Lock()
 
+def search_root():
+    root=base()
+    if root==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'):raise ValueError('Диск D не подключён')
+    return root
+
 def index_one(obj):
     ident=obj.get('id')
+    if not isinstance(ident,str) or len(ident)>100:raise ValueError('Некорректный материал')
     if not INDEX_SLOT.acquire(blocking=False):raise ValueError('Индексация уже выполняется в другой вкладке')
     try:
+        root=search_root()
         with connect() as c:
-            row=dict(features.record(c,ident))
+            row=next((x for x in features.sources(c,root) if x['id']==ident),None)
+            if row is None:raise ValueError('Материал не найден. Обнови каталог.')
             prior=c.execute('SELECT status FROM text_index WHERE id=? AND hash=?',(ident,row['hash'])).fetchone()
-        if not row['hash'] or not features.supported(row['path']):raise ValueError('Формат не поддерживается')
         if prior and prior['status']!='error':return {'status':prior['status']}
         p,verified=reader_file(row['path'],ebook=ebook_path(row['path']))
-        if not verified or verified['id']!=ident or verified['mtime']!=row['mtime'] or verified['size']!=row['size']:raise ValueError('Книга изменилась. Обнови каталог.')
+        before=features.file_signature(p.stat())
+        if row['tracked']:
+            if not verified or verified['id']!=ident or verified['mtime']!=row['mtime'] or verified['size']!=row['size']:raise ValueError('Книга изменилась. Обнови каталог.')
+        elif verified or before!=row['hash']:raise ValueError('Файл изменился. Обнови каталог.')
         chunks=[];message=''
         try:
             if row['size']>512*1024*1024:raise ValueError('Файл превышает лимит 512 МиБ')
@@ -455,11 +465,14 @@ def index_one(obj):
         except (ValueError,OSError,subprocess.TimeoutExpired,zipfile.BadZipFile) as exc:
             status='error';message=str(exc)[:300]
         p,after=reader_file(row['path'],ebook=ebook_path(row['path']))
-        if verified!=after:raise ValueError('Книга изменилась. Обнови каталог.')
+        if verified!=after or features.file_signature(p.stat())!=before:raise ValueError('Книга изменилась. Обнови каталог.')
         with connect() as c:
             c.execute('BEGIN IMMEDIATE');confirm_ebook(c,row['path'],verified,ident)
-            current=features.record(c,ident)
-            if current['hash']!=row['hash']:raise ValueError('Книга изменилась')
+            if row['tracked']:
+                current=features.record(c,ident)
+                if current['hash']!=row['hash']:raise ValueError('Книга изменилась')
+            elif not c.execute('SELECT 1 FROM folders WHERE path=?',(row['path'],)).fetchone() or c.execute('SELECT 1 FROM items WHERE path=? AND present=1',(row['path'],)).fetchone():
+                raise ValueError('Каталог изменился. Повтори индексацию.')
             c.execute('DELETE FROM text_chunks WHERE id=?',(ident,))
             c.executemany('INSERT INTO text_chunks VALUES(?,?,?,?)',chunks)
             c.execute('INSERT INTO text_index VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash,status=excluded.status,message=excluded.message',(ident,row['hash'],status,message))
@@ -584,8 +597,8 @@ class Handler(BaseHTTPRequestHandler):
                     if self.path=='/api/metadata':result=features.metadata_change(c,obj)
                     elif self.path=='/api/collections':result=features.collection_change(c,obj)
                     elif self.path=='/api/notebook':result={'entries':features.notebook(c)}
-                    elif self.path=='/api/text-status':result=features.index_status(c)
-                    else:result=features.search(c,obj.get('query'))
+                    elif self.path=='/api/text-status':result=features.index_status(c,search_root())
+                    else:result=features.search(c,obj.get('query'),search_root())
                 return self.reply(200,result)
             if self.path=='/api/annotation': return self.reply(200,annotation_change(obj))
             if self.path=='/api/ebook-position': return self.reply(200,ebook_save(obj))
