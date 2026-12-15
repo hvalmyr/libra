@@ -2,7 +2,7 @@ import pathlib, unittest, shutil, subprocess, tempfile, os, json, sys, sqlite3
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 class Smoke(unittest.TestCase):
     def test_python(self):
-        for p in [ROOT/'deploy.py',ROOT/'launcher.py',* (ROOT/'app').glob('*.py')]:compile(p.read_bytes(),str(p),'exec')
+        for p in [ROOT/'deploy.py',ROOT/'launcher.py',ROOT/'setup_gui.py',ROOT/'tools/build_bundle.py',* (ROOT/'app').glob('*.py')]:compile(p.read_bytes(),str(p),'exec')
     @unittest.skipUnless(shutil.which('node'),'node required for JS syntax checks')
     def test_javascript(self):
         for p in [*(ROOT/'app').glob('*.js'),*(ROOT/'app').glob('*.mjs')]:subprocess.run(['node','--check',str(p)],check=True)

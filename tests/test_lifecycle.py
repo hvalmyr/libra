@@ -86,3 +86,43 @@ class Lifecycle(unittest.TestCase):
             self.cli('--restore',archive,'--yes',ok=False)
         self.assertEqual(self.cfg.read_bytes(),config)
         with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT count(*) FROM pdf_ink').fetchone()[0],1)
+
+
+    def test_offline_bundle_install(self):
+        import hashlib,tarfile
+        bundle=self.home/'libra-test.tar.gz'
+        builder=ROOT/'tools/build_bundle.py'
+        self.run_cmd(builder,'--pdfjs-dir',self.pdfjs,'--output',bundle,ok=False)
+        self.assertFalse(bundle.exists())
+        (self.pdfjs/'LICENSE').write_text('Synthetic license fixture; not a PDF.js distribution')
+        self.run_cmd(builder,'--pdfjs-dir',self.pdfjs,'--output',bundle)
+        self.run_cmd(builder,'--pdfjs-dir',self.pdfjs,'--output',bundle,ok=False)
+        extracted=self.home/'extracted';extracted.mkdir()
+        with tarfile.open(bundle) as archive:
+            members=archive.getmembers()
+            self.assertTrue(all(m.isfile() or m.isdir() for m in members))
+            self.assertTrue(all(not pathlib.PurePosixPath(m.name).is_absolute() and '..' not in pathlib.PurePosixPath(m.name).parts for m in members))
+            self.assertFalse(any('/.git/' in m.name or m.name.endswith('.sqlite3') or m.name.endswith('/config.json') for m in members))
+            archive.extractall(extracted,filter='data')
+        release=next(extracted.iterdir())
+        manifest=json.loads((release/'bundle-manifest.json').read_text())
+        self.assertEqual(manifest['version'],(ROOT/'VERSION').read_text().strip())
+        for name,digest in manifest['files'].items():self.assertEqual(hashlib.sha256((release/name).read_bytes()).hexdigest(),digest)
+        self.assertTrue(os.access(release/'install.sh',os.X_OK))
+        self.assertFalse((release/'.git').exists())
+        self.run_cmd(release/'deploy.py','--install','--library-root',self.root,'--pdfjs-dir',release/'vendor/pdfjs')
+        self.assertEqual((self.app/'pdfjs/LICENSE').read_text(),(self.pdfjs/'LICENSE').read_text())
+        self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
+        self.run_cmd(release/'deploy.py')
+        self.cli('--update',ok=False)
+
+    def test_rc1_archive_compatible_with_rc2(self):
+        self.install();self.seed()
+        receipt=self.state/'git-deployment.json'
+        current=receipt.read_text()
+        old=json.loads(current);old['version']='6.0.0-rc.1';receipt.write_text(json.dumps(old))
+        archive=self.home/'rc1.zip';self.cli('--backup',archive)
+        receipt.write_text(current)
+        with sqlite3.connect(self.db) as c:c.execute('DELETE FROM pdf_ink')
+        self.cli('--restore',archive,'--yes')
+        with sqlite3.connect(self.db) as c:self.assertEqual(c.execute('SELECT count(*) FROM pdf_ink').fetchone()[0],1)

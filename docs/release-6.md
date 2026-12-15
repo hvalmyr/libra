@@ -17,3 +17,7 @@ Target: Linux desktop, local browser UI, localhost only. Not a published stable 
 - [ ] Owner approves public visibility, version tag, and release publication.
 
 No public repository visibility, release tag, licensing or publication is changed by this RC.
+
+## RC2 automated coverage
+
+The bundle tests use synthetic PDF.js files and a synthetic license fixture. They check archive contents, checksums, executable installer, clean installation without Git, rejection of overwrite/missing license, and RC1 backup compatibility. They do not prove actual PDF rendering or Tk behavior on a desktop.

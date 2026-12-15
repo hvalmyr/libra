@@ -2,7 +2,6 @@
 """Optional graphical setup for an unpacked Libra release, no network access."""
 import os, queue, subprocess, sys, threading
 from pathlib import Path
-from deploy import NAMES
 REPO=Path(__file__).resolve().parent
 sys.path.insert(0,str(REPO/'app'))
 import lifecycle
@@ -32,7 +31,7 @@ def main():
     ttk.Label(frame,text='Первоначальная настройка',font=('TkDefaultFont',13)).grid(row=1,column=0,columnspan=2,sticky='w',pady=(4,16))
     root=tk.StringVar(value=str(Path.home()/'Library'))
     try:bundled=bundled_pdfjs()
-    except (OSError,ValueError) as e:messagebox.showerror('PDF.js',str(e));window.destroy();return
+    except (OSError,ValueError) as e:messagebox.showerror('PDF.js',str(e));window.destroy();raise SystemExit(1)
     pdf=tk.StringVar(value=str(bundled or ''))
     shortcut=tk.BooleanVar(value=True)
     inputs=[]
