@@ -166,10 +166,91 @@ function renderCalendar(out){
  const overdue=scheduleEntries(today(),true).filter(x=>x.day<today()&&(x.deadline||!scheduleRepeat(x.t)&&!x.t.done));if(overdue.length)dashSection(out,'Просрочено',overdue.length,body=>overdue.forEach(x=>body.append(scheduleRow(x))));
  const undated=planList().flatMap(p=>p.tasks.filter(t=>!t.done&&!t.due).map(t=>({p,t,day:today()})));if(undated.length)dashSection(out,'Без даты',undated.length,body=>undated.forEach(x=>body.append(scheduleRow(x))));
 }
+function smartSchedule(plans, options){
+ const {planId,start,end,days,budget,skipRest,includeOverdue,cycle,now}=options;
+ const dateOk=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+ const step=86400000;
+ if(![start,end,now].every(dateOk)||start<now||end<start||(Date.parse(end)-Date.parse(start))/step>=364||!Array.isArray(days)||!days.length||days.some(d=>!Number.isInteger(d)||d<0||d>6)||!Number.isInteger(budget)||budget<1||budget>1440)throw Error('Проверь период, дни и дневной лимит (1–1440 мин, максимум 364 дня).');
+ const plan=plans.find(p=>p.id===planId);if(!plan)throw Error('План не найден.');
+ const limit=plan.due&&plan.due<end?plan.due:end;
+ const repeat=t=>t.repeat==='daily'||t.repeat==='weekly';
+ const eligible=t=>!t.done&&!repeat(t)&&!t.time&&(!t.due||includeOverdue&&t.due<now);
+ const movable=plan.tasks.filter(eligible), slots=[], changes=[], unplaced=[];
+ const occurs=(t,d)=>!!t.due&&t.due<=d&&(!t.until||d<=t.until)&&(!repeat(t)?t.due===d:t.repeat==='daily'||(Date.parse(d)-Date.parse(t.due))/step%7===0);
+ let blocked=0,existingOverload=0,restExcluded=0;
+ for(let ms=Date.parse(start);ms<=Date.parse(limit);ms+=step){
+  const date=new Date(ms),day=date.toISOString().slice(0,10);
+  if(!days.includes(date.getUTCDay()))continue;
+  if(skipRest&&cycle?.enabled&&dateOk(cycle.start)&&day>=cycle.start&&Math.floor((ms-Date.parse(cycle.start))/(7*step))%13===12){restExcluded++;continue}
+  let used=0,unknown=false;
+  for(const p of plans)for(const t of p.tasks){
+   if(!occurs(t,day)||repeat(t)&&t.done&&!(t.completedDates||[]).includes(day))continue;
+   if(!Number.isInteger(t.minutes)||t.minutes<=0){unknown=true;continue}
+   used+=t.minutes;
+  }
+  if(unknown){blocked++;continue}
+  if(used>budget)existingOverload++;
+  slots.push({day,used,initial:used});
+ }
+ for(const t of movable){
+  if(!Number.isInteger(t.minutes)||t.minutes<=0){unplaced.push({id:t.id,title:t.title,reason:'Не указана длительность'});continue}
+  const slot=slots.filter(s=>s.used+t.minutes<=budget).sort((a,b)=>a.used-b.used||a.day.localeCompare(b.day))[0];
+  if(!slot){unplaced.push({id:t.id,title:t.title,reason:limit<start?'Срок плана истёк':'Недостаточно свободного времени'});continue}
+  slot.used+=t.minutes;changes.push({id:t.id,title:t.title,from:t.due||'',day:slot.day,minutes:t.minutes});
+ }
+ return {changes,unplaced,slots,blocked,existingOverload,restExcluded,limit};
+}
+
+function renderSmartPlanner(out){
+ const plans=planList();
+ if(!plans.length){out.append(el('div','empty','Создай план и добавь этапы с длительностью.'));return}
+ const form=el('div','plan-work'),controls=el('div','plan-title-row'),preview=el('div','schedule-agenda');
+ const select=el('select');select.setAttribute('aria-label','План для автопланирования');
+ for(const p of plans){const option=el('option','',p.title);option.value=p.id;select.append(option)}
+ select.value=currentPlan()?.id||plans[0].id;
+ const start=el('input');start.type='date';start.value=today();start.min=today();
+ const end=el('input');end.type='date';end.value=cycleShift(today(),27);
+ const budget=el('input');budget.type='number';budget.min='1';budget.max='1440';budget.value='90';
+ const weekdays=el('div','plan-title-row'),checks=[];
+ for(const [index,name] of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].entries()){const c=el('input');c.type='checkbox';c.checked=index<5;checks.push({c,day:(index+1)%7});const label=el('label');label.append(c,document.createTextNode(' '+name));weekdays.append(label)}
+ const overdue=el('input');overdue.type='checkbox';
+ const rest=el('input');rest.type='checkbox';rest.checked=!!prefs.cycleCalendar?.enabled;rest.disabled=!prefs.cycleCalendar?.enabled;
+ const labelCheck=(c,name)=>{const label=el('label');label.append(c,document.createTextNode(' '+name));return label};
+ const reset=()=>preview.replaceChildren();
+ function resetEnd(){const p=plans.find(x=>x.id===select.value),fallback=cycleShift(today(),27);end.value=p?.due&&p.due>=today()&&p.due<fallback?p.due:fallback;reset()}
+ select.onchange=resetEnd;resetEnd();
+ for(const input of [start,end,budget,...checks.map(x=>x.c),overdue,rest])input.addEventListener('change',reset);
+ controls.append(field('План',select),field('Начало',start),field('До',end),field('Минут в день',budget));
+ const flags=el('div','plan-title-row');flags.append(labelCheck(overdue,'Перенести просроченные этапы'),labelCheck(rest,'Не планировать в недели отдыха'));
+ form.append(el('h2','','Автопланирование'),el('p','meta','Распределяет незавершённые этапы без даты и времени. Существующие занятия всех планов занимают дневной бюджет. Дни с неизвестной длительностью существующих занятий пропускаются. Порядок этапов и зависимости не учитываются.'),controls,weekdays,flags);
+ const calculate=btn('Рассчитать расписание',()=>{
+  preview.replaceChildren();
+  const options={planId:select.value,start:start.value,end:end.value,now:today(),budget:Number(budget.value),days:checks.filter(x=>x.c.checked).map(x=>x.day),includeOverdue:overdue.checked,skipRest:rest.checked,cycle:prefs.cycleCalendar};
+  const snapshot=JSON.stringify([planList(),prefs.cycleCalendar]);
+  let result;try{result=smartSchedule(planList(),options)}catch(e){preview.append(el('p','meta',e.message));return}
+  preview.append(el('h2','','Предварительное расписание'),el('p','meta',result.changes.length+' размещено · '+result.unplaced.length+' без даты · срок '+dueLabel(result.limit)));
+  if(result.blocked||result.existingOverload||result.restExcluded)preview.append(el('p','meta','Пропущено дней с неизвестной длительностью: '+result.blocked+' · перегруженных дней: '+result.existingOverload+' · дней отдыха: '+result.restExcluded));
+  const rows=[...result.changes].sort((a,b)=>a.day.localeCompare(b.day));
+  for(const item of rows){const row=el('div','schedule-row'),info=el('div','schedule-info');info.append(el('div','task-name',item.title),el('div','meta',(item.from?dueLabel(item.from)+' → ':'')+dueLabel(item.day)+' · '+item.minutes+' мин'));row.append(info);preview.append(row)}
+  for(const item of result.unplaced){const row=el('div','schedule-row'),info=el('div','schedule-info');info.append(el('div','task-name',item.title),el('div','meta',item.reason));row.append(info);preview.append(row)}
+  if(!rows.length){preview.append(el('p','empty','Нет изменений для применения.'));return}
+  const apply=btn(result.unplaced.length?'Применить только размещённые ('+rows.length+')':'Применить расписание',async()=>{
+   if(saveBlocked||snapshot!==JSON.stringify([planList(),prefs.cycleCalendar])||options.now!==today()){notice('Данные изменились или сохранение недоступно. Рассчитай расписание заново.');return}
+   apply.disabled=true;
+   const p=planList().find(x=>x.id===options.planId);
+   for(const change of rows)p.tasks.find(x=>x.id===change.id).due=change.day;
+   await save();if(!saveBlocked){notice('Расписание сохранено.');plannerView='calendar';calendarDay=rows[0].day;calendarMonth=calendarDay.slice(0,7);render()}
+   else preview.append(el('p','meta','Расписание не сохранено на диск. Экспортируй несохранённые данные и перезагрузи страницу.'));
+  },'primary');preview.append(apply);
+ },'primary');
+ form.append(calculate,preview);out.append(form)
+}
+
 function renderPlanner(){
  $('heading').textContent='Планы';$('summary').textContent='Календарь и цели обучения';const out=$('items');out.className='planner';out.replaceChildren();
- const head=el('div','planner-top');for(const [v,label] of [['calendar','Календарь'],['plans','Планы']]){const b=btn(label,()=>{plannerView=v;render()},'tab');b.setAttribute('aria-pressed',String(plannerView===v));head.append(b)}head.append(btn('+ Новый план',()=>editPlan(null),'primary'));out.append(head);
+ const head=el('div','planner-top');for(const [v,label] of [['calendar','Календарь'],['plans','Планы'],['smart','Автопланирование']]){const b=btn(label,()=>{plannerView=v;render()},'tab');b.setAttribute('aria-pressed',String(plannerView===v));head.append(b)}head.append(btn('+ Новый план',()=>editPlan(null),'primary'));out.append(head);
  if(plannerView==='calendar'){renderCalendar(out);return}
+ if(plannerView==='smart'){renderSmartPlanner(out);return}
  if(!planList().length){out.append(el('div','empty','Создай первый план и добавь к нему этапы, книги или курсы.'));return}if(!currentPlan())selectedPlan=planList()[0].id;const list=el('div','tree');for(const plan of planList())list.append(branch(plan.title,'plan:'+plan.id,plan.tasks.filter(t=>t.done).length+'/'+plan.tasks.length,b=>b.append(makePlanWork(plan)),plan.id===selectedPlan,'check'));out.append(list)
 }
 
