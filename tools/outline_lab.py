@@ -16,7 +16,7 @@ import outline_benchmark as bench
 
 HOME = Path(os.environ.get("XDG_DATA_HOME", str(Path.home()/".local/share")))/"libra-outline-bench"
 ROOT = Path(__file__).resolve().parents[1]
-LABELS = {"ok":"Готово", "error":"Ошибка", "timeout":"Лимит времени", "not_installed":"Не установлен", "missing_pdf":"PDF не найден","not_ready":"Не готов","isolation_unavailable":"Нет изоляции"}
+LABELS = {"ok":"Готово", "error":"Ошибка", "timeout":"Лимит времени", "not_installed":"Не установлен", "missing_pdf":"PDF не найден","not_ready":"Не готов","isolation_unavailable":"Нет изоляции","cancelled":"Остановлен"}
 
 def atomic_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,6 +54,17 @@ def parse_range(value):
     if not 1<=a<=b:raise ValueError("Некорректный диапазон")
     return [a,b]
 
+PHASES={"probe":"Проверка готовности", "copy":"Проверка и копирование PDF",
+        "launch":"Запуск движка","models":"Загрузка моделей","engine":"Анализ документа",
+        "pages":"Обработка страниц PDF","toc_pages":"Распознавание страниц оглавления",
+        "mapping":"Сопоставление страниц","assemble":"Сборка структуры документа",
+        "enrich":"Завершающая обработка","extract":"Извлечение заголовков",
+        "score":"Сравнение с эталоном","verify":"Проверка исходного файла"}
+
+def elapsed_text(seconds):
+    seconds=max(0,int(seconds))
+    return f"{seconds//3600:02d}:{seconds%3600//60:02d}:{seconds%60:02d}"
+
 def pct(x):
     return "—" if x is None else f"{100*x:.1f}%"
 
@@ -72,6 +83,11 @@ class App:
         self.records=[]
         self.events=queue.Queue()
         self.stop=threading.Event()
+        self.cancel=threading.Event()
+        self.task_started=None
+        self.engine_started=None
+        self.task_limit=3600
+        self.phase=None
         self.running=False
         self.mutations=[]
         self.build()
@@ -138,11 +154,24 @@ class App:
         e=ttk.Checkbutton(run,text="Отдельный прогон PDF TOC OCR с указанными страницами",variable=self.assisted)
         e.pack(anchor="w",pady=4);self.mutations.append(e)
         ttk.Label(run,text="Движки запускаются в отдельном сетевом пространстве Linux. Интернет остальных приложений остаётся включён. Перед каждым прогоном проверяется готовность движка; загрузка моделей выполняется отдельно.",wraplength=600).pack(anchor="w",pady=4)
+        limit_row=ttk.Frame(run);limit_row.pack(fill="x",pady=8)
+        ttk.Label(limit_row,text="Лимит одного прогона, мин.").pack(side="left")
+        self.limit=tk.StringVar(value="60")
+        limit=ttk.Spinbox(limit_row,from_=1,to=1440,textvariable=self.limit,width=7)
+        limit.pack(side="left",padx=8);self.mutations.append(limit)
         self.button(run,"Запустить выбранные движки",self.start)
         self.stop_button=ttk.Button(run,text="Остановить после текущего прогона",command=self.stop.set,state="disabled")
         self.stop_button.pack(fill="x",pady=3)
         self.status=ttk.Label(run,text="Нет активных испытаний",wraplength=600)
         self.status.pack(anchor="w",pady=8)
+        self.cancel_button=ttk.Button(run,text="Прервать текущий прогон и очередь",command=self.cancel_run,state="disabled")
+        self.cancel_button.pack(fill="x",pady=3)
+        self.phase_label=ttk.Label(run,text="—",wraplength=600)
+        self.phase_label.pack(anchor="w",pady=(12,4))
+        self.bar=ttk.Progressbar(run,mode="indeterminate")
+        self.bar.pack(fill="x",pady=4)
+        self.timer=ttk.Label(run,text="00:00:00")
+        self.timer.pack(anchor="w",pady=4)
         controls=ttk.Frame(results);controls.pack(fill="x")
         ttk.Button(controls,text="Открыть отчёт",command=self.load_report).pack(side="left")
         self.result_label=ttk.Label(controls,text="Нет результатов");self.result_label.pack(side="left",padx=8)
@@ -255,6 +284,12 @@ class App:
         if self.running or not self.save_current(allow_empty=True):return
         try:bench.check_isolation()
         except RuntimeError as exc:messagebox.showerror("Сетевая изоляция",str(exc));return
+        try:
+            minutes=int(self.limit.get())
+            if not 1<=minutes<=1440:raise ValueError()
+        except ValueError:
+            messagebox.showwarning("Лимит","Укажи целое число минут от 1 до 1440.");return
+        timeout=minutes*60
         engines=[e for e,v in self.engine_vars.items() if v.get()]
         cases=copy.deepcopy(self.cases)
         if not engines or not cases:messagebox.showwarning("Запуск","Выбери книги и движки.");return
@@ -268,18 +303,20 @@ class App:
                 tasks.append((e,automatic,"auto"))
                 if e=="pdf-toc-ocr" and self.assisted.get() and c.get("toc_range"):tasks.append((e,c,"assisted"))
         report=self.home/"reports"/(time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8]+".json")
-        self.records=[];self.refresh_results();self.running=True;self.stop.clear()
+        self.records=[];self.refresh_results();self.running=True;self.stop.clear();self.cancel.clear()
+        self.task_limit=timeout
         for widget in self.mutations:widget.configure(state="disabled")
-        self.stop_button.configure(state="normal")
+        self.stop_button.configure(state="normal");self.cancel_button.configure(state="normal")
         self.status.configure(text="Начало испытаний")
         def work():
             records=[]
             try:
                 for i,(engine,case,track) in enumerate(tasks):
                     if self.stop.is_set():break
-                    self.events.put(("progress",f"{i+1}/{len(tasks)} · {case['name']} · {engine} · проверка готовности и распознавание"))
+                    self.events.put(("task",(f"{i+1}/{len(tasks)} · {case['name']} · {engine}",time.monotonic())))
                     try:
-                        record=bench.run_case(engine,case,Path("/"),self.home/"venvs",self.home/"src/pdf-toc-ocr",900)
+                        record=bench.run_case(engine,case,Path("/"),self.home/"venvs",self.home/"src/pdf-toc-ocr",timeout,
+                                             progress=lambda event:self.events.put(("stage",(event,time.monotonic()))),cancel=self.cancel)
                     except Exception as exc:record={"case":case["id"],"engine":engine,"status":"error","error":str(exc)}
                     record.update(track=track,case_name=case["name"],reference=case["expected"])
                     records.append(record)
@@ -289,19 +326,53 @@ class App:
             finally:self.events.put(("done",str(report) if records else "Нет выполненных прогонов"))
         threading.Thread(target=work,daemon=False).start()
 
+    def cancel_run(self):
+        self.stop.set();self.cancel.set()
+        self.cancel_button.configure(state="disabled")
+        self.status.configure(text="Остановка… (проверка готовности завершится по своему лимиту)")
+
+    def show_stage(self,event,stamp):
+        phase=event["phase"]
+        if phase=="launch":self.engine_started=stamp
+        label=PHASES.get(phase,phase)
+        done,total=event.get("completed"),event.get("total")
+        if type(done) is int and type(total) is int and 0<=done<=total and total>0:
+            self.bar.stop();self.bar.configure(mode="determinate",maximum=total,value=done)
+            label+=f" · {done} / {total}"
+            if event.get("success") is False:label+=" · последняя страница с ошибкой"
+        elif phase!=self.phase:
+            self.bar.stop();self.bar.configure(mode="indeterminate",maximum=100,value=0);self.bar.start(20)
+        self.phase=phase
+        self.phase_label.configure(text=label)
+
     def poll(self):
         try:
             while True:
                 kind,data=self.events.get_nowait()
-                if kind=="progress":self.status.configure(text=data)
+                if kind=="task":
+                    label,stamp=data
+                    self.task_started=stamp;self.engine_started=None;self.phase=None
+                    self.status.configure(text=label)
+                    self.show_stage({"phase":"probe"},stamp)
+                elif kind=="stage":self.show_stage(*data)
                 elif kind=="result":self.records.append(data);self.refresh_results()
                 elif kind=="error":messagebox.showerror("Испытания",data)
                 elif kind=="done":
                     self.running=False
                     for widget in self.mutations:widget.configure(state="normal")
-                    self.stop_button.configure(state="disabled");self.status.configure(text=data)
+                    self.stop_button.configure(state="disabled");self.cancel_button.configure(state="disabled")
+                    self.bar.stop();self.bar.configure(mode="determinate",value=0)
+                    self.phase_label.configure(text="Очередь завершена")
+                    self.status.configure(text=data)
+                    self.task_started=None;self.engine_started=None
                     self.tabs.select(2)
         except queue.Empty:pass
+        if self.running and self.task_started is not None:
+            now=time.monotonic()
+            label="Всего "+elapsed_text(now-self.task_started)
+            if self.engine_started is not None:
+                label+=" · распознавание "+elapsed_text(now-self.engine_started)+" / "+elapsed_text(self.task_limit)
+            self.timer.configure(text=label)
         self.root.after(150,self.poll)
 
     def set_diagnostic(self,text):

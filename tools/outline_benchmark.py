@@ -150,7 +150,7 @@ def docling_model_path(settings):
     path=Path(settings.artifacts_path or (settings.cache_dir/"models")).expanduser()
     if not path.is_dir():
         raise RuntimeError("Модели Docling не найдены: "+str(path)+
-                           ". Выполни docling-tools models download layout tableformer")
+                           ". Выполни docling-tools models download layout")
     return path
 
 def docling_converter():
@@ -241,9 +241,56 @@ def readiness(engine,env_root,source):
         return "isolation_unavailable",str(exc)
 
 
+
+def progress_emit(phase, **data):
+    """Atomic latest progress snapshot, written only in a benchmark worker."""
+    target=os.environ.get("LIBRA_OUTLINE_PROGRESS")
+    if not target:return
+    path=Path(target);tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"phase":phase,**data},ensure_ascii=False),encoding="utf-8")
+    tmp.replace(path)
+
+def docling_progress(event):
+    kind=getattr(event.kind,"value",event.kind)
+    if kind=="phase_started":
+        phase=getattr(event.phase,"value",event.phase)
+        progress_emit({"initialize":"models","build":"pages","assemble":"assemble","enrich":"enrich"}.get(phase,"engine"))
+    elif kind=="page_completed":
+        # completed_pages includes failed pages; never infer completion from page_no.
+        progress_emit("pages",completed=event.completed_pages,total=event.total_pages,
+                      last_page=event.page_no,success=event.success)
+    elif kind=="document_completed":
+        progress_emit("extract")
+
+def wait_worker(proc,timeout,progress_path=None,progress=None,cancel=None):
+    """Poll without buffering engine logs or blocking the UI event loop."""
+    deadline=time.monotonic()+timeout
+    previous=None
+    while True:
+        if progress_path and progress:
+            try:
+                raw=progress_path.read_text(encoding="utf-8")
+                if raw!=previous:
+                    event=json.loads(raw)
+                    if isinstance(event,dict) and isinstance(event.get("phase"),str):
+                        progress(event);previous=raw
+            except (OSError,ValueError):pass
+        code=proc.poll()
+        if code is not None:return code
+        cancelled=cancel is not None and cancel.is_set()
+        if cancelled or time.monotonic()>=deadline:
+            try:os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            proc.wait()
+            if cancelled:raise InterruptedError("Прогон остановлен")
+            raise subprocess.TimeoutExpired(proc.args,timeout)
+        time.sleep(.2)
+
+
 def worker(engine, pdf, case, work, source):
     require_isolated()
     # Imports live inside separate opt-in environments.
+    progress_emit('models' if engine=='docling' else 'engine')
     if engine == "toc-forge":
         subprocess.run([sys.executable, "-m", "toc_forge", "--input", str(pdf),
                         "--output", str(work), "--device", "cpu",
@@ -269,19 +316,33 @@ def worker(engine, pdf, case, work, source):
         provider = create_provider("tesseract")
         bounds = case.get("toc_range")
         start,end = bounds if bounds is not None else detect_toc_pages(pdf, provider=provider)
-        result = analyze_pdf(pdf, start, end, provider=provider)
+        def on_progress(done,total,message):
+            progress_emit("toc_pages",completed=done,total=total)
+        result = analyze_pdf(pdf, start, end, provider=provider,progress=on_progress)
+        progress_emit("mapping")
         offset = detect_page_offset(pdf, end, result["items"], provider=provider)
         return [{"title":e["title"], "page":e["printed_page"]+offset["offset"]
                  if offset and e["printed_page"]+offset["offset"]>0 else None,
                  "level":e.get("level")} for e in result["items"]]
     if engine == "docling":
-        doc = docling_converter().convert(pdf).document
+        converter=docling_converter()
+        import inspect
+        # Older releases lack the callback; show an indeterminate phase instead.
+        kwargs={"progress_callback":docling_progress} if "progress_callback" in inspect.signature(converter.convert).parameters else {}
+        progress_emit("engine")
+        result=converter.convert(pdf,**kwargs)
+        status=getattr(result.status,"value",result.status)
+        if status!="success":raise RuntimeError("Docling завершил конвертацию со статусом "+str(status))
+        progress_emit("extract")
+        doc=result.document
         return [{"title":t.text, "page":t.prov[0].page_no if t.prov else None,
                  "level":getattr(t,"level",None)} for t,_ in doc.iterate_items()
                 if str(getattr(t.label,"value",t.label))=="section_header"]
     raise ValueError(engine)
 
-def run_case(engine, case, root, env_root, source, timeout):
+def run_case(engine, case, root, env_root, source, timeout, progress=None, cancel=None):
+    def notify(phase,**data):
+        if progress:progress({'phase':phase,**data})
     pdf = (root/case["pdf"]).resolve()
     exe = env_root/engine/"bin/python"
     start = time.monotonic()
@@ -290,8 +351,11 @@ def run_case(engine, case, root, env_root, source, timeout):
         return {**record,"status":"not_installed"}
     if not pdf.is_file():
         return {**record,"status":"missing_pdf"}
+    notify("probe")
     ready,detail=readiness(engine,env_root,source)
     if ready!="ready":return {**record,"status":ready,"error":detail}
+    if cancel is not None and cancel.is_set():return {**record,"status":"cancelled"}
+    notify("copy")
     original = digest(pdf)
     record["sha256"] = original
     with tempfile.TemporaryDirectory(prefix="libra-outline-bench-") as tmp:
@@ -305,6 +369,8 @@ def run_case(engine, case, root, env_root, source, timeout):
         if source:
             cmd += ["--pdf-toc-source", str(source)]
         env=worker_env()
+        progress_path=work/"progress.json"
+        env["LIBRA_OUTLINE_PROGRESS"]=str(progress_path)
         time_bin = Path("/usr/bin/time")
         rss = work/"rss"
         if time_bin.is_file():
@@ -312,14 +378,10 @@ def run_case(engine, case, root, env_root, source, timeout):
         try:
             with (work/"stderr.log").open("w") as log:
                 with subprocess.Popen(cmd,cwd=work,env=env,stdout=log,stderr=log,start_new_session=True) as proc:
-                    try:
-                        code=proc.wait(timeout=timeout)
-                    except subprocess.TimeoutExpired:
-                        try:os.killpg(proc.pid,signal.SIGKILL)
-                        except ProcessLookupError:pass
-                        proc.wait()
-                        raise
+                    notify("launch",limit=timeout)
+                    code=wait_worker(proc,timeout,progress_path,progress,cancel)
                     if code:raise subprocess.CalledProcessError(code,cmd)
+            notify("score")
             data = json.loads(output.read_text(encoding="utf-8"))
             predicted = data["entries"]
             if predicted:
@@ -327,7 +389,9 @@ def run_case(engine, case, root, env_root, source, timeout):
             record.update(status="ok", entries=predicted, metrics=score(case["expected"],predicted),
                           packages=data["packages"])
         except subprocess.TimeoutExpired:
-            record.update(status="timeout")
+            record.update(status="timeout",error=f"Лимит распознавания: {timeout} с")
+        except InterruptedError:
+            record.update(status="cancelled")
         except Exception as exc:
             record.update(error=str(exc))
             log_path=work/"stderr.log"
@@ -338,6 +402,7 @@ def run_case(engine, case, root, env_root, source, timeout):
         if rss.is_file():
             try:record["peak_rss_kib"]=int(rss.read_text().splitlines()[-1])
             except (ValueError,IndexError):pass
+    notify("verify")
     if digest(pdf)!=original:
         raise RuntimeError("Original PDF changed during benchmark")
     record["seconds"]=round(time.monotonic()-start,3)
@@ -350,7 +415,7 @@ def main():
     parser.add_argument("--pdf-toc-source",type=Path)
     parser.add_argument("--engine",choices=ENGINES,action="append")
     parser.add_argument("--output",type=Path)
-    parser.add_argument("--timeout",type=int,default=900)
+    parser.add_argument("--timeout",type=int,default=3600)
     parser.add_argument("--worker",nargs=4,metavar=("ENGINE","PDF","CASE","RESULT"))
     parser.add_argument("--probe",choices=ENGINES)
     args=parser.parse_args()

@@ -69,3 +69,33 @@ class NetworkTests(unittest.TestCase):
             self.assertTrue(options.heading_hierarchy_options.enabled)
             self.assertFalse(options.heading_hierarchy_options.use_bookmarks)
             self.assertIs(result["format_options"]["pdf"]["pipeline_options"],options)
+
+    def test_docling_progress_uses_completed_count(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"progress.json"
+            with patch.dict(os.environ,{"LIBRA_OUTLINE_PROGRESS":str(p)}):
+                bench.docling_progress(SimpleNamespace(kind="page_completed",completed_pages=3,total_pages=50,page_no=19,success=False))
+            import json
+            self.assertEqual(json.loads(p.read_text()),{"phase":"pages","completed":3,"total":50,"last_page":19,"success":False})
+            self.assertFalse(p.with_suffix(".tmp").exists())
+
+    def test_wait_worker_reads_progress(self):
+        import json
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"progress.json";p.write_text(json.dumps({"phase":"pages","completed":3,"total":10}))
+            proc=Mock();proc.poll.return_value=0
+            seen=[]
+            self.assertEqual(bench.wait_worker(proc,1,p,seen.append),0)
+            self.assertEqual(seen,[{"phase":"pages","completed":3,"total":10}])
+
+    def test_wait_worker_cancel_reaps_group(self):
+        from threading import Event
+        from unittest.mock import Mock
+        stop=Event();stop.set()
+        proc=Mock();proc.poll.return_value=None;proc.pid=12345
+        with patch.object(bench.os,"killpg") as kill:
+            with self.assertRaises(InterruptedError):bench.wait_worker(proc,10,cancel=stop)
+            kill.assert_called_once_with(12345,bench.signal.SIGKILL)
+            proc.wait.assert_called_once()
