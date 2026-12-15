@@ -35,7 +35,19 @@ with patch.object(server,'reader_file',side_effect=fake):
     else:raise AssertionError('stale edit accepted')
     other={**base,'path':'Books/a.fb2','unit':0}
     assert len(server.annotation_change(other)['annotations'])==1
-    assert server.annotation_change({**base,'action':'remove'})['annotations']==[]
+    try:server.annotation_change({**base,'action':'remove','expected':expected})
+    except server.Conflict:pass
+    else:raise AssertionError('stale deletion accepted')
+    assert server.annotation_state(base['path'])['annotations']==[edited]
+    target={**base,'id':'22345678-1234-1234-1234-123456789abc','unit':2}
+    server.annotation_change(target)
+    with server.connect() as c:
+        server.study_tools.change_link(c,'path:Books/a.pdf',base['id'],'path:Books/a.pdf',target['id'],'link')
+    remaining=server.annotation_change({**base,'action':'remove','expected':{k:edited[k] for k in ('kind','color','note','updated')}})['annotations']
+    assert len(remaining)==1 and remaining[0]['id']==target['id']
+    with server.connect() as c:
+        assert not server.study_tools.links(c,'path:Books/a.pdf',target['id'])
+    server.annotation_change({**target,'action':'remove'})
     assert len(server.annotation_state('Books/a.fb2')['annotations'])==1
     try:server.annotation_change(dict(path=base['path'],id=base['id'],action='edit',expected={k:edited[k] for k in ('kind','color','note','updated')},kind='note',color='blue',note='resurrect'))
     except ValueError:pass

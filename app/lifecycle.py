@@ -225,6 +225,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.17': {f'6.0.0-rc.{i}' for i in range(1,17)},
             '6.0.0-rc.18': {f'6.0.0-rc.{i}' for i in range(1,18)},
             '6.0.0-rc.19': {f'6.0.0-rc.{i}' for i in range(1,19)},
+            '6.0.0-rc.20': {f'6.0.0-rc.{i}' for i in range(1,20)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')

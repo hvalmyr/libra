@@ -32,6 +32,33 @@ function palette(selected,change){
 export function annotations(api){
  const menu=el('div','','annotation-menu');menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label','Выделенный текст');document.body.append(menu);
  let items=[],markNotes=[],loaded=false,busy=false,active=null,lastColor='yellow',drawPanel=null,frame=0,painted=[],editor=null;
+ let pendingDelete=null;
+ const deleteNotice=el('div','','annotation-delete-notice');deleteNotice.hidden=true;deleteNotice.setAttribute('role','group');deleteNotice.setAttribute('aria-label','Отмена удаления аннотации');
+ const deleteMessage=el('span');deleteMessage.setAttribute('role','status');
+ const undoDelete=btn('Отменить',()=>cancelDelete()),commitDelete=btn('Удалить сейчас',()=>finishDelete());
+ deleteNotice.append(deleteMessage,undoDelete,commitDelete);document.body.append(deleteNotice);
+ function clearDelete(){
+  const pending=pendingDelete;if(!pending)return null;
+  clearTimeout(pending.timer);pendingDelete=null;deleteNotice.hidden=true;return pending
+ }
+ function cancelDelete(){
+  const pending=clearDelete();if(!pending)return;
+  drawPanel?.();const target=[...document.querySelectorAll('.notebook-card')].find(card=>card.dataset.annotationId===pending.a.id);
+  (target?.querySelector('.notebook-open')||api.stage).focus({preventScroll:true})
+ }
+ async function finishDelete(){
+  const pending=clearDelete();if(!pending)return;
+  try{await save(pending.a,'remove',pending.expected)}
+  catch(e){error(e);await load();drawPanel?.()}
+  if(document.activeElement===document.body||deleteNotice.contains(document.activeElement))api.stage.focus({preventScroll:true})
+ }
+ function scheduleDelete(a){
+  if(busy||editor||pendingDelete){error('Сначала завершите текущее действие.');return}
+  pendingDelete={a,expected:{kind:a.kind,color:a.color,note:a.note,updated:a.updated},timer:0};
+  deleteMessage.textContent='Аннотация и её связи будут удалены через 12 секунд.';
+  deleteNotice.hidden=false;drawPanel?.();undoDelete.focus({preventScroll:true});
+  pendingDelete.timer=setTimeout(finishDelete,12000)
+ }
  let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
  const study=studyTools(api);
  let mask=null;
@@ -111,17 +138,17 @@ export function annotations(api){
      const payload={path:api.path,action:operation,id:a.id};
      if(operation==='put')for(const k of ['unit','start','end','quote','kind','color','note'])payload[k]=a[k];
      if(operation==='put'&&a.segments)payload.segments=a.segments;
-     if(expected){payload.action='edit';payload.expected=expected;for(const k of ['unit','start','end','quote','segments'])delete payload[k]}
+     if(expected){payload.action=operation==='remove'?'remove':'edit';payload.expected=expected;for(const k of ['unit','start','end','quote','segments'])delete payload[k]}
      const result=await api.post('/api/annotation',payload);items=result.annotations;refresh();drawPanel?.();
    }finally{busy=false}
  }
  function commitSelection(kind,color){
-   const a=active;if(!a||busy)return;
+   const a=active;if(!a||busy||pendingDelete)return;
    a.kind=kind;a.color=color||a.color;hide(true);getSelection()?.removeAllRanges();
    if(kind==='note')edit(a);else save(a).catch(error);
  }
  function edit(a){
-   if(editor||busy)return;hide();const draft={...a},expected=items.some(x=>x.id===a.id)?{kind:a.kind,color:a.color,note:a.note,updated:a.updated}:null;
+   if(editor||busy||pendingDelete)return;hide();const draft={...a},expected=items.some(x=>x.id===a.id)?{kind:a.kind,color:a.color,note:a.note,updated:a.updated}:null;
    const dialog=el('dialog','','annotation-editor');dialog.setAttribute('aria-label',a.kind==='quote'?'Редактировать цитату':'Редактировать заметку');editor=dialog;
    const head=el('div','','annotation-editor-head');
    const close=btn('×',()=>finish(),'annotation-close');close.setAttribute('aria-label','Закрыть и сохранить');
@@ -181,10 +208,12 @@ export function annotations(api){
        }
      }else for(const a of items){
        if(a.kind!==tab||selectedColor&&selectedColor!==a.color||!(a.quote+' '+a.note+' '+api.label(a.unit)).toLocaleLowerCase().includes(query))continue;
-       const card=el('div','','notebook-card');const text=btn(a.quote,()=>jump(a),'notebook-open annotation-quote');text.style.borderLeftColor=COLORS[a.color];card.append(text);
+       const card=el('div','','notebook-card');card.dataset.annotationId=a.id;const text=btn(a.quote,()=>jump(a),'notebook-open annotation-quote');text.style.borderLeftColor=COLORS[a.color];card.append(text);
        if(a.note)card.append(el('p',a.note,'notebook-note'));
        const footer=el('div','','notebook-footer');footer.append(el('span',api.label(a.unit)+' · '+dateTime(a.updated)));
-       footer.append(btn('Изменить',()=>edit(a),'notebook-action'),btn('Удалить',async()=>{try{await save(a,'remove')}catch(e){error(e)}},'notebook-action'));
+       const editButton=btn('Изменить',()=>edit(a),'notebook-action'),deleteButton=btn(pendingDelete?.a.id===a.id?'Ожидает удаления':'Удалить',()=>scheduleDelete(a),'notebook-action');
+       editButton.disabled=deleteButton.disabled=!!pendingDelete;
+       footer.append(editButton,deleteButton);
        if(api.signature)footer.append(btn('Связи',()=>study.links(a,async id=>{if(await load()){const target=items.find(x=>x.id===id);if(target)await jump(target);else error('Заметка не найдена')}}),'notebook-action'));
        card.append(footer);list.append(card);
      }
@@ -219,5 +248,5 @@ export function annotations(api){
   api.stage.addEventListener('scroll',()=>hide(true),{passive:true});window.addEventListener('resize',()=>hide(true));
  window.addEventListener('beforeunload',e=>{if(busy||editor||study.blocked()){e.preventDefault();e.returnValue=''}});
  const observer=new MutationObserver(refresh);observer.observe(api.stage,{childList:true,subtree:true,characterData:true});
- return {load,refresh,notebook,hide,study:()=>{const p=api.openStudy();if(p)study.panel(p)},formula:()=>study.formula(''),openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor||study.blocked()};
+ return {load,refresh,notebook,hide,study:()=>{const p=api.openStudy();if(p)study.panel(p)},formula:()=>study.formula(''),openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor||!!pendingDelete||study.blocked()};
 }
