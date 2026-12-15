@@ -62,3 +62,10 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 .gridview .actions{gap:0;justify-content:space-between}
 @media(max-width:650px){.actions .iconbtn{width:28px;min-width:28px;height:28px;min-height:28px}}
 @media(prefers-reduced-motion:reduce){.actions .iconbtn,.progressline span{transition:none}.actions .iconbtn:hover,.actions .iconbtn:active{transform:none}}
+
+/* Smaller glyphs, unchanged interactive hit areas. */
+svg{width:15px;height:15px}
+.navbutton svg,.viewgroup svg,.branch>summary svg{width:15px;height:15px}
+.iconbtn svg,.actions .iconbtn svg,.folder-actions svg,.compact-menu button svg{width:14px;height:14px}
+.cover svg{width:15px;height:15px}
+.gridview .cover svg{width:26px;height:26px}
