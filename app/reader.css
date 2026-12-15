@@ -138,3 +138,38 @@ html[data-theme=dark],html[data-theme=black]{--note-opacity:35%}
 .notebook-color-filter{display:flex;align-items:center;gap:8px;max-width:none;border:0!important}
 .notebook-all-colors{font-size:11px;padding:4px 7px;border:1px solid transparent;border-radius:4px}
 .notebook-all-colors:focus-visible{outline:none;border-color:var(--accent)}
+
+/* 4.7.1 — consistent reader geometry and optional expanded navigation. */
+.edge,.zoom-tools .icon{display:grid;place-items:center;padding:0;line-height:0;flex:none}
+.edge{width:36px;height:36px;border-radius:7px}
+.edge svg,.tools .zoom-tools .icon svg{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.zoom-tools .icon{width:30px;height:30px}
+#outline #toc .toc-toggle{display:grid;place-items:center;padding:0}
+#outline #toc .toc-toggle svg{display:block}
+.inline-find,#searchForm.inline-find{display:flex;align-items:center;gap:4px;padding:3px;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin:3px 0 8px}
+.inline-find:focus-within{border-color:var(--accent)}
+.inline-find .searchbox,#searchForm.inline-find .searchbox{flex:1;min-width:0;width:0;margin:0;padding:7px 8px;background:transparent;border:1px solid transparent!important;outline:none!important}
+.inline-find .searchbox:focus-visible,#searchForm.inline-find .searchbox:focus-visible{border-color:transparent!important}
+.inline-find button,#searchForm.inline-find button{flex:none;padding:6px 10px;border:1px solid transparent;border-radius:5px;background:var(--hover);font-size:12px}
+.inline-find button:focus-visible{border-color:var(--accent)!important}
+.reader-nav{position:fixed;z-index:11;left:50%;bottom:8px;transform:translateX(-50%);width:min(460px,calc(100vw - 42px));display:flex;flex-direction:column;align-items:center;gap:5px;padding:9px 12px 4px;background:var(--bg);color:var(--sub);font-size:12px;border-radius:8px}
+.reader-nav-head{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0}
+.reader-nav-head #menuChapter{display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-align:left;padding:3px 4px;border:1px solid transparent;border-radius:4px;color:var(--fg)}
+.reader-nav-head #menuChapterTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reader-nav-head #menuRemaining{white-space:nowrap;font-size:11px}
+.reader-nav #menuPosition{border:1px solid transparent;border-radius:4px;padding:2px 6px;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.reader-nav input[type=range]{appearance:none;-webkit-appearance:none;display:block;width:100%;height:18px;margin:0;padding:0;border:1px solid transparent;border-radius:5px;background:transparent;cursor:pointer;--pct:0%}
+.reader-nav input[type=range]::-webkit-slider-runnable-track{height:4px;background:linear-gradient(to right,var(--accent) 0%,var(--accent) var(--pct),var(--track) var(--pct),var(--track) 100%);border-radius:10px}
+.reader-nav input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;height:10px;width:10px;border-radius:50%;background:var(--accent);border:0;margin-top:-3px}
+.reader-nav input[type=range]::-moz-range-track{height:4px;background:var(--track);border-radius:10px}
+.reader-nav input[type=range]::-moz-range-progress{height:4px;background:var(--accent);border-radius:10px}
+.reader-nav input[type=range]::-moz-range-thumb{height:10px;width:10px;border-radius:50%;border:0;background:var(--accent)}
+.show-controls .bottom{background:transparent}
+.show-controls .bottom #chapter,.show-controls .bottom #position{visibility:hidden}
+.show-controls .progress{visibility:hidden}
+.show-controls #saved{position:fixed;bottom:90px;left:20px;max-width:min(400px,90vw);background:var(--bg);color:var(--fg);padding:4px 8px;z-index:12}
+html[data-panel-side=left] .popup{left:18px;right:auto}
+html[data-panel-side=right] .popup{right:18px;left:auto}
+html[data-panel-side=left] .annotation-editor{margin:auto auto auto 18px}
+html[data-panel-side=right] .annotation-editor{margin:auto 18px auto auto}
+@media(max-width:650px){.edge{width:30px;height:30px}.zoom-tools .icon{width:27px;height:27px}.reader-nav{width:min(460px,calc(100vw - 20px))}.reader-nav-head{gap:7px}}
