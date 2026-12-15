@@ -93,14 +93,16 @@ export function attachRegions({stage,identity,post,openPanel,closePanel,go,statu
 }
 
 
-// The parent is a trusted same-origin Libra workspace; standalone readers stay unchanged.
+// Internal same-origin reader shell; no visible transition to a separate workspace.
 export function inWorkspace(){return window.parent!==window&&new URL(location.href).searchParams.get('workspace')==='1'}
 export function workspaceVisible(){if(!inWorkspace())return true;try{return window.parent.libraWorkspaceVisible(window)===true}catch{return false}}
 export function workspaceNavigate(rel){if(!inWorkspace())return false;try{return window.parent.libraWorkspaceNavigate(window,rel)===true}catch{return false}}
-export function connectWorkspace(prepare){
+export function workspaceMenu(value){if(inWorkspace())try{window.parent.libraWorkspaceMenu(window,value)}catch{}}
+export function connectWorkspace(prepare,setMenu){
  if(!inWorkspace())return;
  document.body.classList.add('in-workspace');
  window.libraReaderPrepareExit=prepare;
+ window.libraReaderSetMenu=setMenu;
  const focus=()=>{try{window.parent.libraWorkspaceFocus(window)}catch{}};
  window.addEventListener('focus',focus);document.addEventListener('pointerdown',focus,true)
 }

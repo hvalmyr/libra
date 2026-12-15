@@ -1,5 +1,5 @@
 import {annotations} from '/annotations.mjs';
-import {previewDialog,attachLoupe,inWorkspace,workspaceVisible,workspaceNavigate,connectWorkspace} from '/reader-extras.mjs';
+import {previewDialog,attachLoupe,inWorkspace,workspaceVisible,workspaceNavigate,workspaceMenu,connectWorkspace} from '/reader-extras.mjs';
 import {attachJumpHistory} from '/reader-history.mjs';
 import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 // Reflowable reader. Publication data is rendered as DOM text and allowlisted nodes.
@@ -119,7 +119,7 @@ function step(d){
  if(d>0&&current<info.chapters.length-1)openChapter(current+1,0);
  else if(d<0&&current>0)openChapter(current-1,1);
 }
-function showControls(v){controls=v;$('readerNav').hidden=!v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePanel();stage.focus({preventScroll:true})}$('hint').classList.add('fade')}
+function showControls(v,focusStage=true){controls=v;$('readerNav').hidden=!v;document.body.classList.toggle('show-controls',v);$('toolbar').classList.toggle('off',!v);$('toolbar').inert=!v;if(!v){closePanel();if(focusStage)stage.focus({preventScroll:true})}$('hint').classList.add('fade');workspaceMenu(v)}
 function closePanel(){panel='';$('panel').hidden=true;$('panelBody').replaceChildren();$('identity').setAttribute('aria-expanded','false')}
 function openPanel(name,title,left=false){
  if(panel===name){closePanel();return null}
@@ -169,10 +169,9 @@ async function prepareReaderExit(){
  return true
 }
 async function navigate(rel){if(!await prepareReaderExit())return;if(inWorkspace()){if(!workspaceNavigate(rel))$('saved').textContent='Не удалось открыть книгу в рабочем пространстве.';return}location.href=rel?readerUrl(rel):'/'}
-async function openWorkspace(){if(await prepareReaderExit())location.href='/workspace?path='+encodeURIComponent(path)}
 async function quick(){
  const p=openPanel('quick','Быстрый доступ',true);if(!p)return;$('identity').setAttribute('aria-expanded','true');
- const q=element('input','','searchbox');q.type='search';q.placeholder='Название или автор';q.setAttribute('aria-label','Найти книгу');const list=element('div','','quick-list');if(!inWorkspace())p.append(button('Вкладки и две книги',openWorkspace,'outline-tool'));p.append(q,list);q.focus();
+ const q=element('input','','searchbox');q.type='search';q.placeholder='Название или автор';q.setAttribute('aria-label','Найти книгу');const list=element('div','','quick-list');p.append(q,list);q.focus();
  try{const r=await fetch('/reader/catalog');if(!r.ok)throw Error('Каталог недоступен');const books=await r.json();if(panel!=='quick'||!p.contains(q))return;
  function draw(){list.replaceChildren();const words=q.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
  const found=words.length?books.filter(b=>words.every(w=>(b.title+' '+b.author).toLocaleLowerCase().includes(w))).slice(0,50):books.filter(b=>b.page||Number.isInteger(b.chapter)||b.path===path).slice(0,8);
@@ -228,5 +227,5 @@ const readingStats=attachReadingStats({
  reading:()=>ready&&workspaceVisible()&&!jumpHistory.busy&&!restoring&&!controls&&!$('message').textContent&&!document.querySelector('.annotation-menu:not([hidden])')
 });
 $('readingStats').onclick=()=>{if(!ready)return;const p=openPanel('reading-stats','Статистика чтения');if(p)showReadingStats(p,readingStats,Math.round(progress())+'% · раздел '+(current+1)+' из '+info.chapters.length,{book:1-progress()/100,chapter:info.chapters[current].weight*(1-offset())/total})};
-connectWorkspace(prepareReaderExit);
+connectWorkspace(prepareReaderExit,v=>{if(controls!==v)showControls(v,false)});
 applyStyle();setTimeout(()=>$('hint').classList.add('fade'),4500);init();

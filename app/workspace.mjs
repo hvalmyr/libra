@@ -1,14 +1,40 @@
-// Separate opt-in workspace: retain live reader instances, no duplicated book tabs.
+// The ordinary reader shell retains distinct live book tabs and shares menu visibility.
 const $=id=>document.getElementById(id);
 const tabs=$('workspaceTabs'),panes=$('workspacePanes'),picker=$('workspacePicker'),results=$('workspaceResults'),query=$('workspaceQuery');
 const maxTabs=4,books=new Map(),opened=new Map();
-let primary=null,secondary=null,active=null,busy=false,pickMode='open';
+let primary=null,secondary=null,active=null,busy=false,pickMode='open',menuOpen=false,syncingMenu=false;
+const initialURL=new URL(location.href);let initialPending=true;
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
 const button=(text,fn,cls='')=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n};
 function status(message=''){$('workspaceStatus').hidden=!message;$('workspaceStatus').textContent=message}
 function syncTheme(){try{const theme=localStorage.getItem('libra-reader-theme');if(['white','light','dark','black'].includes(theme))document.documentElement.dataset.theme=theme}catch{}}
 syncTheme();window.addEventListener('storage',syncTheme);
-function readerURL(path){return (/\.(epub|fb2|fb2\.zip)$/i.test(path)?'/ebook':'/reader')+'?path='+encodeURIComponent(path)+'&workspace=1'}
+function readerURL(path,initial=false){
+ const u=new URL(/\.(epub|fb2|fb2\.zip)$/i.test(path)?'/ebook':'/reader',location.origin);u.searchParams.set('path',path);u.searchParams.set('workspace','1');
+ if(initial)for(const key of ['at','offset','annotation'])if(initialURL.searchParams.has(key))u.searchParams.set(key,initialURL.searchParams.get(key));
+ return u.pathname+u.search
+}
+function updateBar(){
+ $('workspaceBar').hidden=opened.size>0&&!menuOpen;
+}
+function syncMenu(){
+ if(syncingMenu)return;syncingMenu=true;
+ try{
+  updateBar();
+  for(const record of opened.values()){
+   if(!visible(record.path))continue;
+   try{record.frame.contentWindow.libraReaderSetMenu?.(menuOpen)}catch{}
+  }
+ }finally{syncingMenu=false}
+}
+function updateAddress(){
+ if(!active)return;
+ const record=opened.get(active);if(!record)return;
+ document.title=record.title+' · Либра.';
+ // Keep deep-link parameters for the original tab; switching does not navigate.
+ const u=new URL(record.url,location.origin);u.searchParams.delete('workspace');
+ if(location.pathname!==u.pathname||location.search!==u.search)history.replaceState(null,'',u.pathname+u.search)
+}
 function visible(path){return path===primary||path===secondary}
 function notify(record){
  record.frame.hidden=!visible(record.path);
@@ -25,7 +51,7 @@ function draw(){
  }
  panes.classList.toggle('is-split',!!secondary);
  $('workspaceSplit').setAttribute('aria-pressed',String(!!secondary));$('workspaceSplit').textContent=secondary?'Одна книга':'Две книги';
- $('workspaceSplit').disabled=busy||!primary;$('workspaceAdd').disabled=busy;$('workspaceLibrary').disabled=busy
+ $('workspaceSplit').disabled=busy||!primary;$('workspaceAdd').disabled=busy;$('workspaceLibrary').disabled=busy;syncMenu();updateAddress()
 }
 function selectTab(path){
  if(busy||!opened.has(path))return;
@@ -37,9 +63,9 @@ function open(path,mode='open'){
  if(mode==='split'&&path===primary){status('Выбери другую книгу для второй панели.');return false}
  if(!opened.has(path)){
   if(opened.size>=maxTabs){status('Открыто 4 книги. Закрой одну из вкладок.');return false}
-  const book=books.get(path),frame=el('iframe');frame.title=book.title;frame.src=readerURL(path);frame.allowFullscreen=true;
-  const record={path,title:book.title,frame};opened.set(path,record);
-  frame.addEventListener('load',()=>{if(opened.get(path)===record)notify(record)});panes.append(frame)
+  const book=books.get(path),frame=el('iframe'),url=readerURL(path,initialPending&&path===initialURL.searchParams.get('path'));initialPending=false;frame.title=book.title;frame.src=url;frame.allowFullscreen=true;
+  const record={path,title:book.title,frame,url};opened.set(path,record);
+  frame.addEventListener('load',()=>{if(opened.get(path)===record){notify(record);syncMenu()}});panes.append(frame)
  }
  if(mode==='split'){secondary=path;active=path}
  else if(!primary){primary=active=path}
@@ -48,6 +74,7 @@ function open(path,mode='open'){
 }
 function sourceRecord(source){return [...opened.values()].find(record=>record.frame.contentWindow===source)}
 window.libraWorkspaceVisible=source=>{const r=sourceRecord(source);return !!r&&visible(r.path)&&!busy};
+window.libraWorkspaceMenu=(source,value)=>{const r=sourceRecord(source);if(syncingMenu||!r||!visible(r.path)||typeof value!=='boolean')return;menuOpen=value;syncMenu()};
 window.libraWorkspaceFocus=source=>{const r=sourceRecord(source);if(r&&visible(r.path)&&active!==r.path){active=r.path;draw()}};
 window.libraWorkspaceNavigate=(source,path)=>{
  const r=sourceRecord(source);if(!r||!visible(r.path)||busy)return false;
@@ -86,7 +113,7 @@ function drawPicker(){
  for(const b of found){const n=button('',()=>{if(open(b.path,pickMode))picker.close()},'workspace-book');n.dataset.path=b.path;n.append(el('strong',b.title),el('small',b.author||b.path));results.append(n)}
  if(!found.length)results.append(el('p','Ничего не найдено.','empty'))
 }
-function choose(mode){if(busy)return;pickMode=mode;$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
+function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
 $('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};
 $('workspaceLibrary').onclick=leave;$('workspacePickerClose').onclick=()=>picker.close();query.oninput=drawPicker;
 async function init(){
@@ -99,6 +126,6 @@ async function init(){
    const state=await fetch(route+'?path='+encodeURIComponent(initial));if(state.ok){const data=await state.json();books.set(initial,{path:initial,title:data.title,author:data.author||''})}
   }
   if(initial&&open(initial))return;draw();choose('open')
- }catch(e){status(e.message)}
+ }catch(e){menuOpen=true;updateBar();status(e.message)}
 }
 draw();init();

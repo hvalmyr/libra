@@ -465,7 +465,7 @@ assert.equal(textToLatex('a₁₂').latex,'a_{12}');
 assert(textToLatex('√x/y').warnings.length>=2);
 const t=ankiTSV([{front:'A\tB "C"',back:'Line 1\nLine 2'}]);
 assert(t.startsWith('#separator:Tab\n#html:false\n#columns:Front\tBack\n'));
-assert(t.endsWith('"A\tB ""C"""\t"Line 1\nLine 2"\n'));
+assert(t.endsWith('"A\tB '+String.fromCharCode(34,34)+'C'+String.fromCharCode(34,34,34)+'\t"Line 1\nLine 2"\n'));
 """
         subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)
 

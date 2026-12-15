@@ -685,7 +685,8 @@ def ebook_get(self):
         if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
         reader_file(rel,ebook=True)
         framed=parse_qs(u.query).get('workspace')==['1'] and self.headers.get('Sec-Fetch-Site')=='same-origin'
-        self.reply(200,(APP/'ebook.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace("frame-ancestors 'none'","frame-ancestors 'self'") if framed else READER_CSP,framed=framed)
+        if framed:self.reply(200,(APP/'ebook.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace("frame-ancestors 'none'","frame-ancestors 'self'"),framed=True)
+        else:self.reply(200,(APP/'workspace.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace('frame-src chrome-extension: moz-extension:',"frame-src 'self'"))
     except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
     return True
 
@@ -900,7 +901,9 @@ def reader_get(self,head=False):
         try:reader_file(rel)
         except (ValueError,OSError):self.reply(404,{'error':'PDF не найден'});return True
         framed=parse_qs(u.query).get('workspace')==['1'] and self.headers.get('Sec-Fetch-Site')=='same-origin'
-        self.reply(200,(APP/'reader.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace("frame-ancestors 'none'","frame-ancestors 'self'") if framed else READER_CSP,framed=framed);return True
+        if framed:self.reply(200,(APP/'reader.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace("frame-ancestors 'none'","frame-ancestors 'self'"),framed=True)
+        else:self.reply(200,(APP/'workspace.html').read_bytes(),'text/html; charset=utf-8',csp=READER_CSP.replace('frame-src chrome-extension: moz-extension:',"frame-src 'self'"))
+        return True
     if path in ('/reader.css','/reader.mjs'):
         self.reply(200,(APP/path[1:]).read_bytes(),'text/css' if path.endswith('.css') else 'text/javascript');return True
     root=APP/'pdfjs'; p=root/unquote(path[len('/pdfjs/'):]); allowed={'build','web','cmaps','standard_fonts','wasm','iccs','image_decoders'}

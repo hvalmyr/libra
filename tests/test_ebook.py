@@ -100,8 +100,11 @@ try:
     path='Books/book.fb2'
     q='/ebook/state?path=Books%2Fbook.fb2'
     with request('/ebook?path=Books%2Fbook.fb2') as r:
-        assert 'Либра.'.encode() in r.read()
-        assert "script-src 'self'" in r.headers['Content-Security-Policy']
+        html=r.read()
+        assert 'Либра.'.encode() in html and b'workspaceTabs' in html
+        assert "script-src 'self'" in r.headers['Content-Security-Policy'] and r.headers['X-Frame-Options']=='DENY'
+    with opener.open(urllib.request.Request(url+'/ebook?path=Books%2Fbook.fb2&workspace=1',headers={'Sec-Fetch-Site':'same-origin'})) as r:
+        assert b'id="text"' in r.read() and r.headers['X-Frame-Options']=='SAMEORIGIN'
     with request(q) as r:b=json.load(r)
     assert b['title']=='Тестовая книга' and len(b['chapters'])==2 and b['tracked']
     import time

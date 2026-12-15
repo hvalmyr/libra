@@ -70,15 +70,25 @@ http.serve_forever()`],{env,cwd:app});
  const target=await waitFor(async()=>{const r=await fetch('http://127.0.0.1:'+debug+'/json/list');return (await r.json()).find(t=>t.type==='page')},'page target');
  ws=new WebSocket(target.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- let seq=0;const inflight=new Map(),errors=[];
+ let seq=0;const inflight=new Map(),errors=[],contexts=new Map();let shellAssertions=false;
  ws.addEventListener('message',e=>{
    const m=JSON.parse(e.data);if(m.id){const p=inflight.get(m.id);if(p){inflight.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}
+   if(m.method==='Runtime.executionContextCreated'&&m.params.context.auxData?.isDefault)contexts.set(m.params.context.auxData.frameId,m.params.context.id);
+   if(m.method==='Runtime.executionContextDestroyed')for(const [id,value] of contexts)if(value===m.params.executionContextId)contexts.delete(id);
+   if(m.method==='Runtime.executionContextsCleared')contexts.clear();
    if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);
  });
  function cdp(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;inflight.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
  await cdp('Runtime.enable');await cdp('Page.enable');await cdp('Page.bringToFront');await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});
  async function evaluate(expression){
-   const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+   const tree=(await cdp('Page.getFrameTree')).frameTree;
+   let contextId;
+   if(!shellAssertions&&/^\/(?:reader|ebook)$/.test(new URL(tree.frame.url).pathname)){
+    const child=tree.childFrames?.find(f=>new URL(f.frame.url).searchParams.get('workspace')==='1');
+    if(!child||!contexts.has(child.frame.id))throw Error('Reader frame not ready');
+    contextId=contexts.get(child.frame.id);
+   }
+   const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,...(contextId===undefined?{}:{contextId})});
    if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);
    return r.result.value;
  }
@@ -507,8 +517,14 @@ http.serve_forever()`],{env,cwd:app});
  await section('Планы');
  await evaluate("[...document.querySelectorAll('.planner-top button')].find(x=>x.textContent==='Статистика').click()");
  await expect("document.querySelector('.study-metric .study-number').textContent==='1 ч 15 мин' && document.querySelector('[aria-label=\"Фактические минуты\"]').value==='75'",'study time persisted');
- await go('/workspace?path=Books%2Flong.fb2');
- await expect("document.querySelector('#workspacePanes iframe')?.contentDocument?.querySelector('#text p')",'workspace first ebook');
+ shellAssertions=true;
+ await go('/ebook?path=Books%2Flong.fb2&at=0');
+ await expect("location.pathname==='/ebook' && document.querySelector('#workspacePanes iframe')?.contentDocument?.querySelector('#text p')",'ordinary reader has tabs');
+ await expect("document.querySelector('#workspaceBar').hidden && document.querySelector('#workspacePanes iframe').contentDocument.getElementById('readerNav').hidden",'clean reading hides tabs');
+ const before=await evaluate("document.querySelector('#workspacePanes iframe').getBoundingClientRect().height");
+ await evaluate("(()=>{const w=document.querySelector('#workspacePanes iframe').contentWindow,s=w.document.getElementById('stage');s.dispatchEvent(new w.PointerEvent('pointerdown',{clientX:400,clientY:300}));s.dispatchEvent(new w.MouseEvent('click',{button:0,clientX:400,clientY:300,bubbles:true}))})()");
+ await expect("!document.querySelector('#workspaceBar').hidden && document.querySelectorAll('#workspaceTabs [role=tab]').length===1",'tabs in normal reading menu');
+ assert.equal(await evaluate("document.querySelector('#workspacePanes iframe').getBoundingClientRect().height"),before,'menu does not resize reader');
  await click('workspaceSplit');
  await expect("document.querySelector('#workspacePicker[open] [data-path=\"Books/sample.pdf\"]')",'workspace second book picker');
  await evaluate("document.querySelector('#workspacePicker [data-path=\"Books/sample.pdf\"]').click()");
@@ -516,7 +532,7 @@ http.serve_forever()`],{env,cwd:app});
  await click('workspaceSplit');
  await expect("[...document.querySelectorAll('#workspacePanes iframe')].filter(f=>!f.hidden).length===1 && document.querySelectorAll('#workspaceTabs [role=tab]').length===2",'switch to one visible pane retains second tab');
  await evaluate("[...document.querySelectorAll('#workspaceTabs [role=tab]')][1].click()");
- await expect("[...document.querySelectorAll('#workspacePanes iframe')].find(f=>!f.hidden)?.contentDocument?.querySelector('.pdf-page canvas')",'switch retained PDF tab');
+ await expect("location.pathname==='/reader' && [...document.querySelectorAll('#workspacePanes iframe')].find(f=>!f.hidden)?.contentDocument?.querySelector('.pdf-page canvas') && !document.querySelector('#workspaceBar').hidden",'switch retained PDF tab without separate workspace');
  await expect("[...document.querySelectorAll('#workspacePanes iframe')].find(f=>f.hidden)?.contentDocument?.querySelector('#text p')",'hidden ebook retained');
  await evaluate("[...document.querySelectorAll('.workspace-tab-close')][1].click()");
  await expect("document.querySelectorAll('#workspacePanes iframe').length===1",'close PDF with save');
