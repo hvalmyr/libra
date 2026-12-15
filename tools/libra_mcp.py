@@ -36,7 +36,7 @@ def atomic_draft(value):
         raise ValueError("Draft directory must be private")
     ident=uuid.uuid4().hex
     path=draft_path(ident)
-    with path.open("x",encoding="utf-8",opener=lambda p,f:os.open(p,f,0o600)) as out:
+    with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w",encoding="utf-8") as out:
         json.dump(value,out,ensure_ascii=False,indent=2)
     return ident
 
