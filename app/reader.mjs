@@ -208,7 +208,7 @@ function contentsEntries(tokens){
  for(const row of rows)for(const t of row.parts){
   const standalone=printedPage(t.text),tail=t.text.match(/^(.+?)(?:\.{2,}|\s+)([1-9]\d{0,5}|[IVXLCDMivxlcdm]+)$/u);
   if(standalone)candidates.push({row,t,label:standalone.label,right:t.right,x:t.x,combined:false});
-  else if(tail&&printedPage(tail[2])&&/\p{L}/u.test(tail[1])){
+  else if(tail&&printedPage(tail[2])&&/\p{L}/u.test(tail[1])&&(!/^(?:часть|part|book|том|глава|chapter|раздел|section)\s*$/iu.test(tail[1].trim()))&&( /\.{2,}|\s{2,}/.test(t.text)||/^\d+$/.test(tail[2]))){
    const x=t.right-(t.right-t.x)*tail[2].length/Math.max(1,t.text.length);
    candidates.push({row,t,label:printedPage(tail[2]).label,right:t.right,x,combined:true,title:tail[1].replace(/[.\s…]+$/u,'').trim()});
   }
@@ -274,9 +274,12 @@ function displayGeneratedOutline(message=''){
  if(generatedEntries===null)head.append(outlineButton('Создать вручную',()=>editGeneratedOutline()));
  if(generatedEntries!==null){head.append(outlineButton('Редактировать',()=>editGeneratedOutline()),outlineButton('Удалить',async()=>{if(!confirm('Удалить созданное оглавление?'))return;try{await outlineRequest('remove');generatedEntries=null;displayGeneratedOutline()}catch(e){statusText(e.message)}}))}
  list.append(head);
- for(const item of generatedEntries||[]){
-  const node=el('div','','toc-node'),line=el('div','','toc-line'),b=el('button','','toc-link'),num=el('span',String(item.page),'toc-number');
-  b.style.paddingLeft=(6+Math.min(3,item.level||0)*13)+'px';if(item.printed){num.textContent=item.printed;b.title='Страница PDF '+item.page}b.append(el('span',item.title,'toc-label'),num);b.onclick=()=>{render(item.page,readingAction());closeOutline()};line.append(b);node.append(line);list.append(node);tocEntries.push({item,node,b,num,page:item.page});chapters.push(item)
+ const entries=generatedEntries||[],stack=[];
+ for(let i=0;i<entries.length;i++){
+  const item=entries[i],level=item.level||0;while(stack.length&&stack.at(-1).level>=level)stack.pop();
+  const parent=stack.at(-1)?.children||list,node=el('div','','toc-node'),line=el('div','','toc-line'),b=el('button','','toc-link'),num=el('span',String(item.page),'toc-number'),children=el('div','','toc-children');
+  if(i+1<entries.length&&(entries[i+1].level||0)>level){const toggle=el('button','','toc-toggle');toggle.innerHTML=icon('down');toggle.setAttribute('aria-expanded','true');toggle.setAttribute('aria-label','Подразделы: '+item.title);toggle.onclick=()=>{children.hidden=!children.hidden;toggle.setAttribute('aria-expanded',String(!children.hidden));toggle.innerHTML=icon(children.hidden?'right':'down')};line.append(toggle);stack.push({level,children})}else line.append(el('span','','toc-spacer'));
+  if(item.printed){num.textContent=item.printed;b.title='Страница PDF '+item.page}b.append(el('span',item.title,'toc-label'),num);b.onclick=()=>{render(item.page,readingAction());closeOutline()};line.append(b);node.append(line,children);parent.append(node);tocEntries.push({item,node,b,num,page:item.page});chapters.push(item)
  }updateChapter(current);highlightToc(current)
 }
 async function generateOutline(useOCR){
@@ -320,23 +323,24 @@ function editGeneratedOutline(preview=null,message=''){
 
 function showContentsSetup(){
  if(outlineBusy)return;const list=$('toc');list.replaceChildren();
- const box=el('div','','generated-outline-tools'),range=el('input'),ocr=el('input'),feedback=el('p','','empty'),method=el('select');
+ const box=el('div','','generated-outline-tools'),range=el('input'),ocr=el('input'),force=el('input'),feedback=el('p','','empty'),method=el('select');
  for(const [value,text] of [['pages','Распознать страницы оглавления'],['auto','Найти заголовки во всём документе'],['manual','Создать вручную']]){const o=el('option',text);o.value=value;method.append(o)}method.setAttribute('aria-label','Способ генерации');
  range.value=[...markedContents].sort((a,b)=>a-b).join(', ')||String(current);range.placeholder='18-19, 21';range.setAttribute('aria-label','Страницы оглавления PDF');
  const fields=el('div','','generated-outline-tools');fields.append(el('label','Номера страниц PDF (не печатные номера)'),range);
  const mark=outlineButton('Добавить текущую страницу ('+current+')',()=>{try{const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set([...pages,current]);range.value=[...markedContents].sort((a,b)=>a-b).join(', ');feedback.textContent=''}catch(e){feedback.textContent=e.message}});
  fields.append(mark);ocr.type='checkbox';ocr.checked=true;const label=el('label','');label.append(ocr,document.createTextNode(' Использовать OCR, если текст не распознан'));
+ force.type='checkbox';const forceLabel=el('label','');forceLabel.append(force,document.createTextNode(' Использовать OCR вместо текстового слоя'));fields.append(forceLabel);
  box.append(method,fields,label,outlineButton('Распознать и проверить',()=>{
-  try{if(method.value==='manual'){editGeneratedOutline([]);return}if(method.value==='auto'){generateOutline(ocr.checked);return}const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set(pages);recognizeContentsPages(pages,ocr.checked)}catch(e){feedback.textContent=e.message}
+  try{if(method.value==='manual'){editGeneratedOutline([]);return}if(method.value==='auto'){generateOutline(ocr.checked);return}const pages=parseContentsPages(range.value,doc.numPages);markedContents=new Set(pages);recognizeContentsPages(pages,ocr.checked||force.checked,force.checked)}catch(e){feedback.textContent=e.message}
  }),outlineButton('Отмена',()=>displayGeneratedOutline()),feedback);
  method.onchange=()=>{fields.hidden=method.value!=='pages';label.hidden=method.value==='manual'};list.append(box);
 }
-async function recognizeContentsPages(pages,useOCR){
+async function recognizeContentsPages(pages,useOCR,forceOCR=false){
  if(outlineBusy)return;outlineBusy=true;const run=++outlineRun,list=$('toc'),status=el('p','Подготовка…','empty');list.replaceChildren(status,outlineButton('Остановить',()=>{outlineRun++}));const all=[];let failed=0,recognized=0;
  try{
   for(const n of pages){if(run!==outlineRun)break;
    try{const p=await doc.getPage(n);let entries=[];
-    try{const content=await p.getTextContent();entries=contentsEntries(contentsPageTokens(content.items||[],p.getViewport({scale:1})))}catch{}
+    if(!forceOCR)try{const content=await p.getTextContent();entries=contentsEntries(contentsPageTokens(content.items||[],p.getViewport({scale:1})))}catch{}
     // A corrupt text layer can be worse than an empty one: retry with OCR when no rows were found.
     if(!entries.length){
      let r=await post('/api/ocr-page',{path,page:n,action:'cached'});

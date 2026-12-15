@@ -184,12 +184,12 @@ const rows=[
  t('XVIII',.05,.08,.95),t('XIX',.91,.94,.95)
 ];
 const r=contentsEntries(rows);
-assert.deepEqual(r.map(e=>[e.title,e.printed]),[['Предисловие','V'],['Часть I',''],['Глава I: Длинный заголовок','34'],['Диалог','43'],['Часть II',''],['Глава X','272'],['Глава XI','318']]);
+assert.deepEqual(JSON.parse(JSON.stringify(r.map(e=>[e.title,e.printed]))),[['Предисловие','V'],['Часть I',''],['Глава I: Длинный заголовок','34'],['Диалог','43'],['Часть II',''],['Глава X','272'],['Глава XI','318']]);
 assert.equal(printedPage('XXVII').n,27);assert.equal(printedPage('IIII'),null);
 assert.equal(mapPrintedPage('V',null,40,2,800),6);assert.equal(mapPrintedPage('34',null,40,2,800),73);
 assert.equal(mapPrintedPage('1',null,null,null,800),null);
 assert.equal(mapPrintedPage('I',['I','1'],null,null,2),1);
-assert.deepEqual(parseContentsPages('18-19, 21',100),[18,19,21]);assert.throws(()=>parseContentsPages('1-41',100));
+assert.deepEqual(Array.from(parseContentsPages('18-19, 21',100)),[18,19,21]);assert.throws(()=>parseContentsPages('1-41',100));
 `,{assert});
 """
         subprocess.run(['node','-e',code],cwd=ROOT,check=True)

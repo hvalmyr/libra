@@ -39,7 +39,8 @@ try{
 export const GlobalWorkerOptions={};
 export class TextLayer{constructor(opts){this.container=opts.container}async render(){this.container.textContent='Selectable PDF fixture'}cancel(){}}
 const page={userUnit:1,getViewport({scale}){return {width:600*scale,height:800*scale,convertToViewportRectangle:r=>r.map(x=>x*scale)}},getAnnotations:async()=>[{subtype:'Link',dest:[2,{name:'Fit'}],rect:[40,40,120,60]}],streamTextContent(){return {}},render({canvas}){const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,canvas.width,canvas.height);return {promise:Promise.resolve(),cancel(){}}}};
-const doc={numPages:12,getPage:async n=>({...page,getTextContent:async()=>({items:[{str:n===1?'Chapter 1 Introduction':n===7?'Chapter 2 Results':'Regular body line',transform:[1,0,0,n===1||n===7?20:11,20,700],width:200,hasEOL:true},{str:'This is a body sentence with enough text to establish the normal size.',transform:[1,0,0,11,20,650],width:400,hasEOL:true}]})}),getOutline:async()=>[]};
+const contentsItem=(str,x,y,width)=>({str,transform:[1,0,0,11,x,y],width,hasEOL:true});
+const doc={numPages:12,getPage:async n=>({...page,getTextContent:async()=>({items:n===2?[contentsItem('Opening remarks',30,700,110),contentsItem('II',540,700,10),contentsItem('Main topic',30,675,80),contentsItem('3',540,675,10)]:[{str:n===1?'Chapter 1 Introduction':n===7?'Chapter 2 Results':'Regular body line',transform:[1,0,0,n===1||n===7?20:11,20,700],width:200,hasEOL:true},{str:'This is a body sentence with enough text to establish the normal size.',transform:[1,0,0,11,20,650],width:400,hasEOL:true}]})}),getOutline:async()=>[],getPageLabels:async()=>null};
 export function getDocument(){return {promise:Promise.resolve(doc)}}
 `);
  const env={...process.env,PYTHONPATH:app,XDG_STATE_HOME:path.join(tmp,'state'),XDG_CONFIG_HOME:path.join(tmp,'config'),LIBRA_TEST_ROOT:library,LIBRA_TEST_PORT:path.join(tmp,'port')};
@@ -202,6 +203,13 @@ http.serve_forever()`],{env,cwd:app});
  await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Редактировать').click()");
  await evaluate("document.querySelector('.generated-outline-row input').value='Edited chapter';[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сохранить').click()");
  await expect("document.querySelector('#toc .toc-label')?.textContent==='Edited chapter'",'editable generated outline');
+ await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сгенерировать заново').click()");
+ await evaluate("document.querySelector('[aria-label=\"Страницы оглавления PDF\"]').value='2';[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Распознать и проверить').click()");
+ await expect("document.querySelector('[aria-label=\"Страница PDF для печатной 1\"]')!==null",'printed contents page mapping');
+ await evaluate("document.querySelector('[aria-label=\"Страница PDF для печатной 1\"]').value='4';document.querySelector('[aria-label=\"Страница PDF для печатной I\"]').value='1';[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Проверить разделы').click()");
+ await expect("[...document.querySelectorAll('.generated-outline-row')].map(r=>r.children[1].value).join(',')==='2,6'",'roman and arabic mapping');
+ await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сохранить').click()");
+ await expect("[...document.querySelectorAll('#toc .toc-number')].map(e=>e.textContent).join(',')==='II,3'",'printed numbers preserved');
  await click('closeOutline');
  await show();
  await expect("document.body.dataset.annotationsReady==='true' && CSS.highlights.has('libra-quote-yellow')",'PDF annotation loaded');
