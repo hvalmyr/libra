@@ -35,3 +35,13 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 
 .toolbar .brand{border:1px solid transparent;padding:4px 6px}.toolbar .brand strong{display:block!important;white-space:nowrap}.icon,.choice button,.result,.toc-link,.toc-toggle,.searchbox,.popup select,.edge{border:1px solid transparent}.reader:focus-visible{border-color:transparent!important}.popup .searchbox:focus-visible{outline:none!important;border:1px solid var(--accent)!important}.popup .searchbox::placeholder{color:var(--sub);opacity:1}.popup .searchbox{border:1px solid var(--line)}.popup>.searchbox{width:calc(100% - 28px)}.popup{padding:0;overflow-x:hidden}.popup .pophead{position:sticky;top:0;z-index:4;background:var(--panel);padding:10px 14px;margin:0;flex:none}.popup>.pophead+*{margin-top:0}.popup>:not(.pophead){margin-left:14px;margin-right:14px}.popup>:last-child:not(.pophead){margin-bottom:12px}.popup .choice button[aria-pressed=true]{background:var(--hover);color:var(--fg);border-color:var(--line)}.popup .option{gap:12px}.popup .select-button{background:var(--bg);color:var(--fg)}
 #outline:not([hidden]){display:flex;flex-direction:column;overflow:hidden;scrollbar-gutter:auto}#outline .pophead{position:relative;top:auto}#outline>#toc,#outline>#marks,#outline>#search{overflow:auto;overflow-x:hidden;min-height:0;margin:0;padding:0 12px 12px;scrollbar-gutter:stable}#outline .toc-link{padding:6px 6px}#outline #toc .toc-line{min-width:0}#outline .toc-number{margin-left:auto}#outline .toc-spacer{width:0!important;flex-basis:0!important}#outline .toc-node:has(>.toc-line>.toc-spacer)>.toc-line{padding-left:0}#outline .toc-children{margin-left:12px}#outline .toc-link[aria-current=location]{background:var(--hover)}
+
+.progress span{transition:width .14s linear}
+.tools .marks-list{width:20px;margin-left:-4px}
+.marks-list svg{width:12px;height:12px}
+#marksToggle[aria-pressed=true]{color:var(--accent)}
+#marksToggle:disabled{opacity:1}
+.status-option{display:flex;align-items:center;gap:8px}
+.status-option svg{width:19px;height:19px;flex:none}
+.status-option[aria-checked=true]::after{margin-left:auto}
+@media(prefers-reduced-motion:reduce){.progress span{transition:none}}

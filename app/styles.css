@@ -34,3 +34,31 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 .iconbtn,.navbutton,.tab,.branch-folder-link{border:1px solid transparent}.brand{min-height:32px}.brand strong{font:500 26px Georgia,serif}.sidebar-hidden .brand>div{display:block}.sidebar-hidden .brand strong{font-size:0}.sidebar-hidden .brand strong::after{content:'Л.';font-size:18px}.folder-actions{display:inline-flex;gap:2px;align-items:center;flex:none}.folder-actions .iconbtn{min-width:26px;min-height:26px;padding:4px}.folder-actions svg{width:15px;height:15px}.branch>summary{gap:7px}.branch-count{margin-left:auto}.actions .iconbtn{width:28px;min-width:28px;min-height:28px;padding:4px}.actions{gap:1px}.actions .on svg{fill:none}.actions .on svg path{fill:currentColor}.actions .card-status.on{color:var(--green)}
 .tablehead,.tablerow{grid-template-columns:minmax(0,2.4fr) minmax(0,1.1fr) minmax(0,1.25fr) minmax(65px,.6fr) 148px}.detail-position{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted)}.detail-position strong{font-size:14px;color:var(--text);font-variant-numeric:tabular-nums;font-weight:500}.fields textarea{resize:vertical}.gridview{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}.gridview .actions{justify-content:space-between}.item .info{min-width:0}.detail-cover-row{align-items:flex-start}
 @media(max-width:850px){.tablehead,.tablerow{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 148px}}@media(max-width:650px){.tablehead,.tablerow{grid-template-columns:minmax(0,1fr) 148px}.item:not(.tablerow),.dashrow{flex-wrap:wrap}.item:not(.tablerow) .actions,.dashrow .actions{margin-left:auto}.sidebar .brand>div{display:block}.sidebar .brand strong{font-size:0}.sidebar .brand strong::after{content:'Л.';font-size:18px}.sidebar.open .brand strong{font-size:26px}.sidebar.open .brand strong::after{content:none}.folder-actions{gap:0}.folder-actions .iconbtn{min-width:24px;padding:3px}}
+
+/* Consistent icon geometry and one sidebar control area. */
+.sidefoot{display:grid;gap:4px}
+.sidefoot .navbutton{width:100%;min-height:34px}
+.iconbtn,.viewgroup button,.folder-actions button{display:inline-grid;place-items:center;box-sizing:border-box;padding:0;border:1px solid transparent;line-height:1}
+.viewgroup button{width:34px;height:34px}
+.viewgroup button[hidden]{display:none}
+.iconbtn>span,.viewgroup button>span,.branch>summary>span:first-child{display:grid!important;place-items:center;flex:none;line-height:0}
+.iconbtn svg,.viewgroup svg,.branch>summary svg{display:block;width:18px;height:18px;flex:none}
+.branch>summary{align-items:center}
+.branch>summary>span:first-child{width:20px;height:20px}
+.branch>summary::before{width:7px;height:7px;margin:0 3px;transform:translateX(-1px) rotate(45deg)}
+.branch[open]>summary::before{transform:translateY(-2px) rotate(135deg)}
+.clickable-card{cursor:pointer;min-width:0}
+.actions .iconbtn{width:30px;height:30px;min-width:30px;min-height:30px;padding:0;border-radius:6px;transition:background-color .15s,color .15s,transform .15s}
+.actions .iconbtn:hover{background:var(--active);color:var(--accent);transform:translateY(-1px)}
+.actions .iconbtn:active{transform:scale(.88)}
+.actions .favorite-action[aria-pressed=true]{color:var(--accent)}
+.actions .card-status svg,.actions .card-status.on svg,.actions .card-status.on svg path{fill:none}
+.actions .card-status svg [fill="currentColor"],.actions .card-status.on svg [fill="currentColor"]{fill:currentColor}
+.compact-menu button{display:flex;align-items:center;gap:8px}
+.compact-menu button>span{display:grid!important;place-items:center;width:18px;height:18px;flex:none}
+.compact-menu button svg{width:18px;height:18px}
+.progressrow{min-width:0;max-width:250px}
+.progressline span{transition:width .15s ease}
+.gridview .actions{gap:0;justify-content:space-between}
+@media(max-width:650px){.actions .iconbtn{width:28px;min-width:28px;height:28px;min-height:28px}}
+@media(prefers-reduced-motion:reduce){.actions .iconbtn,.progressline span{transition:none}.actions .iconbtn:hover,.actions .iconbtn:active{transform:none}}
