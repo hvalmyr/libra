@@ -1,3 +1,4 @@
+import {annotations} from '/annotations.mjs';
 // Reflowable reader. Publication data is rendered as DOM text and allowlisted nodes.
 const $=id=>document.getElementById(id),stage=$('stage'),article=$('text');
 const path=new URL(location.href).searchParams.get('path')||'';
@@ -69,7 +70,7 @@ function layoutChange(fn){const f=ready?offset():0;fn();applyStyle();try{localSt
 function changeSize(d){layoutChange(()=>{prefs.size=clamp(prefs.size+d,14,36)})}
 function openChapter(n,f=0,save=true){
  if(!info)return;n=clamp(Math.round(n),0,info.chapters.length-1);current=n;restoring=true;
- article.replaceChildren(node(info.chapters[n].tree));$('message').textContent='';ready=true;
+ article.dataset.annotationUnit=String(n);article.replaceChildren(node(info.chapters[n].tree));$('message').textContent='';ready=true;
  jumpOffset(f);update();if(save)requestAnimationFrame(()=>persist());
 }
 function step(d){
@@ -113,7 +114,7 @@ function statusMenu(){if(!ready||!info.tracked)return;const p=openPanel('status'
  statuses.forEach((s,i)=>{const b=button(s,()=>{persist(s);closePanel()},'status-option');b.insertAdjacentHTML('afterbegin',glyph(statusIcons[i]));b.setAttribute('aria-checked',String(info.status===s));p.append(b)});
 }
 function readerUrl(rel){return (/\.(epub|fb2|fb2\.zip)$/i.test(rel)?'/ebook':'/reader')+'?path='+encodeURIComponent(rel)}
-async function navigate(rel){clearTimeout(timer);if(ready)persist();await queue;if(markBusy){$('saved').textContent='Закладка ещё сохраняется.';return}if(saveError){$('saved').textContent='Не удалось сохранить позицию. Повторите попытку.';return}location.href=rel?readerUrl(rel):'/'}
+async function navigate(rel){if(annotationUI.blocked()){$('saved').textContent='Заверши сохранение заметки.';return}clearTimeout(timer);if(ready)persist();await queue;if(markBusy){$('saved').textContent='Закладка ещё сохраняется.';return}if(saveError){$('saved').textContent='Не удалось сохранить позицию. Повторите попытку.';return}location.href=rel?readerUrl(rel):'/'}
 async function quick(){
  const p=openPanel('quick','Быстрый доступ',true);if(!p)return;$('identity').setAttribute('aria-expanded','true');
  const q=element('input','','searchbox');q.type='search';q.placeholder='Название или автор';q.setAttribute('aria-label','Найти книгу');const list=element('div','','quick-list');p.append(q,list);q.focus();
@@ -132,7 +133,7 @@ function search(){if(!ready)return;const p=openPanel('search','Поиск по �
  if(!count)list.append(element('p','Ничего не найдено.'))};
 }
 $('library').onclick=()=>navigate(null);$('identity').onclick=quick;$('appearanceBtn').onclick=appearance;$('tocBtn').onclick=$('chapter').onclick=toc;
-$('markBtn').onclick=mark;$('marksBtn').onclick=marks;$('statusBtn').onclick=statusMenu;$('searchBtn').onclick=search;$('close').onclick=closePanel;
+$('markBtn').onclick=mark;$('marksBtn').onclick=()=>annotationUI.notebook();$('statusBtn').onclick=statusMenu;$('searchBtn').onclick=search;$('close').onclick=closePanel;
 $('smaller').onclick=()=>changeSize(-2);$('larger').onclick=()=>changeSize(2);$('fontReset').onclick=()=>layoutChange(()=>prefs.size=20);
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
 $('progress').onclick=e=>{if(!ready)return;const value=clamp(e.clientX/innerWidth,0,1)*total;let i=weights.length-1;while(i>0&&weights[i]>value)i--;openChapter(i,(value-weights[i])/info.chapters[i].weight)};
@@ -150,7 +151,17 @@ async function init(){
  $('title').textContent=info.title;$('author').textContent=info.author;document.title=info.title+' · Либра.';
  let t=info.theme;try{t=localStorage.getItem('libra-reader-theme')||t}catch{}theme(t);applyStyle();
  let sum=0;weights=info.chapters.map(c=>{const before=sum;sum+=c.weight;return before});total=Math.max(1,sum);
- openChapter(info.position?.chapter||0,info.position?.offset||0);
+ openChapter(info.position?.chapter||0,info.position?.offset||0);annotationUI.load();
  }catch(e){$('message').textContent='Не удалось открыть книгу: '+e.message;showControls(true)}
 }
+const annotationUI=annotations({
+ path,stage,roots:()=>ready?[article]:[],post,
+ message:s=>$('saved').textContent=s,
+ go:n=>openChapter(n,0),label:n=>info?.chapters[n]?.title||'Раздел '+(n+1),
+ marks:()=>info?.bookmarks||[],
+ markLabel:b=>(info?.chapters[b.chapter]?.title||'Раздел '+(b.chapter+1))+' · '+Math.round(b.offset*100)+'%',
+ goMark:b=>openChapter(b.chapter,b.offset),
+ removeMark:async b=>{const r=await post('/api/ebook-bookmark',{path,chapter:b.chapter,chapters:info.chapters.length,offset:b.offset,action:'remove'});info.bookmarks=r.bookmarks;update()},
+ openPanel:()=>ready?openPanel('notebook','Блокнот',true):null,closePanel
+});
 applyStyle();setTimeout(()=>$('hint').classList.add('fade'),4500);init();
