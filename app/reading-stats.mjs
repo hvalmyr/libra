@@ -2,14 +2,19 @@
 // The sampler never bridges a long scheduling gap (suspend, frozen tab, etc.).
 export class ReadingClock{
  constructor(send){this.send=send;this.last=null;this.pending=null}
- sample(active,wall,mono){
-  const prev=this.last;this.last={active,wall,mono};
+ sample(active,wall,mono,measure=null){
+  const prev=this.last;this.last={active,wall,mono,measure};
   if(prev?.active){
    const elapsed=mono-prev.mono,delta=wall-prev.wall;
    if(elapsed>0&&elapsed<=2500&&delta>0&&Math.abs(delta-elapsed)<=250){
     if(this.pending&&this.pending.end_ms!==prev.wall)this.flush();
     if(!this.pending)this.pending={start_ms:prev.wall,end_ms:wall};
     else this.pending.end_ms=wall;
+    if(measure&&prev.measure){
+     const delta=measure.fraction-prev.measure.fraction;
+     this.pending.pace_fraction??=0;this.pending.pace_moves??=0;
+     if(active&&delta>0&&delta<=measure.maxStep&&this.pending.pace_fraction+delta<=1){this.pending.pace_fraction+=delta;this.pending.pace_moves++}
+    }
     if(this.pending.end_ms-this.pending.start_ms>=10000)this.flush()
    }else this.flush()
   }
@@ -17,7 +22,7 @@ export class ReadingClock{
  }
  flush(){if(this.pending){const p=this.pending;this.pending=null;this.send(p)}}
 }
-export function attachReadingStats({post,identity,reading}){
+export function attachReadingStats({post,identity,reading,measure=()=>null}){
  const requests=new Set();let suspended=false,failed=0,lastState='';
  const clock=new ReadingClock(interval=>{
   const id=identity();if(!id?.signature)return;
@@ -26,7 +31,7 @@ export function attachReadingStats({post,identity,reading}){
  });
  function tick(forcePause=false){
   const active=forcePause!==true&&!suspended&&document.hasFocus()&&document.visibilityState==='visible'&&!document.querySelector('dialog[open]')&&reading()&&!!identity()?.signature;
-  clock.sample(active,Date.now(),performance.now());
+  clock.sample(active,Date.now(),performance.now(),active?measure():null);
   const state=active?'reading':'paused';if(state!==lastState){lastState=state;document.body.dataset.readingTime=state}
  }
  // React immediately to menu transitions rather than counting until the next tick.
@@ -34,6 +39,7 @@ export function attachReadingStats({post,identity,reading}){
  observer.observe(document.body,{attributes:true,attributeFilter:['class']});
  for(const node of document.querySelectorAll('#popup,#outline,#panel,.annotation-menu'))observer.observe(node,{attributes:true,attributeFilter:['hidden']});
  const dialogs=new MutationObserver(()=>tick());dialogs.observe(document.body,{attributes:true,subtree:true,attributeFilter:['open']});
+ window.addEventListener('libra-reading-jump',()=>{tick(true);clock.last=null});
  window.addEventListener('focus',()=>tick());
  window.addEventListener('blur',()=>tick(true));
  document.addEventListener('visibilitychange',tick);
@@ -49,7 +55,11 @@ export function readingDuration(ms){
  const seconds=Math.floor(Math.max(0,ms)/1000),minutes=Math.floor(seconds/60);
  return minutes>=60?Math.floor(minutes/60)+' ч'+(minutes%60?' '+minutes%60+' мин':''):minutes?minutes+' мин':seconds+' с'
 }
-export async function showReadingStats(parent,tracker,position){
+export function remainingEstimate(pace,remaining){
+ if(!pace||!Number.isFinite(remaining)||remaining<0||remaining>1||pace.ms<300000||pace.moves<3||pace.fraction<.005)return null;
+ const ms=pace.ms/pace.fraction*remaining;return Number.isFinite(ms)&&ms<=365*86400000?ms:null
+}
+export async function showReadingStats(parent,tracker,position,remaining=null){
  const host=node('section','','reading-stats'),message=node('p','Загрузка статистики…','reading-stats-muted');parent.append(host);host.append(message);
  let data;
  try{data=await tracker.summary()}catch(e){if(host.isConnected)message.textContent='Не удалось загрузить: '+e.message;return}
@@ -59,6 +69,7 @@ export async function showReadingStats(parent,tracker,position){
  for(const [label,value] of [['Позиция в книге',position],['Сегодня',readingDuration(data.today_ms)],['Всего в этой книге',data.has_history?readingDuration(data.total_ms):'—']]){
   const item=node('div','','reading-stats-metric');item.append(node('span',label,'reading-stats-muted'),node('strong',value));metrics.append(item)
  }
+ if(remaining){for(const [label,fraction] of [['До конца раздела',remaining.chapter],['До конца книги',remaining.book]]){if(fraction==null)continue;const ms=remainingEstimate(data.pace,fraction),item=node('div','','reading-stats-metric');item.append(node('span',label,'reading-stats-muted'),node('strong',ms===null?'Мало данных':'≈ '+readingDuration(Math.round(ms/60000)*60000)));metrics.append(item)}host.append(node('p','Прогноз по измеренному продвижению в режиме чтения. Перечитывание и сложность текста могут менять темп; переходы по оглавлению не учитываются.','reading-stats-muted'))}
  host.append(metrics);
  const controls=node('div','','reading-stats-period');const title=node('h3','Время по дням');controls.append(title);const selector=node('div','','choice');controls.append(selector);host.append(controls);
  const graph=node('div','','reading-stats-days'),caption=node('p','','reading-stats-muted');host.append(caption,graph);

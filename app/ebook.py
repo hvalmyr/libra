@@ -131,7 +131,9 @@ class Converter:
                 u=urlsplit(href)
                 if href and not u.scheme and not u.netloc and not u.query and len(href)<=2048:
                     dest=archive_ref(self.origin,href) if u.path and not fb else self.origin if not u.path else None
-                    if dest is not None:meta["link"]=dest+"#"+unquote(u.fragment)
+                    if dest is not None:
+                        meta["link"]=dest+"#"+unquote(u.fragment)
+                        if 'noteref' in attr(node,'type').lower().split() or (fb and attr(node,'type').lower()=='note') or attr(node,'role').lower()=='doc-noteref':meta['note']=True
             except ValueError:pass
         return [target,children,meta] if meta else [target,children]
 

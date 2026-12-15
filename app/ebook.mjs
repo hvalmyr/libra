@@ -1,4 +1,5 @@
 import {annotations} from '/annotations.mjs';
+import {previewDialog,attachLoupe} from '/reader-extras.mjs';
 import {attachJumpHistory} from '/reader-history.mjs';
 import {attachReadingStats,showReadingStats} from '/reading-stats.mjs';
 // Reflowable reader. Publication data is rendered as DOM text and allowlisted nodes.
@@ -28,7 +29,7 @@ function node(value){
    if(/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(children[0]))img.src=children[0];
    return img;
  }
- const e=document.createElement(meta?.link?'a':allowed.has(tag)?tag:'span');if(meta?.anchor)e.dataset.bookAnchor=meta.anchor;if(meta?.link){e.href='#';e.onclick=event=>{event.preventDefault();followLink(meta.link)}}for(const child of children)e.append(node(child));return e;
+ const e=document.createElement(meta?.link?'a':allowed.has(tag)?tag:'span');if(meta?.anchor)e.dataset.bookAnchor=meta.anchor;if(meta?.link){e.href='#';e.onclick=event=>{event.preventDefault();followLink(meta.link,!!meta.note||event.shiftKey)}}for(const child of children)e.append(node(child));return e;
 }
 function textOf(value){return typeof value==='string'?value:value[0]==='img'?'':value[1].map(textOf).join(' ')}
 function button(text,fn,cls=''){const b=document.createElement('button');b.type='button';b.textContent=text;b.className=cls;b.onclick=fn;return b}
@@ -94,12 +95,17 @@ function jumpChapter(n,f=0,after=null){
   update();await persist();return current===n
  })
 }
-function followLink(target){
+function followLink(target,preview=false){
  if(!ready)return;
  function contains(v){return Array.isArray(v)&&(v[2]?.anchor===target||v[0]!=='img'&&v[1].some(contains))}
  const candidates=[];for(let i=0;i<info.chapters.length;i++){const c=info.chapters[i];if(contains(c.tree)||c.source!==undefined&&target===c.source+'#')candidates.push(i)}
  if(candidates.length!==1){$('saved').textContent='Внутренняя ссылка не найдена или неоднозначна';return}
- jumpChapter(candidates[0],0,()=>{const dest=[...article.querySelectorAll('[data-book-anchor]')].find(x=>x.dataset.bookAnchor===target);if(dest)stage.scrollTop+=dest.getBoundingClientRect().top-stage.getBoundingClientRect().top-90});
+ const n=candidates[0],go=()=>jumpChapter(n,0,()=>{const dest=[...article.querySelectorAll('[data-book-anchor]')].find(x=>x.dataset.bookAnchor===target);if(dest)stage.scrollTop+=dest.getBoundingClientRect().top-stage.getBoundingClientRect().top-90});
+ if(!preview){go();return}
+ function find(v){if(!Array.isArray(v)||v[0]==='img')return null;if(v[2]?.anchor===target)return v;for(const child of v[1]){const result=find(child);if(result)return result}return null}
+ const value=find(info.chapters[n].tree)||info.chapters[n].tree,{body}=previewDialog('Сноска / внутренняя ссылка',go);
+ body.textContent=textOf(value).replace(/\s+/g,' ').trim().slice(0,6000)||'Текст недоступен. Можно перейти к разделу.';
+
 }
 function openChapter(n,f=0,save=true){
  if(!info)return;n=clamp(Math.round(n),0,info.chapters.length-1);current=n;restoring=true;
@@ -125,7 +131,7 @@ function choices(parent,label,options,selected,fn){
  for(const [v,t] of options){const b=button(t,()=>{fn(v);row.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))});b.setAttribute('aria-pressed',String(v===selected));row.append(b)}parent.append(row);
 }
 function appearance(){
- const p=openPanel('appearance','Вид чтения');if(!p)return;
+ const p=openPanel('appearance','Вид чтения');if(!p)return;p.append(button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));
  choices(p,'Тема',[['white','Белая'],['light','Бумага'],['dark','Чернила'],['black','Чёрная']],document.documentElement.dataset.theme,theme);
  choices(p,'Шрифт',[['serif','Антиква'],['sans','Гротеск'],['mono','Моно']],prefs.font,v=>layoutChange(()=>prefs.font=v));
  choices(p,'Межстрочный интервал',[[1.35,'Плотно'],[1.6,'Обычно'],[1.9,'Свободно']],prefs.leading,v=>layoutChange(()=>prefs.leading=v));
@@ -208,9 +214,11 @@ const annotationUI=annotations({
  removeMark:async b=>{const r=await post('/api/ebook-bookmark',{path,chapter:b.chapter,chapters:info.chapters.length,offset:b.offset,action:'remove'});info.bookmarks=r.bookmarks;update()},
  openPanel:()=>ready?openPanel('notebook','Блокнот',true):null,closePanel
 });
+const loupe=attachLoupe(stage);
 const readingStats=attachReadingStats({
  post,identity:()=>info?{path,signature:info.sourceSignature}:null,
- reading:()=>ready&&!restoring&&!controls&&!$('message').textContent&&!document.querySelector('.annotation-menu:not([hidden])')
+ measure:()=>ready?{fraction:progress()/100,maxStep:.035}:null,
+ reading:()=>ready&&!jumpHistory.busy&&!restoring&&!controls&&!$('message').textContent&&!document.querySelector('.annotation-menu:not([hidden])')
 });
-$('readingStats').onclick=()=>{if(!ready)return;const p=openPanel('reading-stats','Статистика чтения');if(p)showReadingStats(p,readingStats,Math.round(progress())+'% · раздел '+(current+1)+' из '+info.chapters.length)};
+$('readingStats').onclick=()=>{if(!ready)return;const p=openPanel('reading-stats','Статистика чтения');if(p)showReadingStats(p,readingStats,Math.round(progress())+'% · раздел '+(current+1)+' из '+info.chapters.length,{book:1-progress()/100,chapter:info.chapters[current].weight*(1-offset())/total})};
 applyStyle();setTimeout(()=>$('hint').classList.add('fade'),4500);init();

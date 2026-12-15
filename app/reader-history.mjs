@@ -30,7 +30,7 @@ export function attachJumpHistory(options){
  back.type=forward.type='button';back.className='book-return-link';forward.className='book-forward-link';
  back.textContent='← Назад к тексту';forward.textContent='Вперёд →';back.title='Предыдущее место чтения';forward.title='Следующее место чтения';
  box.append(back,forward);document.body.append(box);
- const history=new JumpHistory({...options,changed:refresh});
+ const history=new JumpHistory({...options,changed:()=>{refresh();window.dispatchEvent(new Event('libra-reading-jump'))}});
  function refresh(){back.hidden=!history.back.length;forward.hidden=!history.forward.length;box.hidden=back.hidden&&forward.hidden;back.disabled=forward.disabled=history.busy}
  back.onclick=()=>history.move('back');forward.onclick=()=>history.move('forward');refresh();
  return history

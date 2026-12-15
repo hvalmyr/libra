@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS reading_intervals(
 );
 CREATE INDEX IF NOT EXISTS reading_intervals_end ON reading_intervals(end_ms);
 CREATE INDEX IF NOT EXISTS reading_intervals_book ON reading_intervals(book,start_ms);
+CREATE TABLE IF NOT EXISTS reading_pace(book TEXT NOT NULL,signature TEXT NOT NULL,ms INTEGER NOT NULL,fraction REAL NOT NULL,moves INTEGER NOT NULL,PRIMARY KEY(book,signature));
 """
 
 def bounds(obj,now):
@@ -59,3 +60,18 @@ def summary(c,book,now):
     total,count=c.execute('SELECT coalesce(sum(end_ms-start_ms),0),count(*) FROM reading_intervals WHERE book=?',(book,)).fetchone()
     return {'total_ms':total,'today_ms':values[-1],'has_history':bool(count),
             'days':[{'day':d.isoformat(),'ms':v} for d,v in zip(days,values)]}
+
+
+def pace_sample(obj,elapsed):
+    import math
+    fraction,moves=obj.get('pace_fraction',0),obj.get('pace_moves',0)
+    if type(fraction) not in (int,float) or not math.isfinite(fraction) or not 0<=fraction<=1 or type(moves) is not int or not 0<=moves<=15 or bool(fraction)!=bool(moves):
+        raise ValueError('Некорректная скорость чтения')
+    return fraction,moves
+
+def add_pace(c,book,signature,ms,fraction,moves):
+    c.execute('INSERT INTO reading_pace VALUES(?,?,?,?,?) ON CONFLICT(book,signature) DO UPDATE SET ms=ms+excluded.ms,fraction=fraction+excluded.fraction,moves=moves+excluded.moves',(book,signature,ms,fraction,moves))
+
+def pace_summary(c,book,signature):
+    r=c.execute('SELECT ms,fraction,moves FROM reading_pace WHERE book=? AND signature=?',(book,signature)).fetchone()
+    return dict(r) if r else None

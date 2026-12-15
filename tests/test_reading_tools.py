@@ -409,3 +409,19 @@ assert.equal(await h.move('back'),false);here=8;done(true);assert(await pending)
 assert.deepEqual(h.back,[6,7]);
 """
         subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)
+
+
+    @unittest.skipUnless(shutil.which('node'),'node required')
+    def test_reader_extra_geometry_and_estimate(self):
+        code=r"""import assert from 'node:assert/strict';
+import {normalizedRegion} from './app/reader-extras.mjs';
+import {remainingEstimate,ReadingClock} from './app/reading-stats.mjs';
+assert.deepEqual(normalizedRegion({x:90,y:100},{x:30,y:20},{left:10,top:0,width:100,height:200}),{x:.2,y:.1,w:.6000000000000001,h:.4});
+assert.equal(normalizedRegion({x:1,y:1},{x:2,y:2},{left:0,top:0,width:100,height:100}),null);
+assert.equal(remainingEstimate({ms:299999,moves:5,fraction:.1},.5),null);
+assert.equal(remainingEstimate({ms:600000,moves:5,fraction:.1},.5),3000000);
+const sent=[],clock=new ReadingClock(v=>sent.push(v)),m=f=>({fraction:f,maxStep:.03});
+clock.sample(true,1000,0,m(.1));clock.sample(true,2000,1000,m(.12));clock.sample(false,3000,2000,null);
+assert.equal(sent[0].pace_moves,1);assert(Math.abs(sent[0].pace_fraction-.02)<1e-8);
+"""
+        subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,check=True)

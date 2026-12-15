@@ -1,0 +1,93 @@
+// Optional reader tools. All sources stay local.
+const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
+const button=(text,fn,cls='outline-tool')=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n};
+export function previewDialog(title,open){
+ const dialog=el('dialog','','reader-preview-dialog'),head=el('header','','reader-preview-head'),body=el('div','','reader-preview-body'),foot=el('footer','','reader-preview-foot');
+ head.append(el('strong',title),button('×',()=>dialog.close(),'reader-preview-close'));
+ foot.append(button('Перейти к разделу',()=>{dialog.close();open()}),button('Закрыть',()=>dialog.close()));
+ dialog.append(head,body,foot);document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();return {dialog,body}
+}
+export function attachLoupe(stage){
+ let enabled=false,source=null,raf=0,point=null;
+ const lens=el('canvas','','reading-loupe');lens.width=lens.height=480;lens.hidden=true;document.body.append(lens);
+ const ctx=lens.getContext('2d');
+ function hide(){lens.hidden=true;point=null;source=null}
+ function off(){enabled=false;hide();document.body.classList.remove('loupe-enabled')}
+ function draw(){
+  raf=0;if(!enabled||!source?.isConnected||!point){hide();return}
+  const r=source.getBoundingClientRect(),w=source instanceof HTMLCanvasElement?source.width:source.naturalWidth,h=source instanceof HTMLCanvasElement?source.height:source.naturalHeight;
+  if(!w||!h||r.width<=0||r.height<=0||point.x<r.left||point.x>r.right||point.y<r.top||point.y>r.bottom){hide();return}
+  const sw=Math.min(w,240/2.5*w/r.width),sh=Math.min(h,240/2.5*h/r.height);
+  const x=Math.max(0,Math.min(w-sw,(point.x-r.left)*w/r.width-sw/2)),y=Math.max(0,Math.min(h-sh,(point.y-r.top)*h/r.height-sh/2));
+  ctx.clearRect(0,0,480,480);ctx.drawImage(source,x,y,sw,sh,0,0,480,480);
+  lens.style.filter=getComputedStyle(source).filter;
+  lens.style.left=Math.max(8,Math.min(innerWidth-248,point.x+18))+'px';lens.style.top=Math.max(8,Math.min(innerHeight-248,point.y+18))+'px';lens.hidden=false
+ }
+ stage.addEventListener('pointermove',ev=>{
+  if(!enabled)return;
+  source=ev.target.closest('.pdf-page')?.querySelector('canvas')||ev.target.closest('img');point={x:ev.clientX,y:ev.clientY};
+  if(!source){hide();return}if(!raf)raf=requestAnimationFrame(draw)
+ },{passive:true});
+ stage.addEventListener('pointerleave',hide);stage.addEventListener('scroll',hide,{passive:true});window.addEventListener('blur',hide);
+ document.addEventListener('keydown',ev=>{if(enabled&&ev.key==='Escape'){ev.preventDefault();ev.stopImmediatePropagation();off()}},true);
+ return {get enabled(){return enabled},toggle(){if(enabled)off();else{enabled=true;document.body.classList.add('loupe-enabled')}return enabled},off}
+}
+export function normalizedRegion(a,b,r){
+ const clamp=v=>Math.max(0,Math.min(1,v));
+ if(!(r.width>0&&r.height>0))return null;
+ const x=clamp((Math.min(a.x,b.x)-r.left)/r.width),y=clamp((Math.min(a.y,b.y)-r.top)/r.height);
+ const w=clamp((Math.max(a.x,b.x)-r.left)/r.width)-x,h=clamp((Math.max(a.y,b.y)-r.top)/r.height)-y;
+ return w*r.width>=8&&h*r.height>=8?{x,y,w,h}:null
+}
+export function attachRegions({stage,identity,post,openPanel,closePanel,go,status}){
+ let armed=false,drag=null,items=[],busy=false;
+ const hint=el('div','Выдели область на странице · Esc — отмена','region-hint');hint.hidden=true;document.body.append(hint);
+ function clear(){if(drag){drag.overlay.remove();drag=null}armed=false;hint.hidden=true;document.body.classList.remove('region-selecting')}
+ function arm(){closePanel();armed=true;hint.hidden=false;document.body.classList.add('region-selecting')}
+ function request(action,extra={}){return post('/api/reader-regions',{...identity(),action,...extra},false)}
+ async function load(){items=(await request('get')).regions;return items}
+ function paint(root,r,cls='region-preview'){
+  const n=el('div','',cls);Object.assign(n.style,{left:r.x*100+'%',top:r.y*100+'%',width:r.w*100+'%',height:r.h*100+'%'});root.append(n);return n
+ }
+ function list(){
+  const p=openPanel();if(!p)return;
+  const content=el('div','','region-list');p.append(button('Выделить область',arm),content);
+  async function draw(){
+   try{await load();if(!content.isConnected)return;content.replaceChildren();
+    if(!items.length)content.append(el('p','Нет закладок областей','empty'));
+    for(const item of items){
+     const row=el('div','','region-row'),caption=el('span',item.label||'Область на странице '+item.page);
+     const open=button('PDF '+item.page,async()=>{closePanel();const root=await go(item.page);if(!root)return;const box=paint(root,item);const rr=box.getBoundingClientRect(),sr=stage.getBoundingClientRect();stage.scrollTop+=rr.top-sr.top-stage.clientHeight*.25;stage.scrollLeft+=rr.left-sr.left-stage.clientWidth*.25;setTimeout(()=>box.remove(),4500)});
+     const del=button('×',async()=>{if(busy||!confirm('Удалить закладку области?'))return;busy=true;try{await request('remove',{id:item.id});await draw()}catch(e){status(e.message)}finally{busy=false}});del.setAttribute('aria-label','Удалить '+caption.textContent);
+     row.append(caption,open,del);content.append(row)
+    }
+   }catch(e){content.textContent=e.message}
+  }draw()
+ }
+ function saveRegion(page,r){
+  const dialog=el('dialog','','reader-preview-dialog'),label=el('input');label.placeholder='Например, формула 4.2';label.maxLength=200;label.setAttribute('aria-label','Название области');
+  const err=el('p','','empty'),save=button('Сохранить',async()=>{if(busy)return;busy=true;save.disabled=true;try{await request('put',{id:crypto.randomUUID(),page,...r,label:label.value});dialog.close();status('Область сохранена')}catch(e){err.textContent=e.message}finally{busy=false;save.disabled=false}});
+  dialog.append(el('strong','Закладка области · PDF '+page),label,err,save,button('Отмена',()=>{if(!busy)dialog.close()}));document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();label.focus()
+ }
+ stage.addEventListener('pointerdown',ev=>{
+  if(!armed||ev.button!==0)return;const root=ev.target.closest('.pdf-page'),page=Number(root?.querySelector('.textLayer')?.dataset.annotationUnit);
+  if(!root||!Number.isInteger(page))return;
+  ev.preventDefault();ev.stopImmediatePropagation();getSelection()?.removeAllRanges();
+  const a={x:ev.clientX,y:ev.clientY},overlay=paint(root,{x:0,y:0,w:0,h:0},'region-preview region-drag');
+  drag={root,page,a,overlay,id:ev.pointerId};stage.setPointerCapture?.(ev.pointerId)
+ },true);
+ stage.addEventListener('pointermove',ev=>{
+  if(!drag||ev.pointerId!==drag.id)return;ev.preventDefault();ev.stopImmediatePropagation();
+  const r=normalizedRegion(drag.a,{x:ev.clientX,y:ev.clientY},drag.root.getBoundingClientRect());if(r)Object.assign(drag.overlay.style,{left:r.x*100+'%',top:r.y*100+'%',width:r.w*100+'%',height:r.h*100+'%'})
+ },true);
+ let suppressClick=false;
+ stage.addEventListener('pointerup',ev=>{
+  if(!drag||ev.pointerId!==drag.id)return;ev.preventDefault();ev.stopImmediatePropagation();
+  const {root,page,a}=drag,r=normalizedRegion(a,{x:ev.clientX,y:ev.clientY},root.getBoundingClientRect());
+  suppressClick=true;setTimeout(()=>suppressClick=false,250);clear();if(r)saveRegion(page,r)
+ },true);
+ stage.addEventListener('click',ev=>{if(suppressClick){ev.preventDefault();ev.stopImmediatePropagation();suppressClick=false}},true);
+ stage.addEventListener('pointercancel',clear);window.addEventListener('blur',()=>{if(armed)clear()});
+ document.addEventListener('keydown',ev=>{if(armed&&ev.key==='Escape'){ev.preventDefault();ev.stopImmediatePropagation();clear()}},true);
+ return {list,arm,clear}
+}

@@ -44,6 +44,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
         CREATE TABLE IF NOT EXISTS generated_outlines(book TEXT NOT NULL,signature TEXT NOT NULL,pages INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(book,signature));
         CREATE TABLE IF NOT EXISTS outline_drafts(book TEXT NOT NULL,signature TEXT NOT NULL,pages INTEGER NOT NULL,revision TEXT NOT NULL,payload TEXT NOT NULL,base_payload TEXT NOT NULL,PRIMARY KEY(book,signature));
+        CREATE TABLE IF NOT EXISTS reader_regions(book TEXT NOT NULL,signature TEXT NOT NULL,id TEXT NOT NULL,page INTEGER NOT NULL,x REAL NOT NULL,y REAL NOT NULL,w REAL NOT NULL,h REAL NOT NULL,label TEXT NOT NULL,PRIMARY KEY(book,signature,id));
         CREATE TABLE IF NOT EXISTS ocr_pages(book TEXT NOT NULL,signature TEXT NOT NULL,page INTEGER NOT NULL,language TEXT NOT NULL,payload TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,signature,page));
         CREATE TABLE IF NOT EXISTS annotation_segments(book TEXT NOT NULL,id TEXT NOT NULL,segments TEXT NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS bookmark_notes(book TEXT NOT NULL,unit INTEGER NOT NULL,note TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,unit));
@@ -354,13 +355,43 @@ def reader_statistics(obj):
     action=obj.get('action')
     if action not in ('record','summary'):raise ValueError('Неизвестное действие статистики')
     now=int(time.time()*1000)
-    if action=='record':start,end=reading_stats.bounds(obj,now)
+    if action=='record':
+        start,end=reading_stats.bounds(obj,now)
+        fraction,moves=reading_stats.pace_sample(obj,end-start)
     with connect() as c:
         if action=='record':c.execute('BEGIN IMMEDIATE')
         confirm_ebook(c,rel,row,key)
         if features.file_signature(p.stat())!=signature:raise ValueError('Книга изменилась')
-        if action=='record':return {'added_ms':reading_stats.record(c,key,start,end)}
-        return reading_stats.summary(c,key,now)
+        if action=='record':
+            added=reading_stats.record(c,key,start,end)
+            if 'pace_fraction' in obj and added>0 and added==end-start:reading_stats.add_pace(c,key,signature,added,fraction,moves)
+            return {'added_ms':added}
+        return {**reading_stats.summary(c,key,now),'pace':reading_stats.pace_summary(c,key,signature)}
+
+def reader_regions(obj):
+    rel=obj.get('path');p,row=reader_file(rel);signature=features.file_signature(p.stat())
+    if obj.get('signature')!=signature:raise ValueError('Документ изменился')
+    key=row['id'] if row else 'path:'+rel
+    pages,action=obj.get('pages'),obj.get('action')
+    if type(pages) is not int or not 1<=pages<=100000 or action not in ('get','put','remove'):raise ValueError('Некорректная закладка области')
+    if action!='get':
+        ident=obj.get('id')
+        if not isinstance(ident,str) or not re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',ident):raise ValueError('Некорректный ID')
+    if action=='put':
+        page,label=obj.get('page'),obj.get('label')
+        coords=[obj.get(k) for k in ('x','y','w','h')]
+        if type(page) is not int or not 1<=page<=pages or not isinstance(label,str) or len(label)>200 or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1 for v in coords):raise ValueError('Некорректная область')
+        x,y,w,h=coords
+        if w<.0001 or h<.0001 or x+w>1.000000001 or y+h>1.000000001:raise ValueError('Некорректные границы')
+    with connect() as c:
+        if action!='get':c.execute('BEGIN IMMEDIATE')
+        confirm_ebook(c,rel,row,key)
+        if features.file_signature(p.stat())!=signature:raise ValueError('Документ изменился')
+        if action=='put':
+            if c.execute('SELECT count(*) FROM reader_regions WHERE book=? AND signature=?',(key,signature)).fetchone()[0]>=1000 and not c.execute('SELECT 1 FROM reader_regions WHERE book=? AND signature=? AND id=?',(key,signature,ident)).fetchone():raise ValueError('Максимум 1000 областей')
+            c.execute('INSERT INTO reader_regions VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(book,signature,id) DO UPDATE SET page=excluded.page,x=excluded.x,y=excluded.y,w=excluded.w,h=excluded.h,label=excluded.label',(key,signature,ident,page,x,y,w,h,label.strip()))
+        elif action=='remove':c.execute('DELETE FROM reader_regions WHERE book=? AND signature=? AND id=?',(key,signature,ident))
+        return {'regions':[dict(r) for r in c.execute('SELECT id,page,x,y,w,h,label FROM reader_regions WHERE book=? AND signature=? AND page<=? ORDER BY page,id',(key,signature,pages))]}
 
 def valid_zoom(v):
     return isinstance(v,str) and (v in ('width','page') or bool(re.fullmatch(r'[1-9][0-9]{1,2}',v)) and 10<=int(v)<=500)
@@ -612,11 +643,11 @@ def index_one(obj):
 
 def ebook_get(self):
     u=urlparse(self.path);route=u.path
-    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/annotations/state'):return False
+    if route not in ('/ebook','/ebook/state','/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs','/annotations/state'):return False
     if self.headers.get('Sec-Fetch-Site')=='cross-site':self.reply(403,{'error':'Forbidden'});return True
     rel=parse_qs(u.query).get('path',[''])[0]
     try:
-        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
+        if route in ('/ebook.mjs','/annotations.mjs','/reading-stats.mjs','/reader-history.mjs','/reader-extras.mjs'):self.reply(200,(APP/route[1:]).read_bytes(),'text/javascript');return True
         if route=='/annotations/state':self.reply(200,annotation_state(rel));return True
         if route=='/ebook/state':self.reply(200,ebook_state(rel));return True
         reader_file(rel,ebook=True)
@@ -897,6 +928,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/generated-outline':return self.reply(200,generated_outline(obj))
             if self.path=='/api/outline-ai':return self.reply(200,AI_OUTLINES.request(obj))
             if self.path=='/api/reading-stats':return self.reply(200,reader_statistics(obj))
+            if self.path=='/api/reader-regions':return self.reply(200,reader_regions(obj))
             if self.path=='/api/ocr-search':return self.reply(200,ocr_search(obj))
             if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))
