@@ -35,3 +35,14 @@ class NetworkTests(unittest.TestCase):
             self.assertTrue(data.endswith(b"%%EOF\n"))
             x=int(data.split(b"startxref\n")[1].splitlines()[0])
             self.assertEqual(data[x:x+4],b"xref")
+
+    def test_docling_download_directory(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            settings=SimpleNamespace(cache_dir=root,artifacts_path=None)
+            with self.assertRaises(RuntimeError):bench.docling_model_path(settings)
+            (root/"models").mkdir()
+            self.assertEqual(bench.docling_model_path(settings),root/"models")
+            custom=root/"custom";custom.mkdir();settings.artifacts_path=custom
+            self.assertEqual(bench.docling_model_path(settings),custom)

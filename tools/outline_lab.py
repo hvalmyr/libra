@@ -63,6 +63,8 @@ class App:
         self.root.title("Либра. — лаборатория оглавлений")
         self.root.geometry("1180x760")
         self.root.minsize(820,560)
+        import tkinter.font as tkfont
+        ttk.Style(root).configure("Treeview",rowheight=max(24,tkfont.nametofont("TkDefaultFont").metrics("linespace")+8))
         self.home=HOME
         self.manifest=self.home/"corpus.json"
         self.cases=[]
@@ -151,8 +153,13 @@ class App:
         panels=ttk.Panedwindow(results,orient="horizontal");panels.pack(fill="both",expand=True,pady=8)
         self.reference_tree=self.comparison(panels,"Эталон")
         self.predicted_tree=self.comparison(panels,"Результат движка")
-        self.diagnostic=ttk.Label(results,text="",wraplength=700)
-        self.diagnostic.pack(anchor="w")
+        diagnostic_frame=ttk.Frame(results)
+        diagnostic_frame.pack(fill="x")
+        self.diagnostic=tk.Text(diagnostic_frame,height=6,wrap="word",state="disabled",borderwidth=1,highlightthickness=0)
+        diagnostic_scroll=ttk.Scrollbar(diagnostic_frame,command=self.diagnostic.yview)
+        self.diagnostic.configure(yscrollcommand=diagnostic_scroll.set)
+        self.diagnostic.pack(side="left",fill="both",expand=True)
+        diagnostic_scroll.pack(side="right",fill="y")
 
     def tree(self,parent,columns,labels,height):
         holder=ttk.Frame(parent);holder.pack(fill="both",expand=True)
@@ -297,6 +304,13 @@ class App:
         except queue.Empty:pass
         self.root.after(150,self.poll)
 
+    def set_diagnostic(self,text):
+        self.diagnostic.configure(state="normal")
+        self.diagnostic.delete("1.0","end")
+        self.diagnostic.insert("1.0",text)
+        self.diagnostic.configure(state="disabled")
+        self.diagnostic.see("end")
+
     def refresh_results(self):
         self.summary.delete(*self.summary.get_children())
         for i,r in enumerate(self.records):
@@ -305,7 +319,7 @@ class App:
             self.summary.insert("","end",iid=str(i),values=(r.get("case_name",r.get("case")),r["engine"],r.get("track","—"),LABELS.get(r["status"],r["status"]),pct(m.get("title_f1")),pct(m.get("destination_exact_recall")),pct(m.get("level_accuracy")),r.get("seconds","—"),round(rss/1024,1) if rss is not None else "—"))
         self.result_label.configure(text=f"Прогонов: {len(self.records)}")
         for t in (self.reference_tree,self.predicted_tree):t.delete(*t.get_children())
-        self.diagnostic.configure(text="Выбери результат в таблице")
+        self.set_diagnostic("Выбери результат в таблице")
 
     def show_result(self,_=None):
         sel=self.summary.selection()
@@ -317,7 +331,7 @@ class App:
             tree.delete(*tree.get_children())
             for e in entries:tree.insert("","end",values=(e["title"],e.get("page") or "—",e.get("level") or "—"))
         m=r.get("metrics",{})
-        self.diagnostic.configure(text=f"Пропущено: {len(m.get('missing',[]))} · Лишних: {len(m.get('extra',[]))} · На проверку: {len(m.get('review',[]))} · Покрытие уровней: {pct(m.get('level_coverage'))}" if m else r.get("error",LABELS.get(r["status"],r["status"])))
+        self.set_diagnostic(f"Пропущено: {len(m.get('missing',[]))} · Лишних: {len(m.get('extra',[]))} · На проверку: {len(m.get('review',[]))} · Покрытие уровней: {pct(m.get('level_coverage'))}" if m else r.get("error",LABELS.get(r["status"],r["status"])))
 
     def load_report(self):
         if self.running:return

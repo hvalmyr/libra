@@ -144,11 +144,22 @@ def check_isolation():
 def model_root():
     return Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))/"libra-outline-bench/models/toc-forge"
 
+def docling_model_path(settings):
+    # The downloader writes a directory tree under settings.cache_dir/models,
+    # not a Hugging Face hub snapshot. Use that exact path in offline mode.
+    path=Path(settings.artifacts_path or (settings.cache_dir/"models")).expanduser()
+    if not path.is_dir():
+        raise RuntimeError("Модели Docling не найдены: "+str(path)+
+                           ". Выполни docling-tools models download layout tableformer")
+    return path
+
 def docling_converter():
     from docling.document_converter import DocumentConverter, PdfFormatOption
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import PdfPipelineOptions, TesseractCliOcrOptions
+    from docling.datamodel.settings import settings
     options=PdfPipelineOptions()
+    options.artifacts_path=docling_model_path(settings)
     options.ocr_options=TesseractCliOcrOptions(lang=["rus","eng"])
     if hasattr(options,"heading_hierarchy_options"):
         options.heading_hierarchy_options.enabled=True
