@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Deploy tracked code to an existing Libra XDG installation; keep data local."""
-import datetime, fcntl, hashlib, json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request
+import argparse, datetime, fcntl, hashlib, json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 REPO = Path(__file__).resolve().parent
 BASE_NAMES = ('server.py','indexer.py','reader.html','reader.css','reader.mjs','template-v3.html','styles.css','core.js','views.js')
-NEW_NAMES = ('ebook.py','ebook.html','ebook.mjs','annotations.mjs','library_features.py','outline_ai.py','reading_stats.py','reading-stats.mjs','reader-history.mjs','reader-extras.mjs','workspace.html','workspace.mjs','study_tools.py','study-tools.mjs','pdf_ink.py','pdf-ink.mjs')
+NEW_NAMES = ('ebook.py','ebook.html','ebook.mjs','annotations.mjs','library_features.py','outline_ai.py','reading_stats.py','reading-stats.mjs','reader-history.mjs','reader-extras.mjs','workspace.html','workspace.mjs','study_tools.py','study-tools.mjs','pdf_ink.py','pdf-ink.mjs','lifecycle.py')
 NAMES = BASE_NAMES+NEW_NAMES
 def xdg(key, fallback):
     p = Path(os.environ.get(key) or Path.home()/fallback)
@@ -19,6 +19,18 @@ def atomic(p, data, mode=0o600):
     try: tmp.chmod(mode); os.replace(tmp,p)
     finally: tmp.unlink(missing_ok=True)
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--install',action='store_true',help='Clean installation (interactive if paths are omitted)')
+    parser.add_argument('--library-root')
+    parser.add_argument('--pdfjs-dir')
+    args=parser.parse_args()
+    if args.install:
+        sys.path.insert(0,str(REPO/'app'))
+        import lifecycle
+        try:lifecycle.install(REPO,NAMES,args.library_root,args.pdfjs_dir)
+        except (OSError,ValueError,subprocess.CalledProcessError,EOFError) as e:raise SystemExit('Installation failed: '+str(e))
+        return
+    if args.library_root or args.pdfjs_dir:parser.error('Paths require --install')
     app=xdg('XDG_DATA_HOME','.local/share')/'library'; state=xdg('XDG_STATE_HOME','.local/state')/'library'; cfg=xdg('XDG_CONFIG_HOME','.config')/'library/config.json'; db=state/'library.sqlite3'; receipt=state/'git-deployment.json'
     launcher=Path.home()/'.local/bin/library'
     if launcher.is_symlink() or (launcher.exists() and not launcher.is_file()): raise SystemExit('Unexpected launcher path: '+str(launcher))

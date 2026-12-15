@@ -2,9 +2,40 @@
 
 Local-first personal library for Linux. Python standard-library server, SQLite, browser interface, local PDF.js reader and learning planner.
 
+## Clean installation — 6.0.0-rc.1
+
+Linux, Python 3, Chromium-compatible browser, xdg-utils, and a locally unpacked official generic PDF.js distribution. Libra does not download dependencies automatically.
+
+    python3 deploy.py --install
+
+The terminal setup wizard asks for the library root and PDF.js directory. The root contains Books/ and Courses/; missing directories are created, existing materials are untouched. For a noninteractive install:
+
+    python3 deploy.py --install --library-root ~/Library --pdfjs-dir /path/to/pdfjs
+    ~/.local/bin/library
+    library --desktop
+
+Add ~/.local/bin to PATH if needed. The desktop entry launches the existing local browser interface, not a native GUI wrapper. Clean install refuses occupied application/config/state/launcher paths. Existing installations must use the upgrade path below.
+
+## Backup, export and relocation
+
+    library --backup ~/libra-backup.libra.zip
+    library --export ~/libra-transfer.libra.zip
+
+Both commands create the same portable, private, unencrypted archive: a consistent SQLite snapshot and a manifest with version, size and SHA-256. No book contents, PDF.js, tokens, configuration or browser localStorage are included. Keep book files separately, preserving relative paths and modification times. Backups contain personal notes and should be kept securely. Export can run while the app is open; it includes committed data only.
+
+Close all reader/browser tabs before destructive maintenance:
+
+    library --stop
+    library --restore ~/libra-backup.libra.zip --yes
+    library --import ~/libra-transfer.libra.zip --library-root ~/Library --yes
+    library --relocate /path/to/library
+    library
+
+Restore/import replaces all user data rather than merging; version and schema must match. It validates the archive and reindexes a staged database against the selected root, creates an automatic pre-restore backup, and rolls back on reported errors. Only trusted, self-created archives should be imported; the checksum is not an authenticity signature. Existing books are never moved by Libra. Relocation assumes Books and Courses have already been copied or moved to the new root; signature-bound data requires preserved file timestamps, and course directory identities may differ across filesystems. Browser-local appearance settings and open tabs are not backed up. See docs/release-6.md for release gates.
+
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.4.1**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. Existing PDF.js and the library launcher remain compatible.
 
 ```sh
 python3 deploy.py
@@ -67,7 +98,8 @@ Upgrading from a recorded 4.3.x deployment adds the new reader files and tables.
 
 - `app/`: application sources, including backend, indexer, interface and PDF reader.
 - `launcher.py`: source of the existing Linux launcher.
-- `deploy.py`: update an existing installation.
+- `deploy.py`: clean installation or update an existing installation.
+- `app/lifecycle.py`: setup, backup, restore and desktop integration.
 - `VERSION`: application release.
 - `baseline-4.3.1.json`: known migration baseline.
 

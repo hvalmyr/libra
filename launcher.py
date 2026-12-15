@@ -39,6 +39,9 @@ def update(state):
         subprocess.run([sys.executable, str(repo / "deploy.py")], cwd=repo, check=True)
 
 def main():
+    if len(sys.argv)>1 and sys.argv[1] in ('--backup','--export','--restore','--import','--relocate','--stop','--desktop'):
+        app=xdg('XDG_DATA_HOME','.local/share')/'library'
+        os.execv(sys.executable,[sys.executable,str(app/'lifecycle.py'),*sys.argv[1:]])
     p=argparse.ArgumentParser();g=p.add_mutually_exclusive_group();g.add_argument('--refresh',action='store_true');g.add_argument('--legacy',action='store_true');g.add_argument('--update',action='store_true');a=p.parse_args()
     app=xdg('XDG_DATA_HOME','.local/share')/'library';state=xdg('XDG_STATE_HOME','.local/state')/'library';cfg=json.loads((xdg('XDG_CONFIG_HOME','.config')/'library/config.json').read_text());url=f'http://127.0.0.1:{cfg["port"]}/';state.mkdir(parents=True,exist_ok=True)
     if a.update:

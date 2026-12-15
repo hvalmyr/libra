@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Local setup and portable user-data maintenance for Libra."""
+import argparse, contextlib, datetime, fcntl, hashlib, json, os, re, secrets, shutil, signal, socket, sqlite3, subprocess, sys, tempfile, time, zipfile
+from pathlib import Path
+
+FORMAT='libra-user-data-1'
+MAX_DB=4*1024**3
+
+def xdg(key,fallback):
+    p=Path(os.environ.get(key) or Path.home()/fallback)
+    return p if p.is_absolute() else Path.home()/fallback
+
+def locations():
+    return (xdg('XDG_DATA_HOME','.local/share')/'library',
+            xdg('XDG_STATE_HOME','.local/state')/'library',
+            xdg('XDG_CONFIG_HOME','.config')/'library'/'config.json',
+            Path.home()/'.local/bin/library')
+
+def sha(path):
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
+    return h.hexdigest()
+
+def atomic(path,data,mode=0o600):
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        temp=Path(f.name);f.write(data);f.flush();os.fsync(f.fileno())
+    try:temp.chmod(mode);os.replace(temp,path)
+    finally:temp.unlink(missing_ok=True)
+
+def json_bytes(obj):
+    return (json.dumps(obj,ensure_ascii=False,indent=2)+'\n').encode()
+
+def root_path(value,create=False):
+    p=Path(value).expanduser().resolve()
+    app,state,cfg,_=locations()
+    for protected in (app,state,cfg.parent):
+        if p==protected or p.is_relative_to(protected):raise ValueError('Choose a library outside Libra application and state directories')
+        for n in ('Books','Courses'):
+            if protected.is_relative_to(p/n):raise ValueError('Library folders overlap application data')
+    if p==Path('/mnt/D/LinuxData') and not os.path.ismount('/mnt/D'):raise ValueError('Disk D not mounted')
+    if create:p.mkdir(parents=True,exist_ok=True)
+    if not p.is_dir():raise ValueError('Library root does not exist: '+str(p))
+    for n in ('Books','Courses'):
+        q=p/n
+        if q.is_symlink():raise ValueError('Unsafe library folder: '+str(q))
+        if create:q.mkdir(exist_ok=True)
+        if not q.is_dir():raise ValueError('Missing library folder: '+str(q))
+    return p
+
+def read_config(cfg):
+    value=json.loads(cfg.read_text())
+    if not isinstance(value,dict) or not isinstance(value.get('instance'),str) or not isinstance(value.get('base'),str) or type(value.get('port')) is not int or not 1<=value['port']<=65535:raise ValueError('Invalid configuration')
+    return value
+
+def choose_port():
+    with socket.socket() as sock:
+        try:sock.bind(('127.0.0.1',18764))
+        except OSError:sock.bind(('127.0.0.1',0))
+        return sock.getsockname()[1]
+
+def pdfjs_source(value):
+    p=Path(value).expanduser().resolve()
+    for name in ('build/pdf.mjs','build/pdf.worker.mjs','web/pdf_viewer.css'):
+        q=p/name
+        if not q.is_file() or q.is_symlink() or q.stat().st_size==0:raise ValueError('PDF.js distribution missing '+name)
+    for q in p.rglob('*'):
+        if q.is_symlink() or not (q.is_dir() or q.is_file()):raise ValueError('Unsafe PDF.js file: '+str(q))
+    return p
+
+def install(repo,names,root=None,pdfjs=None):
+    if root is None or pdfjs is None:
+        if not sys.stdin.isatty():raise ValueError('Provide --library-root and --pdfjs-dir for non-interactive installation')
+        print('Либра. — первоначальная настройка')
+        if root is None:root=input('Папка библиотеки [~/Library]: ').strip() or '~/Library'
+        if pdfjs is None:pdfjs=input('Распакованный официальный PDF.js (generic distribution): ').strip()
+        if not pdfjs:raise ValueError('Specify a local PDF.js distribution')
+    app,state,cfg,launcher=locations()
+    targets=(app,state,cfg.parent,launcher)
+    for p in targets:
+        if p.exists() or p.is_symlink():raise ValueError('Existing installation or occupied path; use normal deploy or inspect first: '+str(p))
+    source=pdfjs_source(pdfjs)
+    if any(source==p or source.is_relative_to(p) or p.is_relative_to(source) for p in targets):raise ValueError('PDF.js source overlaps installation')
+    root=root_path(root,create=True)
+    payload={name:(repo/'app'/name).read_bytes() for name in names}
+    launcher_data=(repo/'launcher.py').read_bytes()
+    for name,data in [*payload.items(),('launcher.py',launcher_data)]:
+        if name.endswith('.py'):compile(data,name,'exec')
+    made=[]
+    try:
+        for path in (app,state,cfg.parent):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.mkdir(mode=0o700);made.append(path)
+        for name,data in payload.items():atomic(app/name,data)
+        shutil.copytree(source,app/'pdfjs')
+        conf={'base':str(root),'port':choose_port(),'instance':secrets.token_urlsafe(24)}
+        atomic(cfg,json_bytes(conf))
+        subprocess.run([sys.executable,str(app/'server.py'),'refresh'],cwd=app,check=True)
+        with contextlib.closing(sqlite3.connect(state/'library.sqlite3')) as c:check_db(c)
+        receipt={'version':(repo/'VERSION').read_text().strip(),'hashes':{n:sha(app/n) for n in names},'launcher_hash':hashlib.sha256(launcher_data).hexdigest(),'repository':str(repo)}
+        atomic(state/'git-deployment.json',json_bytes(receipt))
+        launcher.parent.mkdir(parents=True,exist_ok=True)
+        fd=os.open(launcher,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o700);made.append(launcher)
+        with os.fdopen(fd,'wb') as f:f.write(launcher_data)
+    except BaseException:
+        for path in reversed(made):
+            if path==launcher:path.unlink(missing_ok=True)
+            else:shutil.rmtree(path)
+        raise
+    print('Installed:',receipt['version'],'\nLibrary:',root,'\nOpen:',launcher)
+    print('Optional desktop menu entry: library --desktop')
+
+def readonly(path):
+    c=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=30)
+    c.execute('PRAGMA trusted_schema=OFF')
+    c.execute('PRAGMA query_only=ON')
+    return c
+
+def check_db(c):
+    if c.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]:raise ValueError('SQLite integrity check failed')
+
+def schema(c):
+    rows=c.execute("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").fetchall()
+    if any(row[0] not in ('table','index') or not isinstance(row[3],str) or (row[0]=='table' and not re.match(r'^CREATE TABLE\b',row[3],re.I)) for row in rows):raise ValueError('Unexpected database objects')
+    return rows
+
+def snapshot(db,dst):
+    if not db.is_file() or db.is_symlink():raise ValueError('Database missing or unsafe')
+    with contextlib.closing(readonly(db)) as src,contextlib.closing(sqlite3.connect(dst)) as out:
+        src.backup(out);check_db(out)
+    dst.chmod(0o600)
+
+def version(state):
+    return json.loads((state/'git-deployment.json').read_text())['version']
+
+def export_archive(state,output):
+    output=Path(output).expanduser().absolute()
+    if output.exists() or output.is_symlink():raise ValueError('Backup destination exists; choose a new file')
+    if not output.parent.is_dir():raise ValueError('Backup destination directory does not exist')
+    with tempfile.TemporaryDirectory(dir=state,prefix='.snapshot-') as tmp:
+        db=Path(tmp)/'library.sqlite3';snapshot(state/'library.sqlite3',db)
+        if db.stat().st_size>MAX_DB:raise ValueError('Database exceeds portable archive limit')
+        manifest={'format':FORMAT,'version':version(state),'created':datetime.datetime.now(datetime.timezone.utc).isoformat(),'database_bytes':db.stat().st_size,'sha256':sha(db)}
+        fd,name=tempfile.mkstemp(dir=output.parent,prefix='.libra-');os.close(fd);temp=Path(name)
+        try:
+            with zipfile.ZipFile(temp,'w',compression=zipfile.ZIP_STORED) as z:
+                z.writestr('manifest.json',json_bytes(manifest));z.write(db,'library.sqlite3')
+            with temp.open('rb') as f:os.fsync(f.fileno())
+            os.link(temp,output)
+        finally:temp.unlink(missing_ok=True)
+    print('Backup created:',output)
+    return output
+
+def unpack(source,dst,expected_version):
+    source=Path(source).expanduser()
+    if not source.is_file():raise ValueError('Backup file does not exist')
+    with zipfile.ZipFile(source) as z:
+        infos=z.infolist()
+        if sorted(i.filename for i in infos)!=['library.sqlite3','manifest.json']:raise ValueError('Unexpected archive contents')
+        meta=z.getinfo('manifest.json');data=z.getinfo('library.sqlite3')
+        if meta.file_size>16384 or data.file_size<=0 or data.file_size>MAX_DB or any(i.compress_type!=zipfile.ZIP_STORED for i in infos):raise ValueError('Unsupported archive size or compression')
+        manifest=json.loads(z.read(meta))
+        if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version')!=expected_version:raise ValueError('Backup must use the same Libra version')
+        if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')
+        with z.open(data) as src,dst.open('xb') as out:shutil.copyfileobj(src,out,1024*1024)
+        if sha(dst)!=manifest.get('sha256'):raise ValueError('Backup checksum mismatch')
+    with contextlib.closing(readonly(dst)) as c:check_db(c);schema(c)
+
+def owned_servers(app):
+    result=[]
+    for p in Path('/proc').iterdir():
+        if not p.name.isdigit():continue
+        try:
+            if p.stat().st_uid!=os.getuid():continue
+            argv=[os.fsdecode(x) for x in (p/'cmdline').read_bytes().split(b'\0') if x]
+            if len(argv)==3 and Path(argv[0]).name.startswith('python') and Path(argv[1]).resolve()==(app/'server.py').resolve() and argv[2]=='serve':result.append(int(p.name))
+        except (OSError,ValueError):pass
+    return result
+
+def port_busy(conf):
+    with socket.socket() as sock:
+        sock.settimeout(.3)
+        return sock.connect_ex(('127.0.0.1',conf['port']))==0
+
+@contextlib.contextmanager
+def maintenance(app,state,conf):
+    with (state/'launch.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        with (state/'serve.lock').open('a') as serve:
+            try:fcntl.flock(serve,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:raise ValueError('Close reader tabs and run library --stop first')
+            if owned_servers(app) or port_busy(conf):raise ValueError('Server or port still active; close tabs and run library --stop')
+            yield
+
+def stop(app,state,conf):
+    with (state/'launch.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        pids=owned_servers(app)
+        if len(pids)>1:raise ValueError('Multiple servers; inspect them manually')
+        if pids:
+            pid=pids[0]
+            if pid not in owned_servers(app):raise ValueError('Server changed; retry')
+            os.kill(pid,signal.SIGTERM)
+            for _ in range(100):
+                if not owned_servers(app) and not port_busy(conf):break
+                time.sleep(.1)
+            else:raise ValueError('Server did not stop')
+        elif port_busy(conf):raise ValueError('Unrelated service uses the library port')
+    print('Library server stopped')
+
+def refresh_staged(app,db,root):
+    code="import server,sys;from pathlib import Path;server.DB=Path(sys.argv[1]);server.base=lambda:Path(sys.argv[2]);server.refresh()"
+    subprocess.run([sys.executable,'-c',code,str(db),str(root)],cwd=app,check=True)
+
+def replace_data(app,state,cfg,source=None,new_root=None):
+    conf=read_config(cfg);db=state/'library.sqlite3'
+    root=root_path(new_root if new_root is not None else conf['base'])
+    with maintenance(app,state,conf):
+        if read_config(cfg)!=conf:raise ValueError('Configuration changed; retry')
+        with tempfile.TemporaryDirectory(dir=state,prefix='.restore-') as tmp:
+            tmp=Path(tmp);staged=tmp/'staged.sqlite3';prior=tmp/'prior.sqlite3'
+            snapshot(db,prior)
+            if source is not None:unpack(source,staged,version(state))
+            else:snapshot(db,staged)
+            with contextlib.closing(readonly(prior)) as old,contextlib.closing(readonly(staged)) as candidate:
+                if schema(old)!=schema(candidate):raise ValueError('Database schema mismatch; restore into a matching Libra installation')
+            refresh_staged(app,staged,root)
+            with contextlib.closing(readonly(staged)) as candidate:check_db(candidate)
+            backup_dir=state/'backups';backup_dir.mkdir(mode=0o700,exist_ok=True)
+            name='before-restore-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.libra.zip'
+            export_archive(state,backup_dir/name)
+            old_config=cfg.read_bytes()
+            try:
+                with contextlib.closing(readonly(staged)) as src,contextlib.closing(sqlite3.connect(db)) as dst:src.backup(dst);check_db(dst)
+                atomic(cfg,json_bytes({**conf,'base':str(root)}))
+            except BaseException:
+                with contextlib.closing(readonly(prior)) as src,contextlib.closing(sqlite3.connect(db)) as dst:src.backup(dst)
+                atomic(cfg,old_config)
+                raise
+    print('User data restored.' if source else 'Library location changed.','\nLibrary:',root,'\nOriginal book files unchanged. Open: library')
+
+def desktop(launcher):
+    directory=xdg('XDG_DATA_HOME','.local/share')/'applications';directory.mkdir(parents=True,exist_ok=True)
+    target=directory/'libra-local.desktop'
+    executable=str(launcher)
+    if any(ch in executable for ch in ('\n','\r','\\','"','$',chr(96),'%')):raise ValueError('Unsupported desktop launcher path; use terminal launcher')
+    contents=('[Desktop Entry]\nType=Application\nName=Либра.\nName[en]=Libra\nComment=Local personal library\nExec="'+executable+'"\nTerminal=false\nCategories=Education;Office;\nIcon=accessories-dictionary\n').encode()
+    if target.is_symlink() or (target.exists() and target.read_bytes()!=contents):raise ValueError('Desktop entry already exists; not overwriting')
+    if not target.exists():
+        fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644)
+        with os.fdopen(fd,'wb') as f:f.write(contents)
+    print('Desktop menu entry:',target)
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    g=parser.add_mutually_exclusive_group(required=True)
+    g.add_argument('--backup','--export',dest='backup')
+    g.add_argument('--restore','--import',dest='restore')
+    g.add_argument('--relocate')
+    g.add_argument('--stop',action='store_true')
+    g.add_argument('--desktop',action='store_true')
+    parser.add_argument('--library-root')
+    parser.add_argument('--yes',action='store_true',help='Confirm replacement of the current user database')
+    a=parser.parse_args()
+    app,state,cfg,launcher=locations()
+    try:
+        if a.library_root is not None and not a.restore:raise ValueError('--library-root is only valid with --restore')
+        if a.desktop:desktop(launcher);return
+        conf=read_config(cfg)
+        if a.stop:stop(app,state,conf)
+        elif a.backup:
+            with (state/'launch.lock').open('a') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX);export_archive(state,a.backup)
+        else:
+            if a.restore and not a.yes:raise ValueError('Restore replaces all current user data. Close tabs, back up, and pass --yes explicitly.')
+            replace_data(app,state,cfg,a.restore,a.library_root if a.restore else a.relocate)
+    except (OSError,ValueError,RuntimeError,sqlite3.Error,zipfile.BadZipFile,subprocess.CalledProcessError) as e:
+        raise SystemExit('Libra: '+str(e))
+if __name__=='__main__':main()

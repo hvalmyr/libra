@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import math
+import math, fcntl
 import argparse, csv, hashlib, json, os, secrets, sqlite3, subprocess, sys, time, uuid, shutil, tempfile, threading, re, datetime, zipfile, posixpath
 from urllib.parse import parse_qs, unquote
 from xml.etree import ElementTree as ET
@@ -933,7 +933,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.4.1','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.1','instance':config()['instance']})
         if urlparse(self.path).path in ('/workspace','/workspace.mjs'):
             if self.headers.get('Sec-Fetch-Site')=='cross-site':return self.reply(403,{'error':'Forbidden'})
             if urlparse(self.path).path=='/workspace.mjs':return self.reply(200,(APP/'workspace.mjs').read_bytes(),'text/javascript')
@@ -1014,10 +1014,14 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('action',choices=['refresh','serve']);a=p.parse_args()
     if a.action=='refresh': refresh()
     else:
-        with connect(): pass
-        def terminate(*_):raise SystemExit(0)
-        signal.signal(signal.SIGTERM,terminate)
-        try:
-            with ThreadingHTTPServer(('127.0.0.1',port()),Handler) as http:http.serve_forever()
-        finally:AI_OUTLINES.close()
+        STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
+        with (STATE/'serve.lock').open('a') as lock:
+            try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:raise SystemExit('Library server or maintenance already active')
+            with connect(): pass
+            def terminate(*_):raise SystemExit(0)
+            signal.signal(signal.SIGTERM,terminate)
+            try:
+                with ThreadingHTTPServer(('127.0.0.1',port()),Handler) as http:http.serve_forever()
+            finally:AI_OUTLINES.close()
 if __name__=='__main__': main()
