@@ -225,7 +225,7 @@ with patch.object(server,'reader_file',return_value=(p,None)):
         self.execute(r"""import server,reading_stats,time,datetime
 from pathlib import Path
 from unittest.mock import patch
-p=Path(server.STATE.parent)/'fixture.pdf';p.write_bytes(b'PDF')
+p=Path(server.STATE.parent)/'fixture.pdf';p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b'PDF')
 now=1764590400000
 sig=server.features.file_signature(p.stat())
 obj={'path':'Books/a.pdf','signature':sig,'action':'record'}

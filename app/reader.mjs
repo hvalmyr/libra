@@ -564,7 +564,7 @@ const annotationUI=annotations({
 });
 const readingStats=attachReadingStats({
  post,identity:()=>info?{path,signature:info.sourceSignature}:null,
- reading:()=>ready&&!rendering&&!controls&&!$('message').textContent&&!document.querySelector('.annotation-menu:not([hidden])')&&(mode!=='continuous'||painted.has(current))
+ reading:()=>ready&&!rendering&&!controls&&!$('message').textContent&&!document.querySelector('.annotation-menu:not([hidden])')&&(mode!=='continuous'||!!slots[current-1]?.querySelector('.pdf-page'))
 });
 $('readingStats').onclick=()=>{if(!ready||!doc)return;const p=pop('reading-stats','Статистика чтения');if(p)showReadingStats(p,readingStats,current+' из '+doc.numPages+' стр. · '+Math.round(current/doc.numPages*100)+'%')};
 try{document.documentElement.dataset.pageTone=localStorage.getItem('libra-page-tone')||'original'}catch{}setTimeout(()=>$('hint').classList.add('fade'),4500);init();

@@ -104,6 +104,15 @@ try:
         assert "script-src 'self'" in r.headers['Content-Security-Policy']
     with request(q) as r:b=json.load(r)
     assert b['title']=='Тестовая книга' and len(b['chapters'])==2 and b['tracked']
+    import time
+    end=int(time.time()*1000)
+    reading={'path':path,'signature':b['sourceSignature'],'action':'record','start_ms':end-2000,'end_ms':end}
+    with request('/api/reading-stats',reading,b['token']) as r:assert json.load(r)['added_ms']==2000
+    with request('/api/reading-stats',reading,b['token']) as r:assert json.load(r)['added_ms']==0
+    with request('/api/reading-stats',{**reading,'action':'summary'},b['token']) as r:assert json.load(r)['total_ms']==2000
+    try:request('/api/reading-stats',reading,'wrong')
+    except urllib.error.HTTPError as e:assert e.code==403
+    else:raise AssertionError('unauthorized reading stats')
     with server.connect() as c:
         ident=c.execute('SELECT id FROM items WHERE path=?',(path,)).fetchone()[0]
         c.execute('INSERT INTO progress VALUES(?,?,?)',(ident,'Не начато',json.dumps({'favorite':True,'note':'keep'})))
