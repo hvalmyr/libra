@@ -121,7 +121,14 @@ function appearance(){
  p.append(button('Полноэкранный режим',()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>{});closePanel()},'result'));
 }
 function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',true);if(!p)return;
- info.chapters.forEach((c,i)=>p.append(button(c.title,()=>{openChapter(i);closePanel()},'result'+(i===current?' active':''))));
+ // Structural headings are derived from the sanitized tree without splitting chapters or shifting annotation units.
+ function headings(v,out){if(!Array.isArray(v)||v[0]==='img')return;if(/^h[1-6]$/.test(v[0]))out.push(textOf(v).replace(/\s+/g,' ').trim());for(const x of v[1])headings(x,out)}
+ info.chapters.forEach((c,i)=>{
+  p.append(button(c.title,()=>{openChapter(i);closePanel()},'result'+(i===current?' active':'')));
+  const h=[];headings(c.tree,h);h.forEach((title,index)=>{if(!title||index===0&&title===c.title)return;
+   const b=button(title.slice(0,250),()=>{openChapter(i,0,false);closePanel();requestAnimationFrame(()=>{const target=article.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];if(target){stage.scrollTop+=target.getBoundingClientRect().top-stage.getBoundingClientRect().top-50}update();persist()})},'result ebook-subheading');p.append(b)
+  })
+ });
 }
 function currentMark(){return info?.bookmarks?.find(x=>x.chapter===current&&Math.abs(x.offset-offset())<=Math.max(.000002,1/Math.max(1,stage.scrollHeight-stage.clientHeight)))}
 async function mark(){

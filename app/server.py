@@ -40,6 +40,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS ebook_positions(id TEXT PRIMARY KEY,chapter INTEGER NOT NULL,offset REAL NOT NULL,progress REAL NOT NULL,updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS annotations(book TEXT NOT NULL,id TEXT NOT NULL,unit INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,quote TEXT NOT NULL,kind TEXT NOT NULL,color TEXT NOT NULL,note TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS ebook_bookmarks(id TEXT NOT NULL,chapter INTEGER NOT NULL,offset REAL NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(id,chapter));
+        CREATE TABLE IF NOT EXISTS generated_outlines(book TEXT NOT NULL,signature TEXT NOT NULL,pages INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(book,signature));
         CREATE TABLE IF NOT EXISTS ocr_pages(book TEXT NOT NULL,signature TEXT NOT NULL,page INTEGER NOT NULL,language TEXT NOT NULL,payload TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,signature,page));
         CREATE TABLE IF NOT EXISTS annotation_segments(book TEXT NOT NULL,id TEXT NOT NULL,segments TEXT NOT NULL,PRIMARY KEY(book,id));
         CREATE TABLE IF NOT EXISTS bookmark_notes(book TEXT NOT NULL,unit INTEGER NOT NULL,note TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(book,unit));
@@ -324,7 +325,7 @@ def reader_state(rel):
     rec=json.loads(row['payload']) if row else {}
     if row:
         with connect() as c:rec.update(features.overrides(c,key))
-    return dict(path=rel,title=rec.get('title',p.stem),author=rec.get('author',''),page=r['page'] if r else max(1,detail.get('page',1)),zoom=r['zoom'] if r else 'page',theme=prefs.get('theme','light'),status=d['status'] if d and d['status'] in STATUSES else STATUSES[0],tracked=bool(row),bookmarks=bookmarks,token=TOKEN)
+    return dict(path=rel,title=rec.get('title',p.stem),author=rec.get('author',''),page=r['page'] if r else max(1,detail.get('page',1)),zoom=r['zoom'] if r else 'page',theme=prefs.get('theme','light'),status=d['status'] if d and d['status'] in STATUSES else STATUSES[0],tracked=bool(row),bookmarks=bookmarks,token=TOKEN,sourceSignature=features.file_signature(p.stat()))
 
 def valid_zoom(v):
     return isinstance(v,str) and (v in ('width','page') or bool(re.fullmatch(r'[1-9][0-9]{1,2}',v)) and 10<=int(v)<=500)
@@ -622,6 +623,31 @@ def serve_document(self,rel,head=False):
                 self.wfile.write(chunk);remaining-=len(chunk)
         except (BrokenPipeError,ConnectionResetError):pass
 
+def generated_outline(obj):
+    rel=obj.get('path');p,row=reader_file(rel);key=row['id'] if row else 'path:'+rel
+    signature=features.file_signature(p.stat());action=obj.get('action');pages=obj.get('pages')
+    if signature!=obj.get('signature'):raise ValueError('Документ изменился. Открой его заново.')
+    if type(pages) is not int or not 1<=pages<=100000 or action not in ('get','put','remove'):raise ValueError('Некорректное оглавление')
+    if action=='put':
+        entries=obj.get('entries')
+        if not isinstance(entries,list) or len(entries)>1000:raise ValueError('Максимум 1000 разделов')
+        clean=[]
+        for e in entries:
+            if not isinstance(e,dict) or set(e)!={'title','page'} or type(e['page']) is not int or not 1<=e['page']<=pages or not isinstance(e['title'],str) or not 1<=len(e['title'].strip())<=250:raise ValueError('Некорректный раздел')
+            title=' '.join(e['title'].split())
+            if not title:raise ValueError('Пустой заголовок')
+            clean.append({'title':title,'page':e['page']})
+        clean.sort(key=lambda e:e['page'])
+    with connect() as c:
+        if action!='get':c.execute('BEGIN IMMEDIATE')
+        confirm_ebook(c,rel,row,key)
+        if features.file_signature(p.stat())!=signature:raise ValueError('Документ изменился. Открой его заново.')
+        if action=='put':
+            c.execute('INSERT INTO generated_outlines VALUES(?,?,?,?) ON CONFLICT(book,signature) DO UPDATE SET pages=excluded.pages,payload=excluded.payload',(key,signature,pages,encode(clean)))
+        elif action=='remove':c.execute('DELETE FROM generated_outlines WHERE book=? AND signature=?',(key,signature))
+        result=c.execute('SELECT payload FROM generated_outlines WHERE book=? AND signature=? AND pages=?',(key,signature,pages)).fetchone()
+        return {'entries':json.loads(result[0]) if result else None}
+
 OCR_SLOT=threading.Lock()
 
 def ocr_search(obj):
@@ -718,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.3','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.4','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
@@ -760,6 +786,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif self.path=='/api/text-status':result=features.index_status(c,search_root())
                     else:result=features.search(c,obj.get('query'),search_root())
                 return self.reply(200,result)
+            if self.path=='/api/generated-outline':return self.reply(200,generated_outline(obj))
             if self.path=='/api/ocr-search':return self.reply(200,ocr_search(obj))
             if self.path=='/api/ocr-page':return self.reply(200,ocr_page(obj))
             if self.path=='/api/bookmark-note':return self.reply(200,bookmark_note_change(obj))

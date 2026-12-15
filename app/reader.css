@@ -193,3 +193,5 @@ html[data-panel-side=right] .annotation-editor{margin:auto 18px auto auto}
 /* Hover and keyboard focus highlight the entire quote action, including its palette. */
 .annotation-menu-row:hover,.annotation-menu-row:focus-within{background:var(--hover)}
 .annotation-menu-row>.annotation-action:hover{background:transparent}
+
+.generated-outline-tools{display:grid;gap:7px;padding:8px 0}.generated-outline-tools .empty{padding:0;margin:0;font-size:12px;color:var(--sub)}.generated-outline-tools label{font-size:12px;color:var(--sub);display:flex;align-items:flex-start;gap:5px}.outline-tool{padding:7px 8px;border:1px solid var(--line);border-radius:5px;text-align:left}.generated-outline-edit{display:grid;gap:6px}.generated-outline-row{display:grid;grid-template-columns:minmax(0,1fr) 54px 25px;gap:3px;align-items:center}.generated-outline-row input{min-width:0;width:100%;padding:5px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px}.generated-outline-row button{padding:3px;text-align:center}.ebook-subheading{padding-left:18px!important;color:var(--sub);font-size:12px}

@@ -137,3 +137,30 @@ with server.connect() as c:
 assert server.ocr_page({**obj,'action':'recognize','language':'rus'})==result
 """
             subprocess.run([sys.executable,'-c',code],env=env,check=True)
+
+    def test_generated_outline_storage_and_invalidation(self):
+        self.execute(r"""import server,os
+from pathlib import Path
+from unittest.mock import patch
+p=Path(os.environ['TEST_ROOT'])/'book.pdf';p.write_bytes(b'PDF')
+obj={'path':'Books/book.pdf','pages':10,'signature':server.features.file_signature(p.stat())}
+with patch.object(server,'reader_file',return_value=(p,None)):
+    assert server.generated_outline({**obj,'action':'get'})['entries'] is None
+    entries=[{'title':' Chapter 2 ','page':5},{'title':'Chapter 1','page':1}]
+    result=server.generated_outline({**obj,'action':'put','entries':entries})['entries']
+    assert result==[{'title':'Chapter 1','page':1},{'title':'Chapter 2','page':5}]
+    assert server.generated_outline({**obj,'action':'get'})['entries']==result
+    for bad in ([{'title':'bad','page':11}],[{'title':'','page':1}],[{'title':'bad','page':True}]):
+        try:server.generated_outline({**obj,'action':'put','entries':bad})
+        except ValueError:pass
+        else:raise AssertionError(bad)
+    assert server.generated_outline({**obj,'action':'get'})['entries']==result
+    p.write_bytes(b'Changed PDF')
+    try:server.generated_outline({**obj,'action':'get'})
+    except ValueError:pass
+    else:raise AssertionError('stale signature accepted')
+    obj['signature']=server.features.file_signature(p.stat())
+    assert server.generated_outline({**obj,'action':'get'})['entries'] is None
+    server.generated_outline({**obj,'action':'put','entries':result})
+    assert server.generated_outline({**obj,'action':'remove'})['entries'] is None
+""")

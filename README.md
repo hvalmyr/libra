@@ -4,7 +4,7 @@ Local-first personal library for Linux. Python standard-library server, SQLite, 
 
 ## Existing installation
 
-This repository starts at **4.3.2**; the current release is **5.1.3**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
+This repository starts at **4.3.2**; the current release is **5.1.4**. It supports adopting an already installed 4.3.2 or upgrading an unmodified 4.3.1. It is not a clean-install package. Existing PDF.js and the `library` launcher are prerequisites.
 
 ```sh
 python3 deploy.py
@@ -80,3 +80,6 @@ python3 -m unittest discover -s tests -v
 ```
 
 The included checks are smoke tests, not a full browser/PDF.js suite. Real reader and Yomitan testing remains a separate integration task.
+
+## Generated table of contents (5.1.4)
+For PDFs without a native outline, open the outline panel and generate a local outline from text layout and chapter patterns. Existing cached OCR is reused; optional OCR recognizes up to 20 otherwise textless pages per run. A scan is limited to 5,000 pages and 1,000 saved entries, reports coverage, and can be stopped. Generated headings are heuristic and can be renamed, added, removed or assigned to another page. They are stored in SQLite against the exact file signature; the PDF is never modified. Native PDF outlines take precedence. EPUB and FB2 use their existing chapter structure plus internal heading navigation without changing chapter indices or annotation anchors. TXT is not a native reader format.
