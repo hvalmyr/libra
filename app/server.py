@@ -153,7 +153,29 @@ def clean_preferences(pp, items):
             tid=ident(t.get('id')); title2=string(t.get('title'),300).strip(); material=string(t.get('material',''),80)
             if not title2 or tid in tids or type(t.get('done')) is not bool: raise ValueError('Invalid task')
             tids.add(tid)
-            clean.append(dict(id=tid,title=title2,material=material,due=date(t.get('due','')),done=t['done']))
+            due=date(t.get('due',''))
+            repeat=t.get('repeat','none')
+            if repeat not in ('none','daily','weekly'):raise ValueError('Invalid recurrence')
+            until=date(t.get('until',''))
+            if repeat!='none' and (not due or until and until<due):raise ValueError('Invalid recurrence dates')
+            if repeat=='none':until=''
+            clock=string(t.get('time',''),5)
+            if clock and not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',clock):raise ValueError('Invalid session time')
+            minutes=t.get('minutes',0)
+            if type(minutes) is not int or not 0<=minutes<=1440:raise ValueError('Invalid session duration')
+            unit=t.get('unit',None)
+            if unit is not None and (type(unit) is not int or not 0<=unit<=100000):raise ValueError('Invalid material location')
+            lesson=string(t.get('lesson',''),2048)
+            if lesson and (not lesson.startswith('Courses/') or '\\' in lesson or any(x in ('','.','..') for x in lesson.split('/'))):raise ValueError('Invalid lesson path')
+            completed=t.get('completedDates',[])
+            if not isinstance(completed,list) or len(completed)>3660:raise ValueError('Invalid completion history')
+            days=set()
+            for v in completed:
+                v=date(v)
+                if not v or repeat=='none' or v<due or until and v>until:raise ValueError('Invalid occurrence date')
+                if repeat=='weekly' and (datetime.date.fromisoformat(v)-datetime.date.fromisoformat(due)).days%7:raise ValueError('Invalid weekly occurrence')
+                days.add(v)
+            clean.append(dict(id=tid,title=title2,material=material,due=due,done=t['done'],repeat=repeat,until=until,time=clock,minutes=minutes,unit=unit,lesson=lesson,completedDates=sorted(days)))
         result.append(dict(id=pid,title=title,goal=string(p.get('goal',''),2000),due=date(p.get('due','')),tasks=clean))
     out['plans']=result
     return out
@@ -690,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'4.8.0','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'5.1.0','instance':config()['instance']})
         if self.path=='/reader/catalog':
             with connect() as c:
                 data=[]
