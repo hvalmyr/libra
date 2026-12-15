@@ -94,7 +94,7 @@ assert.match(css,/\.calendar-day\[aria-pressed=true\]\{[^}]*background:var\(--ac
     def test_smart_scheduler(self):
         code=r"""const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('app/views.js','utf8');
-const a=source.indexOf('function smartSchedule('),b=source.indexOf('function renderSmartPlanner(',a);
+const a=source.indexOf('function smartSchedule('),b=source.indexOf('function renderReadingPlanner(',a);
 assert(a>=0&&b>a);
 vm.runInNewContext(source.slice(a,b)+`
 const t=(id,minutes,due='',extra={})=>({id,title:id,minutes,due,done:false,repeat:'none',time:'',...extra});
@@ -112,6 +112,27 @@ assert.equal(repeated.changes[0].day,'2027-01-04');assert.equal(repeated.changes
 assert.throws(()=>smartSchedule(plans,{...opts,budget:0}));
 assert.throws(()=>smartSchedule(plans,{...opts,start:'2027-02-30'}));
 assert.throws(()=>smartSchedule(plans,{...opts,end:'2028-01-04'}));
+const book={material:'book',maxPages:100,first:1,last:45,pagesPerHour:30,sessionMinutes:40};
+const reading=readingSchedule([{id:'p',tasks:[]},{id:'other',tasks:[t('fixed',30,'2027-01-04')]}],opts,book);
+assert.equal(reading.remaining,0);assert.equal(reading.sessions[0].first,1);assert.equal(reading.sessions[0].last,15);assert.equal(reading.sessions.at(-1).last,45);
+for(let i=1;i<reading.sessions.length;i++){assert.equal(reading.sessions[i].first,reading.sessions[i-1].last+1);assert(reading.sessions[i].day>=reading.sessions[i-1].day)}
+assert.equal(readingSchedule([{id:'p',tasks:[]}],{...opts,end:opts.start},{...book,last:100}).remaining,70);
+assert.throws(()=>readingSchedule([{id:'p',tasks:[t('range',10,'',{material:'book',unit:5,endUnit:9})]}],opts,book));
+assert.throws(()=>readingSchedule([{id:'p',tasks:[]}],opts,{...book,last:101}));
 `,{assert});
 """
         subprocess.run(['node','-e',code],cwd=ROOT,check=True)
+
+    def test_reading_range_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env={**os.environ,'XDG_STATE_HOME':tmp,'PYTHONPATH':str(ROOT/'app')}
+            code=r"""import server
+task={'id':'t','title':'Read','material':'book','due':'2027-01-04','done':False,'unit':12,'endUnit':20}
+p={'id':'p','title':'Plan','goal':'','due':'','tasks':[task]}
+assert server.clean_preferences({'plans':[p]}, {})['plans'][0]['tasks'][0]['endUnit']==20
+for changes in ({'endUnit':11},{'endUnit':True},{'unit':0},{'material':''},{'repeat':'daily'},{'endUnit':100001}):
+    try:server.clean_preferences({'plans':[{**p,'tasks':[{**task,**changes}]}]}, {})
+    except ValueError:pass
+    else:raise AssertionError(changes)
+"""
+            subprocess.run([sys.executable,'-c',code],env=env,check=True)

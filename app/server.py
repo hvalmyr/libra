@@ -182,7 +182,12 @@ def clean_preferences(pp, items):
                 if not v or repeat=='none' or v<due or until and v>until:raise ValueError('Invalid occurrence date')
                 if repeat=='weekly' and (datetime.date.fromisoformat(v)-datetime.date.fromisoformat(due)).days%7:raise ValueError('Invalid weekly occurrence')
                 days.add(v)
-            clean.append(dict(id=tid,title=title2,material=material,due=due,done=t['done'],repeat=repeat,until=until,time=clock,minutes=minutes,unit=unit,lesson=lesson,completedDates=sorted(days)))
+            entry=dict(id=tid,title=title2,material=material,due=due,done=t['done'],repeat=repeat,until=until,time=clock,minutes=minutes,unit=unit,lesson=lesson,completedDates=sorted(days))
+            end_unit=t.get('endUnit')
+            if end_unit is not None:
+                if type(end_unit) is not int or type(unit) is not int or not 1<=unit<=end_unit<=100000 or not material or lesson or repeat!='none':raise ValueError('Invalid reading range')
+                entry['endUnit']=end_unit
+            clean.append(entry)
         result.append(dict(id=pid,title=title,goal=string(p.get('goal',''),2000),due=date(p.get('due','')),tasks=clean))
     out['plans']=result
     return out
