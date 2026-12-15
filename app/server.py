@@ -44,6 +44,14 @@ def connect():
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT OR IGNORE INTO settings VALUES('revision','0'); INSERT OR IGNORE INTO settings VALUES('preferences','{}');''')
         c.executescript(features.SCHEMA)
+        c.executescript("""BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS ebook_marks_v2(id TEXT NOT NULL,chapter INTEGER NOT NULL,position INTEGER NOT NULL,created INTEGER NOT NULL,note TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL,PRIMARY KEY(id,chapter,position));
+        INSERT OR IGNORE INTO ebook_marks_v2
+        SELECT b.id,b.chapter,CAST(round(b.offset*1000000) AS INTEGER),b.created,coalesce(n.note,''),coalesce(n.updated,b.created)
+        FROM ebook_bookmarks b LEFT JOIN bookmark_notes n ON n.book=b.id AND n.unit=b.chapter
+        WHERE NOT EXISTS(SELECT 1 FROM settings WHERE key='ebook_marks_v2_migrated');
+        INSERT OR IGNORE INTO settings VALUES('ebook_marks_v2_migrated','1');
+        COMMIT;""")
         yield c
 
 def digest(p):
@@ -349,7 +357,7 @@ def ebook_state(rel):
         pos=c.execute('SELECT chapter,offset,progress FROM ebook_positions WHERE id=?',(key,)).fetchone()
         progress=c.execute('SELECT status FROM progress WHERE id=?',(key,)).fetchone() if row else None
         prefs=json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
-        marks=[dict(x) for x in c.execute('SELECT chapter,offset,created FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,)) if x['chapter']<len(book['chapters'])]
+        marks=[x for x in ebook_marks(c,key) if x['chapter']<len(book['chapters'])]
     rec=json.loads(row['payload']) if row else {}
     position=dict(pos) if pos and pos['chapter']<len(book['chapters']) else {'chapter':0,'offset':0,'progress':0}
     with connect() as c:override=features.overrides(c,key) if row else {}
@@ -385,18 +393,23 @@ def ebook_save(obj):
             c.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
     return {'ok':True,'status':status or STATUSES[0]}
 
+def ebook_marks(c,key):
+    return [dict(x) for x in c.execute('SELECT chapter,position/1000000.0 AS offset,created FROM ebook_marks_v2 WHERE id=? ORDER BY chapter,position',(key,))]
+
 def ebook_bookmark(obj):
     rel,row,key,chapter,offset=ebook_location(obj)
     action=obj.get('action')
     if action not in ('put','remove'):raise ValueError('Invalid bookmark action')
+    pos=round(offset*1000000)
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
         if action=='remove':
-            c.execute('DELETE FROM ebook_bookmarks WHERE id=? AND chapter=?',(key,chapter))
-            c.execute('DELETE FROM bookmark_notes WHERE book=? AND unit=?',(key,chapter))
+            c.execute('DELETE FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos))
         else:
-            c.execute('INSERT INTO ebook_bookmarks VALUES(?,?,?,?) ON CONFLICT(id,chapter) DO UPDATE SET offset=excluded.offset',(key,chapter,offset,int(time.time()*1000)))
-        return {'bookmarks':[dict(x) for x in c.execute('SELECT chapter,offset,created FROM ebook_bookmarks WHERE id=? ORDER BY chapter',(key,))]}
+            if c.execute('SELECT count(*) FROM ebook_marks_v2 WHERE id=?',(key,)).fetchone()[0]>=1000 and not c.execute('SELECT 1 FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos)).fetchone():raise ValueError('Максимум 1000 закладок на документ')
+            now=int(time.time()*1000)
+            c.execute('INSERT OR IGNORE INTO ebook_marks_v2 VALUES(?,?,?,?,?,?)',(key,chapter,pos,now,'',now))
+        return {'bookmarks':ebook_marks(c,key)}
 
 ANNOTATION_COLORS=('yellow','coral','blue','mint','gray')
 
@@ -409,10 +422,11 @@ def annotation_list(c,key):
     return [dict(r) for r in c.execute('SELECT id,unit,start,end,quote,kind,color,note,created,updated FROM annotations WHERE book=? ORDER BY unit,start,created',(key,))]
 
 def annotation_state(rel):
-    key,_,_=annotation_book(rel)
-    with connect() as c:return {'annotations':annotation_list(c,key),'bookmarkNotes':bookmark_notes(c,key)}
+    key,_,is_ebook=annotation_book(rel)
+    with connect() as c:return {'annotations':annotation_list(c,key),'bookmarkNotes':bookmark_notes(c,key,is_ebook)}
 
-def bookmark_notes(c,key):
+def bookmark_notes(c,key,is_ebook=False):
+    if is_ebook:return [dict(r) for r in c.execute("SELECT chapter AS unit,position/1000000.0 AS offset,note,updated FROM ebook_marks_v2 WHERE id=? AND note<>'' ORDER BY chapter,position",(key,))]
     return [dict(r) for r in c.execute('SELECT unit,note,updated FROM bookmark_notes WHERE book=? ORDER BY unit',(key,))]
 
 def bookmark_note_change(obj):
@@ -422,7 +436,19 @@ def bookmark_note_change(obj):
     note=features.clean_text(note,10000)
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
-        table,col=('ebook_bookmarks','chapter') if is_ebook else ('reader_bookmarks','page')
+        if is_ebook:
+            offset=obj.get('offset')
+            if offset is None:
+                positions=c.execute('SELECT position FROM ebook_marks_v2 WHERE id=? AND chapter=?',(key,unit)).fetchall()
+                if len(positions)!=1:raise ValueError('Укажи точную закладку')
+                pos=positions[0][0]
+            else:
+                if type(offset) not in (int,float) or not math.isfinite(offset) or not 0<=offset<=1:raise ValueError('Invalid offset')
+                pos=round(offset*1000000)
+            if not c.execute('SELECT 1 FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,unit,pos)).fetchone():raise ValueError('Закладка не найдена')
+            c.execute('UPDATE ebook_marks_v2 SET note=?,updated=? WHERE id=? AND chapter=? AND position=?',(note,int(time.time()*1000),key,unit,pos))
+            return {'bookmarkNotes':bookmark_notes(c,key,True)}
+        table,col=('reader_bookmarks','page')
         if not c.execute(f'SELECT 1 FROM {table} WHERE id=? AND {col}=?',(key,unit)).fetchone():raise ValueError('Закладка не найдена')
         now=int(time.time()*1000)
         if note:c.execute('INSERT INTO bookmark_notes VALUES(?,?,?,?) ON CONFLICT(book,unit) DO UPDATE SET note=excluded.note,updated=excluded.updated',(key,unit,note,now))
