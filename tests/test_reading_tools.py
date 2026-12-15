@@ -193,3 +193,21 @@ assert.deepEqual(Array.from(parseContentsPages('18-19, 21',100)),[18,19,21]);ass
 `,{assert});
 """
         subprocess.run(['node','-e',code],cwd=ROOT,check=True)
+
+
+    def test_ai_outline_compare_and_save(self):
+        self.execute(r"""import server,os
+from pathlib import Path
+from unittest.mock import patch
+p=Path(os.environ['TEST_ROOT'])/'book.pdf';p.write_bytes(b'PDF')
+obj={'path':'Books/book.pdf','pages':10,'signature':server.features.file_signature(p.stat())}
+first=[{'title':'Old','page':1,'level':0}]
+second=[{'title':'New','page':2,'level':0}]
+with patch.object(server,'reader_file',return_value=(p,None)):
+    server.generated_outline({**obj,'action':'put','entries':first,'expected':None})
+    try:server.generated_outline({**obj,'action':'put','entries':second,'expected':None})
+    except ValueError:pass
+    else:raise AssertionError('stale preview overwrote current outline')
+    assert server.generated_outline({**obj,'action':'get'})['entries']==first
+    assert server.generated_outline({**obj,'action':'put','entries':second,'expected':first})['entries']==second
+""")

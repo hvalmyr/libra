@@ -68,7 +68,7 @@ class AIOutlineTests(unittest.TestCase):
         selected=[2,4];owner=("Books/a.pdf","sig",10);calls=[]
         def fake(job,args,work,name,**kw):
             calls.append((name,args))
-            out=work/(name+".out");out.touch()
+            out=work/(name+".out");out.touch();(work/(name+".err")).touch()
             if name=="help":out.write_text("--ignore-user-config --ignore-rules --ephemeral --output-schema --output-last-message")
             elif name=="login":out.write_text("Logged in using ChatGPT")
             elif name=="pdfinfo":out.write_text("Pages: 10\n")
@@ -86,3 +86,35 @@ class AIOutlineTests(unittest.TestCase):
         self.assertEqual([x[0] for x in calls],["help","login","pdfinfo","render-2","render-4","codex"])
         self.assertEqual(job.usage,{"input_tokens":10,"output_tokens":5})
         self.assertEqual(job.entries[0]["title"],"Chapter")
+
+    def test_real_process_cancel_without_model(self):
+        import threading
+        job=ai.Job(("Books/a.pdf","sig",2),[1],lambda owner:Path("/unused"))
+        errors=[]
+        with tempfile.TemporaryDirectory() as tmp:
+            def worker():
+                try:job.run_process([sys.executable,"-c","import time;time.sleep(60)"],Path(tmp),"fake",timeout=10)
+                except Exception as exc:errors.append(exc)
+            thread=threading.Thread(target=worker);thread.start()
+            deadline=time.monotonic()+3
+            while job.proc is None and thread.is_alive() and time.monotonic()<deadline:time.sleep(.02)
+            with job.lock:proc=job.proc
+            job.stop.set()
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+            self.assertIsNotNone(proc)
+            self.assertIsNotNone(proc.poll())
+            self.assertEqual(len(errors),1)
+            self.assertIsInstance(errors[0],ai.Cancelled)
+
+    def test_api_login_never_launches_model(self):
+        job=ai.Job(("Books/a.pdf","sig",2),[1],lambda owner:Path("/unused"))
+        calls=[]
+        def fake(job,args,work,name,**kw):
+            calls.append(name)
+            out=work/(name+".out");(work/(name+".err")).touch()
+            out.write_text("--ignore-user-config --ignore-rules --ephemeral --output-schema --output-last-message" if name=="help" else "Logged in using an API key")
+            return out
+        with patch.object(ai.shutil,"which",side_effect=lambda n:"/usr/bin/"+n),patch.object(ai.Job,"run_process",fake):job.run()
+        self.assertEqual(job.status,"error")
+        self.assertEqual(calls,["help","login"])

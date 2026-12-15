@@ -56,7 +56,9 @@ def provider_env():
     allowed={"HOME","PATH","USER","LOGNAME","LANG","LC_ALL","LC_CTYPE","TZ","CODEX_HOME",
              "XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME","XDG_RUNTIME_DIR",
              "SSL_CERT_FILE","SSL_CERT_DIR","DBUS_SESSION_BUS_ADDRESS"}
-    return {k:v for k,v in os.environ.items() if k in allowed}
+    env={k:v for k,v in os.environ.items() if k in allowed}
+    env["LC_ALL"]="C"
+    return env
 
 def command(codex,work,images):
     args=[codex,"exec","--ignore-user-config","--ignore-rules","--ephemeral","--sandbox","read-only",
@@ -151,7 +153,7 @@ class Job:
                 login_text=login.read_text(encoding="utf-8",errors="replace")+" "+(work/"login.err").read_text(encoding="utf-8",errors="replace")
                 if "logged in using chatgpt" not in login_text.casefold():
                     raise ValueError("Требуется вход Codex через ChatGPT, не API-ключ.")
-                info=self.run_process([pdfinfo,str(path)],work,"pdfinfo")
+                info=self.run_process([pdfinfo,str(path)],work,"pdfinfo",env={**os.environ,"LC_ALL":"C"})
                 match=re.search(r"^Pages:\s*(\d+)\s*$",info.read_text(encoding="utf-8",errors="replace"),re.M)
                 if not match or int(match[1])!=self.owner[2]:raise ValueError("Число страниц PDF изменилось или не определено")
                 images=[];size=0

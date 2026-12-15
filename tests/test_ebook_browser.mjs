@@ -52,6 +52,15 @@ port=http.server_address[1]
 server.CONFIG.parent.mkdir(parents=True)
 server.CONFIG.write_text(json.dumps({'base':os.environ['LIBRA_TEST_ROOT'],'port':port,'instance':'browser-fixture'}))
 server.refresh()
+# No actual model calls: deterministic provider fixture exercises reader transport.
+def fake_ai(obj):
+    if obj.get('action')=='start':
+        assert obj['confirmed'] is True and obj['selected']==[2]
+        return dict(job_id='fixture',status='running',phase='Codex fixture',seconds=0)
+    assert obj['job_id']=='fixture'
+    if obj['action']=='cancel':return dict(job_id='fixture',status='cancelled',phase='Остановлено',seconds=1)
+    return dict(job_id='fixture',status='ready',phase='Черновик готов',seconds=1,entries=[dict(title='AI fixture heading',printed='3',level=0)],usage=dict(input_tokens=42,output_tokens=11))
+server.AI_OUTLINES.request=fake_ai
 Path(os.environ['LIBRA_TEST_PORT']).write_text(str(port))
 http.serve_forever()`],{env,cwd:app});
  const port=await waitFor(async()=>Number(await fs.readFile(path.join(tmp,'port'),'utf8')),'fixture server');
@@ -196,9 +205,23 @@ http.serve_forever()`],{env,cwd:app});
  await expect("[...document.querySelectorAll('#toc button')].some(b=>b.textContent==='Сгенерировать оглавление')",'generate outline action');
  await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сгенерировать оглавление').click()");
  await expect("document.querySelector('input[name=outline-mode]').checked && document.querySelectorAll('input[name=outline-mode]').length===2",'local outline default');
+ await evaluate("(()=>{window.__aiCalls=[];const original=window.fetch;window.fetch=(url,options)=>{if(url==='/api/outline-ai')window.__aiCalls.push(JSON.parse(options.body));return original(url,options)}})()");
  await evaluate("document.querySelectorAll('input[name=outline-mode]')[1].click()");
- await expect("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Запустить Codex').disabled",'AI consent required');
- await evaluate("document.querySelector('input[name=outline-mode]').click()");
+ await expect("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Запустить Codex').disabled && window.__aiCalls.length===0",'AI consent required');
+ await evaluate("[...document.querySelectorAll('#toc label')].find(l=>l.textContent.includes('Разрешаю отправку')).querySelector('input').click()");
+ await expect("![...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Запустить Codex').disabled && window.__aiCalls.length===0",'checkbox alone does not start AI');
+ await evaluate("(()=>{const range=document.querySelector('[aria-label=\"Страницы оглавления PDF\"]');range.value='2';range.dispatchEvent(new Event('input'))})()");
+ await expect("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Запустить Codex').disabled",'editing selection revokes consent');
+ await evaluate("[...document.querySelectorAll('#toc label')].find(l=>l.textContent.includes('Разрешаю отправку')).querySelector('input').click();[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Запустить Codex').click()");
+ await expect("document.querySelector('[aria-label=\"Страница PDF для печатной 1\"]')!==null && document.getElementById('toc').textContent.includes('токены: вход 42')",'AI draft mapping and usage (mocked provider)');
+ await expect("window.__aiCalls.filter(r=>r.action==='start').length===1 && window.__aiCalls[0].confirmed===true",'one explicit start');
+ await evaluate("document.querySelector('[aria-label=\"Страница PDF для печатной 1\"]').value='4';[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Проверить разделы').click()");
+ await expect("document.querySelector('.generated-outline-row input').value==='AI fixture heading' && document.querySelector('.generated-outline-row').children[1].value==='6'",'AI draft editable');
+ await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Отмена').click()");
+ await expect("[...document.querySelectorAll('#toc button')].some(b=>b.textContent==='Сгенерировать оглавление')",'cancel draft preserves original');
+ await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Сгенерировать оглавление').click()");
+ await expect("document.querySelector('input[name=outline-mode]').checked",'new task defaults to local');
+
  await evaluate("(()=>{const s=document.querySelector('[aria-label=\"Способ генерации\"]');s.value='auto';s.dispatchEvent(new Event('change'))})()");
  await evaluate("[...document.querySelectorAll('#toc button')].find(b=>b.textContent==='Распознать и проверить').click()");
  await expect("document.querySelectorAll('.generated-outline-row').length===2",'outline preview before saving');
