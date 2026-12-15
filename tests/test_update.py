@@ -30,11 +30,11 @@ class Update(unittest.TestCase):
         if cmd[0]=="status":return self.dirty
         if cmd[0]=="rev-parse":return self.head if cmd[1]=="HEAD" else self.target
         raise AssertionError(args)
-    def run(self,args,**kw):
+    def fake_run(self,args,**kw):
         self.calls.append(args)
         if args[0]=="git" and args[3]=="merge":self.head=self.target
     def invoke(self):
-        with patch.object(launcher.subprocess,"check_output",side_effect=self.output),patch.object(launcher.subprocess,"run",side_effect=self.run):
+        with patch.object(launcher.subprocess,"check_output",side_effect=self.output),patch.object(launcher.subprocess,"run",side_effect=self.fake_run):
             launcher.update(self.state)
     def test_update(self):
         self.invoke()
