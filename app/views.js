@@ -41,16 +41,22 @@ function cycleInfo(day,start){
 }
 function cycleLabel(c){return c?'Год '+c.year+' · Неделя '+c.week+'/52 · '+(c.rest?'Rest week':'Цикл '+c.cycle+'/12 · '+c.cycleWeek+'/4'):'До начала отсчёта'}
 let cycleOverview=false;
+function renderCalendarSettings(){
+ const host=$('calendarSettings');host.replaceChildren();
+ const setting=prefs.cycleCalendar||{enabled:false,start:''};
+ host.append(el('h3','','Календарь'));
+ const modeSelect=el('select');modeSelect.setAttribute('aria-label','Система календаря');
+ for(const [v,t] of [['ordinary','Обычный'],['cycle','52 недели · 12 циклов']]){const o=el('option','',t);o.value=v;modeSelect.append(o)}modeSelect.value=setting.enabled?'cycle':'ordinary';
+ const form=el('form','cycle-date-form'),date=el('input');date.type='date';date.required=true;date.step='7';date.min='0001-01-01';date.dataset.monday='true';date.setAttribute('aria-label','Понедельник начала отсчёта');date.value=setting.start||cycleShift(today(),-((new Date(today()).getUTCDay()+6)%7));
+ const apply=el('button','primary','Применить');apply.type='submit';form.append(date,apply);form.hidden=!setting.enabled;const feedback=errorLine();
+ host.append(field('Система календаря',modeSelect),form,feedback);decorateDate(date);
+ function commit(enabled,start){prefs.cycleCalendar={enabled,start};cycleOverview=false;save();render()}
+ modeSelect.onchange=()=>{form.hidden=modeSelect.value!=='cycle';if(form.hidden){commit(false,prefs.cycleCalendar?.start||'');return}if(cycleMonday(date.value))commit(true,date.value)};
+ form.onsubmit=e=>{e.preventDefault();if(!cycleMonday(date.value)){feedback.textContent='Выбери понедельник.';return}feedback.textContent='';commit(true,date.value)};
+ date.oninput=()=>feedback.textContent=date.value&&!cycleMonday(date.value)?'Начало должно приходиться на понедельник.':'';
+}
 function cycleControls(out){
- const setting=prefs.cycleCalendar||{enabled:false,start:''},box=el('div','cycle-settings'),label=el('label','cycle-switch'),check=el('input');check.type='checkbox';check.checked=setting.enabled;check.setAttribute('aria-label','52-недельный календарь');label.append(check,el('span','','52-недельный календарь'));box.append(label);
- const form=el('form','cycle-date-form'),date=el('input');date.type='date';date.required=true;date.step='7';date.min='0001-01-01';date.setAttribute('aria-label','Понедельник начала отсчёта');
- date.value=setting.start||cycleShift(today(),-((new Date(today()).getUTCDay()+6)%7));const apply=btn('Применить',()=>{},'primary');apply.type='submit';form.append(date,apply);form.hidden=!setting.enabled;
- const feedback=el('p','feature-feedback');box.append(form,feedback);
- function commit(enabled,start){prefs.cycleCalendar={enabled,start};save();render()}
- check.onchange=()=>{if(!check.checked){commit(false,setting.start);return}if(setting.start){commit(true,setting.start);return}form.hidden=false;date.focus()};
- form.onsubmit=e=>{e.preventDefault();if(!cycleMonday(date.value)){feedback.textContent='Выбери понедельник.';return}cycleOverview=false;commit(true,date.value)};
- date.oninput=()=>{feedback.textContent=date.value&&!cycleMonday(date.value)?'Начало должно приходиться на понедельник.':''};
- out.append(box);
+ const setting=prefs.cycleCalendar||{enabled:false,start:''};
  if(!setting.enabled)return;
  const info=cycleInfo(calendarDay,setting.start),summary=el('div','cycle-summary');summary.append(el('span','cycle-current',cycleLabel(info)));
  const overview=btn(cycleOverview?'Скрыть год':'52 недели',()=>{cycleOverview=!cycleOverview;render()},'textbutton');overview.setAttribute('aria-expanded',String(cycleOverview));summary.append(overview);out.append(summary);
@@ -101,7 +107,7 @@ function renderCalendar(out){
  }
  out.append(grid);
  const dayHead=el('div','schedule-day-head');dayHead.append(el('h2','',calendarDate(calendarDay).toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'})));
- const add=btn('+ Занятие',()=>{const p=planList().find(p=>p.id===planSelect.value);if(!p)return;editTask(p,null);$('taskDate').value=calendarDay},'primary');
+ const add=btn('+ Занятие',()=>{const p=planList().find(p=>p.id===planSelect.value);if(!p)return;editTask(p,null);$('taskDate').value=calendarDay;syncDateFields()},'primary');
  const planSelect=el('select');planSelect.setAttribute('aria-label','План для нового занятия');for(const p of planList()){const o=el('option','',p.title);o.value=p.id;planSelect.append(o)}if(selectedPlan)planSelect.value=selectedPlan;if(!planSelect.value&&planList().length)planSelect.value=planList()[0].id;
  if(planList().length)dayHead.append(planSelect,add);else dayHead.append(btn('+ План',()=>editPlan(null),'primary'));out.append(dayHead);
  const entries=scheduleEntries(calendarDay);const list=el('div','schedule-agenda');if(!entries.length)list.append(el('p','empty','На этот день ничего не запланировано.'));else entries.forEach(x=>list.append(scheduleRow(x)));out.append(list);
@@ -128,33 +134,44 @@ async function featureOpen(rel,unit,annotation,offset){
  const q=new URLSearchParams({path:rel});if(Number.isInteger(unit))q.set('at',String(unit));if(annotation)q.set('annotation',annotation);if(Number.isFinite(offset))q.set('offset',String(offset));
  location.href=(isEbook(rel)?'/ebook':'/reader')+'?'+q;
 }
+let metadataQueue=Promise.resolve();
 function editMetadata(r){
- const host=$('metadataHost');host.replaceChildren();const close=$('editMetadata');
- const fields=el('div','fields'),inputs={};
- for(const [k,label,max] of [['title','Название',500],['author','Автор',500],['year','Год издания',32],['publisher','Издательство',300],['language','Язык',80]]){
-   const i=textInput(label,r[k],max);inputs[k]=i;if(k==='title')i.required=true;fields.append(field(label,i));
+ const host=$('metadataHost');host.replaceChildren();
+ const feedback=errorLine();feedback.setAttribute('aria-live','polite');
+ function persist(patch){
+  const job=metadataQueue.then(async()=>{try{const result=await api('/api/metadata',{id:r.id,patch:true,...patch});Object.assign(r,result.record);groups=result.groups;if(patch.cover!==undefined)r.coverRevision=Date.now();render();if(selected===r&&host.contains(feedback)){$('detailMeta').textContent=meta(r)+(r.review?' · Метаданные не подтверждены':'');if(patch.cover!==undefined)cover.replaceChildren(makeCover(r));reset.hidden=!r.customCover;feedback.textContent=''}return true}catch(e){feedback.textContent=e.message;notice('Метаданные не сохранены: '+e.message);return false}});
+  metadataQueue=job;return job
  }
- const description=el('textarea');description.rows=3;description.maxLength=5000;description.value=r.description||'';inputs.description=description;fields.append(field('Описание',description));
- const tags=textInput('Теги',(r.tags||[]).join(', '),2500);tags.placeholder='математика, экзамен, теория';fields.append(field('Теги через запятую',tags));
- const cover=el('div','metadata-cover'),preview=el('div','metadata-preview');preview.append(makeCover(r));const choices=el('div','metadata-cover-actions'),file=el('input');file.type='file';file.accept='image/jpeg,image/png,image/webp,image/gif';file.setAttribute('aria-label','Выбрать обложку');let coverValue=null,coverLoading=false,busy=false;
- const reset=control('Восстановить исходную','textbutton');reset.onclick=()=>{coverValue='';file.value='';preview.replaceChildren(el('span','meta','Исходная обложка'));};
- choices.append(file,reset);cover.append(preview,choices);fields.append(cover);
- const memberships=el('div','metadata-collections');memberships.append(el('h3','','Коллекции'));const boxes=[];
- for(const g of groups){const c=el('input');c.type='checkbox';c.checked=(r.collections||[]).includes(g.id);boxes.push([c,g.id]);memberships.append(field(g.name,c))}
- if(!groups.length)memberships.append(el('p','meta','Создай коллекцию в отдельном разделе.'));
- fields.append(memberships);
- const feedback=errorLine(),saveButton=control('Сохранить','primary'),form=el('form');form.append(fields,feedback,saveButton);saveButton.type='submit';host.append(form);
- file.onchange=async()=>{const f=file.files[0];if(!f)return;if(f.size>4*1024*1024){feedback.textContent='Обложка должна быть до 4 МиБ.';file.value='';return}coverLoading=true;saveButton.disabled=reset.disabled=true;
- try{const url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});const img=el('img');img.alt='Предпросмотр обложки';img.src=url;await img.decode();coverValue=url.split(',')[1];preview.replaceChildren(img);feedback.textContent='';}
- catch{feedback.textContent='Не удалось открыть изображение.';file.value=''}finally{coverLoading=false;saveButton.disabled=reset.disabled=false}};
- form.onsubmit=async e=>{e.preventDefault();if(busy||coverLoading)return;busy=true;saveButton.disabled=close.disabled=true;
- try{const metadata=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value.trim()]));metadata.tags=tags.value.split(',').map(t=>t.trim()).filter(Boolean);
- const result=await api('/api/metadata',{id:r.id,metadata,collections:boxes.filter(([c])=>c.checked).map(([,id])=>id),cover:coverValue});
- // Retain position fields from the current browser snapshot.
- Object.assign(r,result.record);groups=result.groups;render();if(selected===r&&$('detail').open&&host.contains(form)){const draft={note:$('note').value,percent:$('percent').value};openDetail(r);$('note').value=draft.note;$('percent').value=draft.percent;}close.disabled=false;
- }catch(e){feedback.textContent=e.message;busy=false;saveButton.disabled=close.disabled=false}};
-
+ function inline(target,key,label,max,multiline=false){
+  target.classList.add('inline-edit');target.tabIndex=0;target.setAttribute('role','button');target.setAttribute('aria-label','Изменить '+label);target.title='Нажми для редактирования';
+  const display=()=>{target.textContent=key==='tags'?(r.tags||[]).join(', ')||'Добавить теги':r[key]||'—';target.classList.toggle('empty-value',key==='tags'?!r.tags?.length:!r[key])};
+  function begin(){
+   if(target.querySelector('input,textarea'))return;
+   const old=key==='tags'?(r.tags||[]).join(', '):String(r[key]||''),i=el(multiline?'textarea':'input','inline-metadata-input');i.value=old;i.maxLength=max;i.setAttribute('aria-label',label);if(multiline)i.rows=4;
+   target.replaceChildren(i);target.removeAttribute('role');target.tabIndex=-1;let finished=false;
+   async function finish(cancel=false){if(finished)return;finished=true;const value=i.value.trim();if(cancel||value===old){restore();return}if(key==='title'&&!value){feedback.textContent='Название не может быть пустым';restore();return}
+    const ok=await persist({metadata:{[key]:key==='tags'?value.split(',').map(t=>t.trim()).filter(Boolean):value}});if(ok)restore();else{finished=false;i.setAttribute('aria-invalid','true')}
+   }
+   function restore(){target.setAttribute('role','button');target.tabIndex=0;display()}
+   i.onclick=e=>e.stopPropagation();i.onblur=()=>finish();i.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(true);target.focus()}else if(e.key==='Enter'&&(!multiline||e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();finish();target.focus()}};
+   i.focus();i.select()
+  }
+  target.onclick=begin;target.onkeydown=e=>{if(e.target===target&&['Enter',' '].includes(e.key)){e.preventDefault();begin()}};display()
+ }
+ inline($('detailTitle'),'title','Название',500);inline($('detailAuthor'),'author','Автор',500);
+ const fields=el('div','inline-metadata-fields');
+ for(const [key,label,max] of [['year','Год издания',32],['publisher','Издательство',300],['language','Язык',80],['description','Описание',5000],['tags','Теги',2500]]){
+  const row=el('div','inline-metadata-row'),value=el('div','inline-metadata-value');row.append(el('span','meta',label),value);inline(value,key,label,max,key==='description');fields.append(row)
+ }
+ const cover=$('detailCover'),file=el('input');file.type='file';file.accept='image/jpeg,image/png,image/webp,image/gif';file.hidden=true;cover.tabIndex=0;cover.setAttribute('role','button');cover.setAttribute('aria-label','Изменить обложку');cover.title='Нажми для замены обложки';cover.onclick=()=>file.click();cover.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();file.click()}};
+ const reset=control('Восстановить исходную обложку','textbutton');reset.hidden=!r.customCover;reset.onclick=()=>persist({cover:''});
+ file.onchange=async()=>{const f=file.files[0];if(!f)return;try{if(f.size>4*1024*1024)throw Error('Обложка должна быть до 4 МиБ');const url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});const img=new Image();img.src=url;await img.decode();await persist({cover:url.split(',')[1]})}catch(e){feedback.textContent=e.message}finally{file.value=''}};
+ const memberships=el('div','metadata-collections');memberships.append(el('span','meta','Коллекции'));const boxes=[];
+ for(const g of groups){const c=el('input');c.type='checkbox';c.checked=(r.collections||[]).includes(g.id);boxes.push([c,g.id]);memberships.append(field(g.name,c));c.onchange=async()=>{const ok=await persist({collections:boxes.filter(([c])=>c.checked).map(([,id])=>id)});if(!ok)for(const [box,id] of boxes)box.checked=(r.collections||[]).includes(id)}}
+ if(!groups.length)memberships.append(el('p','meta','Нет коллекций'));
+ host.append(fields,file,reset,memberships,feedback)
 }
+
 function renderDiscovery(){
  const generation=++discoveryGeneration,out=$('items');out.className='discovery';out.replaceChildren();$('summary').textContent='';
  const current=()=>generation===discoveryGeneration&&discoveryModes.includes(mode);
