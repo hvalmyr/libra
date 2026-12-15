@@ -168,8 +168,8 @@ function editMetadata(r){
     const ok=await persist({metadata:{[key]:key==='tags'?value.split(',').map(t=>t.trim()).filter(Boolean):value}});if(ok)restore();else{finished=false;i.setAttribute('aria-invalid','true')}
    }
    function restore(){target.setAttribute('role','button');target.tabIndex=0;display()}
-   i.onclick=e=>e.stopPropagation();i.onblur=()=>finish();i.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(true);target.focus()}else if(e.key==='Enter'&&(!multiline||e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();finish();target.focus()}};
-   i.focus();i.select()
+   i.onclick=e=>e.stopPropagation();i.onchange=()=>finish();i.onblur=()=>finish();i.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(true);target.focus()}else if(e.key==='Enter'&&(!multiline||e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();finish();target.focus()}};
+   i.focus({preventScroll:true});i.select()
   }
   target.onclick=begin;target.onkeydown=e=>{if(e.target===target&&['Enter',' '].includes(e.key)){e.preventDefault();begin()}};display()
  }
