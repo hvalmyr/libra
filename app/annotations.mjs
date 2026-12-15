@@ -33,7 +33,7 @@ export function annotations(api){
  let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
  function error(e){api.message(e instanceof Error?e.message:String(e))}
  async function load(){
-   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;loaded=true;refresh();return true}
+   try{const r=await fetch('/annotations/state?path='+encodeURIComponent(api.path));const data=await r.json();if(!r.ok)throw Error(data.error||'Блокнот недоступен');items=data.annotations;loaded=true;document.body.dataset.annotationsReady='true';refresh();return true}
    catch(e){error(e);return false}
  }
  function refresh(){
