@@ -6,13 +6,33 @@
 - TOC Forge: electroniccc/toc_forge @ 4ea369fef904c8d1cd8a9653c3cfabcc8dabdd31, MIT. CLI выводит новый PDF; закладки извлекаются PyMuPDF. Поддержка русского не заявлена; модели OCR необходимо заранее скачать.
 - PDF TOC OCR: ennheng/pdf-toc-ocr @ 577c36d248556d69f17ee2dd07ba5a24463a9889, MIT. Используем analyze_pdf и detect_page_offset. В этой версии Tesseract жёстко настроен на chi_sim+eng, римские номера преобразуются в int, смещение одно. Не исправляем это незаметно при сравнении.
 - Chapter Segmentation: cboulanger/chapter-segmentation @ c8fc55e7cbfe7cf42d998dfff5409264234e5927, Python >=3.12. CLI выдаёт JSON, pdf_start_index с нуля; OCR CLI использует eng; уровень не возвращается. Лицензия не установлена по проверенным файлам, включение кода в Libra запрещено до выяснения прав.
-- Docling: установленная версия фиксируется в отчёте. MIT для проекта; условия весов проверяются отдельно. Tesseract rus+eng, заголовки и provenance. Версия адаптера не проверена живым запуском.
+- Docling: исходники проверены по bae625a44b343d929b9a1e72c1a9007482c6d1fd; установленная версия фиксируется в отчёте. MIT для проекта; условия весов проверяются отдельно. Tesseract rus+eng, заголовки и provenance. Версия адаптера не проверена живым запуском.
 
 ## Подготовка
 Отдельные venv в ~/.local/share/libra-outline-bench/venvs/{toc-forge,pdf-toc-ocr,chapter-segmentation,docling}, Python 3.12. Установка зависимостей выполняется явно, не приложением. Исходники кандидатов клонировать отдельно, checkout указанных SHA, установить TOC Forge с .[onnx-cpu], PDF TOC OCR с requirements.txt плюс pytesseract, Chapter Segmentation с .[tesseract], Docling через pip. Требуется Tesseract с rus, eng, chi_sim. Для TOC Forge и Docling подготовить веса на тестовых открытых данных до офлайн-прогона. Для гарантий отсутствия сетевого доступа запускать на машине без сети или в сетевом namespace; runner сам не обеспечивает изоляцию сети. Не подключать LLM или API. Проверить лицензии транзитивных зависимостей и весов до внедрения.
 
+Для воспроизводимого отдельного окружения на Linux:
+```bash
+BENCH="$HOME/.local/share/libra-outline-bench"
+mkdir -p "$BENCH/venvs" "$BENCH/src"
+git clone https://github.com/electroniccc/toc_forge.git "$BENCH/src/toc-forge"
+git -C "$BENCH/src/toc-forge" checkout 4ea369fef904c8d1cd8a9653c3cfabcc8dabdd31
+git clone https://github.com/ennheng/pdf-toc-ocr.git "$BENCH/src/pdf-toc-ocr"
+git -C "$BENCH/src/pdf-toc-ocr" checkout 577c36d248556d69f17ee2dd07ba5a24463a9889
+git clone https://github.com/cboulanger/chapter-segmentation.git "$BENCH/src/chapter-segmentation"
+git -C "$BENCH/src/chapter-segmentation" checkout c8fc55e7cbfe7cf42d998dfff5409264234e5927
+for engine in toc-forge pdf-toc-ocr chapter-segmentation docling; do
+  python3.12 -m venv "$BENCH/venvs/$engine"
+done
+"$BENCH/venvs/toc-forge/bin/pip" install "$BENCH/src/toc-forge[onnx-cpu]" pymupdf
+"$BENCH/venvs/pdf-toc-ocr/bin/pip" install -r "$BENCH/src/pdf-toc-ocr/requirements.txt" pytesseract
+"$BENCH/venvs/chapter-segmentation/bin/pip" install "$BENCH/src/chapter-segmentation[tesseract]"
+"$BENCH/venvs/docling/bin/pip" install docling
+```
+Команды требуют сети и не были исполнены в текущем окружении. После установки сохранить pip freeze для каждого окружения. Не запускать на личных PDF до подготовки моделей и отключения сети.
+
 ## Корпус (10–15 документов)
-Рекомендуется 12: 3 русских скана (включая «Гёдель, Эшер, Бах»), 3 математических PDF с текстовым слоем, 2 разворота/двухколоночных оглавления, 2 книги со смешанной нумерацией/пропусками, 2 без печатного оглавления. Разнести пересекающиеся категории по документам. Не включать оригиналы в Git. Для каждого документа вручную проверить физические страницы и уровни оглавления. Эталон хранить локально, один и тот же для всех двигателей.
+Рекомендуется 12: 3 русских скана (включая «Гёдель, Эшер, Бах»), 3 математических PDF с текстовым слоем, 2 разворота/двухколоночных оглавления, 2 книги со смешанной нумерацией/пропусками, 2 без печатного оглавления. Разнести пересекающиеся категории по документам. Не включать оригиналы в Git. Для каждого документа вручную проверить физические страницы и уровни оглавления. Использовать документы без встроенных закладок, чтобы не подменять генерацию чтением готового оглавления. Эталон хранить локально, один и тот же для всех двигателей.
 
 Пример локального manifest.json (условные данные, НЕ эталон реальной книги):
 ```json

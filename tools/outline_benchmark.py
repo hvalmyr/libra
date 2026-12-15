@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,17 @@ def norm(value):
     return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", value).casefold().replace("ё", "е")))
 
 def similarity(a, b):
-    return difflib.SequenceMatcher(None, norm(a), norm(b), autojunk=False).ratio()
+    a,b=norm(a),norm(b)
+    # Adjacent numbered chapters are not interchangeable, even with nearly
+    # identical titles. Keep numeric mismatches out of the title alignment.
+    na,nb=re.findall(r"\d+",a),re.findall(r"\d+",b)
+    if na and nb and na!=nb:
+        return 0.0
+    ra=re.match(r"^(?:глава|часть|chapter|part|section)\s+([ivxlcdm]+)\b",a)
+    rb=re.match(r"^(?:глава|часть|chapter|part|section)\s+([ivxlcdm]+)\b",b)
+    if ra and rb and ra[1]!=rb[1]:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 def score(expected, predicted):
     # Ordered one-to-one alignment. Match by title, never by destination:
@@ -134,6 +145,9 @@ def worker(engine, pdf, case, work, source):
         from docling.datamodel.pipeline_options import PdfPipelineOptions, TesseractCliOcrOptions
         options = PdfPipelineOptions()
         options.ocr_options = TesseractCliOcrOptions(lang=["rus","eng"])
+        if hasattr(options,'heading_hierarchy_options'):
+            options.heading_hierarchy_options.enabled=True
+            options.heading_hierarchy_options.use_bookmarks=False
         # Use the installed release's native section-header predictions.
         # Do not fabricate hierarchy when a header lacks a level.
         doc = DocumentConverter(format_options={InputFormat.PDF:PdfFormatOption(pipeline_options=options)}).convert(pdf).document
@@ -173,7 +187,15 @@ def run_case(engine, case, root, env_root, source, timeout):
             cmd = [str(time_bin),"-f","%M","-o",str(rss),*cmd]
         try:
             with (work/"stderr.log").open("w") as log:
-                subprocess.run(cmd,cwd=work,env=env,stdout=log,stderr=log,timeout=timeout,check=True)
+                with subprocess.Popen(cmd,cwd=work,env=env,stdout=log,stderr=log,start_new_session=True) as proc:
+                    try:
+                        code=proc.wait(timeout=timeout)
+                    except subprocess.TimeoutExpired:
+                        try:os.killpg(proc.pid,signal.SIGKILL)
+                        except ProcessLookupError:pass
+                        proc.wait()
+                        raise
+                    if code:raise subprocess.CalledProcessError(code,cmd)
             data = json.loads(output.read_text(encoding="utf-8"))
             predicted = data["entries"]
             if predicted:
