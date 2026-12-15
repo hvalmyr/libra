@@ -21,3 +21,26 @@ jobs:
         run: python3 -m pip install 'mcp>=1,<2' 'pypdf>=5,<8'
       - name: Test real Libra MCP stdio roundtrip
         run: python3 -m unittest discover -s tests -p test_libra_mcp.py -v
+
+  release-bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install PDF utilities
+        run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils
+      - name: Fetch pinned official PDF.js release
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --max-time 120 -o "$RUNNER_TEMP/pdfjs.zip" https://github.com/mozilla/pdf.js/releases/download/v5.4.149/pdfjs-5.4.149-dist.zip
+          echo "a0f6139f8d8de5f62f384b1de899e084f86dceb98b1cd3d8ee0d7bb40b1de541  $RUNNER_TEMP/pdfjs.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/pdfjs.zip" -d "$RUNNER_TEMP/pdfjs-official"
+      - name: Test real installed release bundle
+        run: python3 tests/release_bundle_smoke.py --pdfjs-dir "$RUNNER_TEMP/pdfjs-official"

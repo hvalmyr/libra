@@ -41,3 +41,7 @@ Read-only installation diagnostics, dependency checks, offline reversible retire
 ## RC7 audit and hardening
 
 Bundle integrity verification at build and install, mandatory manifest for bundled PDF.js, shared allowlist, path and checksum checks; manifest is not a signature. Deployment now excludes direct server startup during replacement, rejects an occupied port, revalidates configuration and preserves deployment receipt on rollback. RC1–RC6 backups supported. CI covers synthetic bundle corruption and active maintenance lock refusal. Real desktop, real official PDF.js installation, independent review, complete repository history content audit and owner-approved licensing/publication remain release gates. Repository is already public; no visibility change or release tag is performed.
+
+## RC8 official PDF.js bundle gate
+
+Separate CI job with pinned official generic PDF.js 5.4.149 distribution and SHA-256 verification. Builds and installs the actual archive into two isolated user environments, exercises real Chromium/PDF.js rendering and text, reading-position persistence, server start/stop and cross-installation export/import. No fabricated PDF.js implementation or AI provider is used. Synthetic PDF document generated locally for the test. Actual CI outcome must be checked before release; desktop/Tk/Yomitan and separate physical machine checks remain outstanding. Prior RC1–RC7 archives remain supported.
