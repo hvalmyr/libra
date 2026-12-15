@@ -17,6 +17,7 @@ import shutil
 import signal
 import socket
 import sqlite3
+import stat
 import tempfile
 import uuid
 
@@ -95,8 +96,19 @@ def db_check(c):
         raise ValueError('SQLite integrity check failed')
 
 
+def check_db_paths(p, required=False):
+    # A single lstat avoids rejecting an ordinary WAL that another connection
+    # removed between an existence test and a second stat.
+    for path in (p,*(Path(str(p)+suffix) for suffix in ('-wal','-shm','-journal'))):
+        try:mode=path.lstat().st_mode
+        except FileNotFoundError:
+            if required and path==p:raise ValueError('Missing database: '+str(p))
+            continue
+        if not stat.S_ISREG(mode):raise ValueError('Unsafe SQLite file: '+str(path))
+
+
 def ro(p):
-    regular(p)
+    check_db_paths(p,required=True)
     c=sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=30)
     c.execute('PRAGMA trusted_schema=OFF')
     c.execute('PRAGMA query_only=ON')
@@ -104,12 +116,8 @@ def ro(p):
 
 
 def copy_db(source, target, snapshot=False):
-    regular(source)
-    if target.is_symlink() or (present(target) and not target.is_file()):
-        raise ValueError('Unsafe database destination')
-    for suffix in ('-wal','-shm','-journal'):
-        if Path(str(target)+suffix).is_symlink():
-            raise ValueError('Unsafe SQLite sidecar')
+    check_db_paths(source,required=True)
+    check_db_paths(target)
     with contextlib.closing(ro(source)) as src, contextlib.closing(sqlite3.connect(target,timeout=30)) as dst:
         dst.execute('PRAGMA synchronous=FULL')
         src.backup(dst)
@@ -212,6 +220,13 @@ def validated(app,state,cfg,launcher):
         regular(journal/key)
         if sha(journal/key)!=value['sha256']:
             raise ValueError('Recovery checksum mismatch: '+key)
+    # Validate the live database and its sidecars before any rollback write,
+    # including replacement of config or the launcher.
+    check_db_paths(mapping['database'])
+    # The checksummed journal database is standalone. An additional WAL or
+    # rollback journal is not part of the authenticated snapshot file set.
+    if any(present(Path(str(journal/'database')+suffix)) for suffix in ('-wal','-shm','-journal')):
+        raise ValueError('Unexpected recovery snapshot sidecar')
     with contextlib.closing(ro(journal/'database')) as c:
         db_check(c)
     old=json.loads((journal/'config').read_text())
@@ -266,6 +281,7 @@ def data_access(state,db):
         try:fcntl.flock(lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
         except BlockingIOError as exc:raise ValueError('Libra maintenance active; retry after it finishes') from exc
         assert_idle(state)
+        check_db_paths(Path(db))
         yield
 
 

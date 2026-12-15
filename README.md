@@ -52,15 +52,16 @@ python3 deploy.py
 library
 ```
 
-After the one-time deployment of 4.3.3, update and open the application with:
+After the one-time deployment of 4.3.3, close all Libra windows and save changes, then update and open the application with:
 
 ```sh
+library --stop
 library --update
 ```
 
-This requires a clean checkout of `main` and the official `hvalmyr/libra` origin. It fetches and fast-forwards only, then deploys. Close old Libra windows and browser tabs before updating. If deployment fails, the checkout stays updated and you can retry after resolving the reported issue. Manual `git pull --ff-only && python3 deploy.py` remains supported.
+This requires a clean checkout of `main` and the official `hvalmyr/libra` origin. It fetches and fast-forwards only, then deploys. Close old Libra windows and browser tabs before updating. If deployment fails, the checkout stays updated and you can retry after resolving the reported issue. Manual `library --stop`, then `git pull --ff-only && python3 deploy.py` remains supported.
 
-Close the app's old windows and browser tabs before deployment. `deploy.py` checks the installed code, takes a consistent SQLite backup, stops only the existing Library server, and copies tracked application files into XDG_DATA_HOME (default `~/.local/share/library`). It installs the tracked launcher at `~/.local/bin/library` and records the checkout location in the deployment receipt. Modified launchers are rejected rather than overwritten. User data and PDF.js are never committed. Unmodified installations of 4.3.1 and 4.3.2 can be adopted; the existing launcher must match the known source or be absent.
+Close the app's old windows and browser tabs and run `library --stop` before deployment. `deploy.py` checks the installed code, refuses to modify an installation while its server is running, takes a consistent SQLite backup, and copies tracked application files into XDG_DATA_HOME (default `~/.local/share/library`). It installs the tracked launcher at `~/.local/bin/library` and records the checkout location in the deployment receipt. Modified launchers are rejected rather than overwritten. User data and PDF.js are never committed. Unmodified installations of 4.3.1 and 4.3.2 can be adopted; the existing launcher must match the known source or be absent.
 
 ## Optional cycle calendar (5.1.1)
 

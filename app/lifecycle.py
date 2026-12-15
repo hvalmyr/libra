@@ -157,10 +157,7 @@ def install(repo,names,root=None,pdfjs=None):
     print('Optional desktop menu entry: library --desktop')
 
 def readonly(path):
-    c=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=30)
-    c.execute('PRAGMA trusted_schema=OFF')
-    c.execute('PRAGMA query_only=ON')
-    return c
+    return recovery.ro(path)
 
 def check_db(c):
     if c.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]:raise ValueError('SQLite integrity check failed')
@@ -171,10 +168,7 @@ def schema(c):
     return rows
 
 def snapshot(db,dst):
-    if not db.is_file() or db.is_symlink():raise ValueError('Database missing or unsafe')
-    with contextlib.closing(readonly(db)) as src,contextlib.closing(sqlite3.connect(dst)) as out:
-        src.backup(out);check_db(out)
-    dst.chmod(0o600)
+    recovery.copy_db(db,dst,snapshot=True)
 
 def version(state):
     return json.loads((state/'git-deployment.json').read_text())['version']
@@ -193,6 +187,8 @@ def export_archive(state,output):
                 z.writestr('manifest.json',json_bytes(manifest));z.write(db,'library.sqlite3')
             with temp.open('rb') as f:os.fsync(f.fileno())
             os.link(temp,output)
+            # Persist the new directory entry before reporting a successful export.
+            recovery.sync_dir(output.parent)
         finally:temp.unlink(missing_ok=True)
     print('Backup created:',output)
     return output
@@ -233,6 +229,7 @@ def unpack(source,dst,expected_version):
             '6.0.0-rc.25': {f'6.0.0-rc.{i}' for i in range(1,25)},
             '6.0.0-rc.26': {f'6.0.0-rc.{i}' for i in range(1,26)},
             '6.0.0-rc.27': {f'6.0.0-rc.{i}' for i in range(1,27)},
+            '6.0.0-rc.28': {f'6.0.0-rc.{i}' for i in range(1,28)},
             '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
         }.get(expected_version, set()))
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
@@ -334,6 +331,8 @@ def replace_data(app,state,cfg,source=None,new_root=None,expected_version=None):
             with contextlib.closing(readonly(staged)) as candidate:check_db(candidate)
             print('Rebound signature-bound records:',rebound)
             backup_dir=state/'backups';backup_dir.mkdir(mode=0o700,exist_ok=True)
+            if backup_dir.is_symlink() or not backup_dir.is_dir():raise ValueError('Unsafe backup directory')
+            recovery.sync_dir(state)
             name='before-restore-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.libra.zip'
             export_archive(state,backup_dir/name)
             old_config=cfg.read_bytes()

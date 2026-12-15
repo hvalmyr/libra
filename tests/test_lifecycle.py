@@ -128,6 +128,40 @@ class Lifecycle(unittest.TestCase):
         self.run_cmd(ROOT/'deploy.py')
         self.assertEqual(json.loads(receipt.read_text())['repository'],str(ROOT))
 
+    def test_deploy_requires_explicit_offline_shutdown(self):
+        self.install()
+        receipt=self.state/'git-deployment.json'
+        old=json.loads(receipt.read_text());old['repository']='/old/bundle'
+        receipt.write_text(json.dumps(old))
+        before=receipt.read_bytes()
+        self.cli('--serve-only')
+        self.addCleanup(self.cli,'--stop')
+        result=self.run_cmd(ROOT/'deploy.py',ok=False)
+        self.assertIn('No server was stopped',result.stderr)
+        self.cli('--status')
+        self.assertEqual(receipt.read_bytes(),before)
+        self.assertFalse((self.state/'pending-transaction').exists())
+        self.cli('--stop')
+        self.run_cmd(ROOT/'deploy.py')
+        self.assertEqual(json.loads(receipt.read_text())['repository'],str(ROOT))
+
+    def test_export_syncs_directory_before_success(self):
+        self.install();self.seed()
+        self.run_cmd('-c',"""import lifecycle,recovery,sys
+from pathlib import Path
+from unittest.mock import patch
+app,state,cfg,launcher=lifecycle.locations()
+output=Path(sys.argv[1]);original=recovery.sync_dir;called=[]
+def sync(p):
+    if p==output.parent and output.exists():
+        called.append(p)
+    original(p)
+with patch.object(recovery,'sync_dir',side_effect=sync):
+    lifecycle.export_archive(state,output)
+assert called,'archive directory not synced after publication'
+""",self.home/'synced.libra.zip',cwd=self.app)
+        self.assertTrue((self.home/'synced.libra.zip').is_file())
+
     def test_official_viewer_stylesheet_name(self):
         import urllib.request
         original=self.pdfjs/'web/pdf_viewer.css'
@@ -229,7 +263,7 @@ class Lifecycle(unittest.TestCase):
         self.install();self.seed()
         receipt=self.state/'git-deployment.json'
         current=receipt.read_text()
-        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26'):
+        for prior in ('6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13','6.0.0-rc.14','6.0.0-rc.15','6.0.0-rc.16','6.0.0-rc.17','6.0.0-rc.18','6.0.0-rc.19','6.0.0-rc.20','6.0.0-rc.21','6.0.0-rc.22','6.0.0-rc.23','6.0.0-rc.24','6.0.0-rc.25','6.0.0-rc.26','6.0.0-rc.27'):
             with self.subTest(prior=prior):
                 old=json.loads(current);old['version']=prior;receipt.write_text(json.dumps(old))
                 archive=self.home/(prior+'.zip');self.cli('--backup',archive)

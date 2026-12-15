@@ -94,10 +94,7 @@ def main():
         launcher.parent.mkdir(parents=True,exist_ok=True)
         h=health(); procs=[p for p in Path('/proc').iterdir() if p.name.isdigit() and matches(p)]
         if h and (h.get('app')!='library-3' or h.get('instance')!=conf['instance'] or not procs): raise SystemExit('Unexpected service on Library port')
-        if len(procs)>1:raise SystemExit('Multiple servers; stop them first')
-        for p in procs:
-            if not matches(p):raise SystemExit('Process changed; retry')
-            recovery.terminate_server(app,int(p.name))
+        if procs:raise SystemExit('Close all Libra windows, save changes and run library --stop before deploying. No server was stopped.')
         serve=stack.enter_context((state/'serve.lock').open('a'))
         try:fcntl.flock(serve,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise SystemExit('Server or maintenance still active; retry')
@@ -106,14 +103,16 @@ def main():
         if lifecycle.port_busy(conf):raise SystemExit('Library port still occupied; no changes made')
         if lifecycle.read_config(cfg)!=conf:raise SystemExit('Configuration changed; retry')
         if installed_hashes()!=current or launcher.is_symlink() or (launcher.read_bytes() if launcher.exists() else None)!=old_launcher:raise SystemExit('Files changed; retry')
-        backup=state/'backups'/('git-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'));backup.mkdir(parents=True,mode=0o700)
+        recovery.check_db_paths(db,required=True)
+        backup_root=state/'backups';backup_root.mkdir(mode=0o700,exist_ok=True)
+        if backup_root.is_symlink() or not backup_root.is_dir():raise SystemExit('Unsafe backup directory')
+        recovery.sync_dir(state)
+        backup=backup_root/('git-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'));backup.mkdir(mode=0o700)
         for n in current:shutil.copy2(app/n,backup/n)
         shutil.copy2(cfg,backup/'config.json')
         if old_launcher is not None: shutil.copy2(launcher,backup/'launcher.py')
         if receipt.is_file():shutil.copy2(receipt,backup/'git-deployment.json')
-        with sqlite3.connect(db) as src,sqlite3.connect(backup/'library.sqlite3') as dst:
-            src.backup(dst)
-            if dst.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise RuntimeError('Invalid DB backup')
+        recovery.copy_db(db,backup/'library.sqlite3',snapshot=True)
         recovery.begin(app,state,cfg,launcher,'update')
         try:
             # Install fail-closed entry points first, before any database mutation.

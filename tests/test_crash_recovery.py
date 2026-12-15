@@ -195,6 +195,38 @@ lifecycle.replace_data(app,state,cfg,new_root=sys.argv[1])
         self.cli('--recover','--yes')
         self.assert_prior()
 
+    def test_rollback_rejects_unsafe_sidecars_before_writing_config(self):
+        new=self.home/'Other'
+        (new/'Books').mkdir(parents=True)
+        (new/'Courses').mkdir()
+        shutil.copyfile(self.book,new/'Books/book.pdf')
+        self.inject("""import os,signal,sys,lifecycle,recovery
+app,state,cfg,launcher=lifecycle.locations()
+orig=recovery.atomic
+def crash(p,data,mode=0o600):
+    orig(p,data,mode)
+    if p==cfg:
+        os.kill(os.getpid(),signal.SIGKILL)
+recovery.atomic=crash
+lifecycle.replace_data(app,state,cfg,new_root=sys.argv[1])
+""",new)
+        changed=self.cfg.read_bytes()
+        self.assertNotEqual(changed,self.prior)
+        # Work only in disposable fixture state, never the owner's files.
+        sidecar=Path(str(self.db)+'-journal')
+        self.assertFalse(sidecar.exists())
+        sentinel=self.home/'sentinel'
+        sentinel.write_bytes(b'leave untouched')
+        sidecar.symlink_to(sentinel)
+        try:
+            self.cli('--recover','--yes',ok=False)
+            self.assertEqual(self.cfg.read_bytes(),changed)
+            self.assertTrue(self.pending.is_dir())
+            self.assertEqual(sentinel.read_bytes(),b'leave untouched')
+        finally:sidecar.unlink()
+        self.cli('--recover','--yes')
+        self.assert_prior()
+
     def test_direct_refresh_serializes_with_launch_lock(self):
         with (self.state/'launch.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
