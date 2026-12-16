@@ -46,3 +46,9 @@ RC25 passed all three CI jobs (49627106581). RC26 differentiates an empty librar
 ## RC27 stabilization
 
 RC26 passed all three CI jobs (49627785626). Freeze feature expansion; the owner requested an upright wordmark. RC27 explicitly enforces normal slant in shared browser styles, including the collapsed sidebar mark, and roman slant in Tk setup. Tests inspect computed font style in all four themes and actual Tk font slant under Xvfb. See [final acceptance checklist](rc27-acceptance.md) for the remaining human and independent verification; no WCAG or stable release claim.
+
+## UX foundation follow-up (separate branch based on RC37)
+
+Implemented in `ux/foundation-rc37`: save recovery and import preview, graphical catalog refresh, section/search context, desktop metadata inspector, dashboard prioritization, in-reader quick scheduling, reader tool grouping and staged bookmark deletion. Existing four themes, local files and shared single reader header remain intact. Quick scheduling appends a single task; full schedule calculation still opens the library planner. Bookmark deletion from reader controls and notebook uses a cancellable pre-commit window, not post-commit recovery. Confirmations remain for plan/task removal.
+
+New checks cover navigation and search restoration, conflict handling, keyboard focus, 320px reflow and coarse-pointer targets. These are source/browser checks; they do not certify every device, actual zoom, Orca, or the native desktop experience. Before promotion: exact-head green CI, independent review of new authenticated reader planning and refresh paths, physical desktop acceptance, and review of remaining layout/token exceptions. Do not equate this branch with a stable release.

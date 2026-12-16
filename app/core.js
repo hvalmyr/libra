@@ -135,7 +135,7 @@ async function refreshCatalog(){
  finally{catalogRefreshBusy=false;updateButtons()}
 }
 for(const button of document.querySelectorAll('[data-catalog-refresh]'))button.onclick=refreshCatalog;
-async function openPath(path){flushDetailSave();if(/\.pdf$/i.test(path)||isEbook(path)){await saveQueue;if(saveBlocked){notice('Сначала экспортируй несохранённые данные и перезагрузи страницу.');return}location.href=readerUrl(path);return}try{await api('/api/open',{path});const r=catalogByPath.get(path);if(r){extra[r.id]={...detail(r),opened:Date.now()};await save();render()}}catch(e){notice(e.message)}}
+async function openPath(path){flushDetailSave();if(/\.pdf$/i.test(path)||isEbook(path)){await saveQueue;await metadataQueue;if(saveBlocked){notice('Сначала экспортируй несохранённые данные и перезагрузи страницу.');return}location.href=readerUrl(path);return}try{await api('/api/open',{path});const r=catalogByPath.get(path);if(r){extra[r.id]={...detail(r),opened:Date.now()};await save();render()}}catch(e){notice(e.message)}}
 document.addEventListener('click',e=>{const a=e.target.closest('a[href^="/open-placeholder?"]');if(!a)return;e.preventDefault();openPath(new URL(a.href).searchParams.get('path'))});
 function changeStatus(r,s){return cardMutation(r,'status',s)}
 function toggleFav(r){return cardMutation(r,'favorite',!fav(r))}
@@ -287,7 +287,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 window.addEventListener('beforeunload',e=>{if(detailSaveTimer)flushDetailSave();if(detailSavePending||savePending||saveBlocked||bulkBusy||metadataPending){e.preventDefault();e.returnValue=''}});
 $('detailClose').onclick=()=>{flushDetailSave();$('detail').close()};$('settingsClose').onclick=()=>$('settings').close();$('settingsBtn').onclick=()=>{renderCalendarSettings();$('settings').showModal();refreshDataSettings()};$('menu').onclick=toggleSidebar;
 for(const id of ['q','statusFilter','sort'])$(id).addEventListener('input',render);$('listBtn').onclick=()=>{view=prefs.view='list';save();render()};$('gridBtn').onclick=()=>{view=prefs.view='grid';save();render()};$('tableBtn').onclick=()=>{view=prefs.view='table';save();render()};
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('sidebar').classList.contains('open')){$('sidebar').classList.remove('open');syncSidebar()}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='k'){if(document.querySelector('dialog[open]:not(#globalSearchDialog)'))return;e.preventDefault();openGlobalSearch()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('sidebar').classList.contains('open')){$('sidebar').classList.remove('open');syncSidebar()}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='k'){if(document.querySelector('dialog[open]:modal:not(#globalSearchDialog)'))return;e.preventDefault();openGlobalSearch()}});
 let dataSettingsBusy=false,dataSettingsReady=false;
 function dataControls(){return [...$('dataSettings').querySelectorAll('button[data-action]')]}
 function updateDataControls(){for(const b of dataControls())b.disabled=dataSettingsBusy||!dataSettingsReady}
