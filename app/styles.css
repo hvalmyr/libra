@@ -388,3 +388,6 @@ dialog input:not([type=checkbox]):not([type=radio]),dialog textarea,dialog selec
 dialog .feature-toolbar,dialog .settingsbuttons,dialog .themecontrols{min-width:0}
 dialog .feature-toolbar button,dialog .settingsbuttons button,dialog .themecontrols button{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:420px){dialog{padding:14px;max-height:calc(100dvh - 16px)}.top{flex-wrap:wrap}.top h1{overflow-wrap:anywhere}.top .global-search-trigger{margin-left:0}.toolbar>*{max-width:100%}.global-search-form{grid-template-columns:minmax(0,1fr)}.global-search-form input{grid-column:auto}.global-search-form button{justify-self:stretch}.date-popup{padding:6px}.date-head{gap:3px}.date-month{min-width:0}.date-month select,.date-month input{min-width:0;max-width:100%}}
+
+/* UX foundation: durable save feedback, available independently of catalog filters. */
+.save-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;color:var(--muted);font-size:12px;min-width:0}.save-banner.save-failed{padding:10px 12px;border:1px solid var(--accent);border-radius:8px;color:var(--text);background:var(--panel)}.save-recovery{display:flex;flex-wrap:wrap;gap:8px}.save-recovery button{min-height:36px;white-space:normal;text-align:left}.catalog-empty{overflow-wrap:anywhere}
