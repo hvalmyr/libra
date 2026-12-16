@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'libra-browser-'));
 const children=[];
-let ws;
+let ws,diagnose=async()=>{};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,timeout=15000){
  const end=Date.now()+timeout;let error;
@@ -71,16 +71,43 @@ http.serve_forever()`],{env,cwd:app});
  const target=await waitFor(async()=>{const r=await fetch('http://127.0.0.1:'+debug+'/json/list');return (await r.json()).find(t=>t.type==='page')},'page target');
  ws=new WebSocket(target.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- let seq=0;const inflight=new Map(),errors=[],contexts=new Map();let shellAssertions=false;
+ let seq=0;const inflight=new Map(),errors=[],contexts=new Map(),networkIssues=[],requests=new Map();let shellAssertions=false;
+ function noteNetwork(value){networkIssues.push(value);if(networkIssues.length>80)networkIssues.shift()}
+ function localRequest(u){try{return new URL(u).hostname==='127.0.0.1'}catch{return false}}
  ws.addEventListener('message',e=>{
    const m=JSON.parse(e.data);if(m.id){const p=inflight.get(m.id);if(p){inflight.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}
    if(m.method==='Runtime.executionContextCreated'&&m.params.context.auxData?.isDefault)contexts.set(m.params.context.auxData.frameId,m.params.context.id);
    if(m.method==='Runtime.executionContextDestroyed')for(const [id,value] of contexts)if(value===m.params.executionContextId)contexts.delete(id);
    if(m.method==='Runtime.executionContextsCleared')contexts.clear();
    if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);
+   if(m.method==='Network.requestWillBeSent'&&localRequest(m.params.request.url))requests.set(m.params.requestId,m.params.request.url);
+   if(m.method==='Network.responseReceived'&&localRequest(m.params.response.url)&&m.params.response.status>=400&&!(
+      m.params.response.status===404&&new URL(m.params.response.url).pathname.startsWith('/cover/')))
+    noteNetwork({type:'http',status:m.params.response.status,url:m.params.response.url,resource:m.params.type});
+   if(m.method==='Network.loadingFailed'&&requests.has(m.params.requestId)){
+    noteNetwork({type:'failed',url:requests.get(m.params.requestId),error:m.params.errorText,canceled:!!m.params.canceled});requests.delete(m.params.requestId);
+   }
+   if(m.method==='Network.loadingFinished')requests.delete(m.params.requestId);
  });
  function cdp(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;inflight.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
- await cdp('Runtime.enable');await cdp('Page.enable');await cdp('Page.bringToFront');await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});
+ await cdp('Runtime.enable');await cdp('Network.enable');await cdp('Page.enable');await cdp('Page.bringToFront');await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});
+ diagnose=async()=>{
+  console.error('Browser diagnostic network failures:',JSON.stringify(networkIssues));
+  console.error('Browser diagnostic exceptions:',JSON.stringify(errors));
+  console.error('Browser diagnostic execution contexts:',JSON.stringify([...contexts]));
+  try{
+   const frames=await Promise.race([cdp('Page.getFrameTree'),sleep(3000).then(()=>null)]);
+   console.error('Browser diagnostic frames:',JSON.stringify(frames));
+   const snapshot=await Promise.race([cdp('Runtime.evaluate',{returnByValue:true,expression:`(()=>{
+     function storage(key,store){try{return JSON.parse(store.getItem(key))}catch{return null}}
+     return {url:location.href,ready:document.readyState,workspaceStatus:document.getElementById('workspaceStatus')?.textContent,
+     tabs:[...document.querySelectorAll('#workspaceTabs [role=tab]')].map(t=>({selected:t.getAttribute('aria-selected'),title:t.textContent})),
+     frames:[...document.querySelectorAll('#workspacePanes iframe')].map(f=>{try{const d=f.contentDocument,w=f.contentWindow;return {src:f.src,url:w.location.href,hidden:f.hidden,ready:d?.readyState,text:!!d?.querySelector('#text p'),canvas:!!d?.querySelector('.pdf-page canvas'),error:d?.body?.innerText?.slice(0,200)}}catch(e){return {src:f.src,hidden:f.hidden,error:e.message}}}),
+     session:storage('libra-reader-session-v1',sessionStorage),persistent:storage('libra-reader-session-persistent-v1',localStorage)}
+   })()`}),sleep(3000).then(()=>null)]);
+   console.error('Browser diagnostic DOM:',JSON.stringify(snapshot?.result?.value??snapshot?.exceptionDetails??null));
+  }catch(e){console.error('Browser diagnostic unavailable:',e.message)}
+ };
  async function evaluate(expression){
    const tree=(await cdp('Page.getFrameTree')).frameTree;
    let contextId;
@@ -932,5 +959,5 @@ http.serve_forever()`],{env:{...env,XDG_STATE_HOME:path.join(tmp,'empty-state'),
  await expect("document.getElementById('workspacePicker').getAttribute('aria-busy')==='false' && !document.getElementById('workspacePicker').open && document.querySelectorAll('#workspacePanes iframe').length===4 && [...document.querySelectorAll('#workspacePanes iframe')].some(f=>new URL(f.src).searchParams.get('path')==='Books/replace-4.fb2') && ![...document.querySelectorAll('#workspacePanes iframe')].some(f=>new URL(f.src).searchParams.get('path')==='Books/new.fb2')","successful replacement opens only selected book");
  assert.deepEqual(errors,[],'no uncaught browser errors');
  console.log('Chromium: animated sidebar, centered dashboard, mobile overlay, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture, centered controls, reader navigation, popup sides, metadata, collections, full-text search and global notebook passed.');
-}catch(e){for(const p of children)console.error(p.log());throw e}
+}catch(e){await diagnose();for(const p of children)console.error(p.log());throw e}
 finally{ws?.close();for(const p of children)p.kill();await sleep(200);await fs.rm(tmp,{recursive:true,force:true,maxRetries:4})}
