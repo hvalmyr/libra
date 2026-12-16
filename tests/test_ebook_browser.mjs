@@ -434,6 +434,7 @@ http.serve_forever()`],{env,cwd:app});
  await evaluate("[...document.querySelectorAll('.feature-filters button')].find(x=>x.textContent==='Все материалы').click()");
  await evaluate("[...document.querySelectorAll('#items article')].find(x=>x.querySelector('.name')?.textContent==='long').querySelector('[aria-label=\"Подробности\"]').click()");
  await expect("document.getElementById('detail').open && !document.getElementById('editMetadata') && document.querySelector('#metadataHost .inline-edit')",'direct metadata fields');
+  await expect("!$('detail').matches(':modal') && document.body.classList.contains('detail-panel-open') && $('detail').getBoundingClientRect().right<=innerWidth+.5","desktop details use non-modal right inspector");
  await evaluate("document.getElementById('note').value='Automatically saved book note';document.getElementById('note').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('detailTitle').click()");
  await evaluate("(()=>{const i=document.querySelector('#detailTitle input');i.value='Edited fixture';i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))})()");
  await expect("document.getElementById('detailTitle').textContent==='Edited fixture'",'title saved directly');
@@ -814,7 +815,7 @@ http.serve_forever()`],{env,cwd:app});
  await evaluate("document.getElementById('settings').scrollTop=document.getElementById('settings').scrollHeight");
  await expect("document.getElementById('settingsNotice').getBoundingClientRect().bottom<=document.getElementById('settings').getBoundingClientRect().bottom+2","settings content reachable by scrolling");
  await click('settingsClose');
- await evaluate("openDetail(catalogByPath.get('Books/long.fb2'))");await dialogBounds('detail');await click('detailClose');
+ await evaluate("openDetail(catalogByPath.get('Books/long.fb2'))");await dialogBounds('detail');await expect("$('detail').matches(':modal')","narrow details remain modal");await click('detailClose');
  await evaluate("editPlan(null)");await dialogBounds('planDialog');
  await evaluate("document.querySelector('#planDialog .date-trigger').click()");
  await expect("(()=>{const p=document.querySelector('#planDialog .date-popup:popover-open');if(!p)return false;const r=p.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+.5&&r.top>=0&&r.bottom<=innerHeight+.5})()","date picker fits short narrow viewport");
@@ -852,7 +853,9 @@ http.serve_forever()`],{env:{...env,XDG_STATE_HOME:path.join(tmp,'empty-state'),
  await expect("document.querySelector('.calendar-grid') && planList().length===0","empty planner calendar remains available");
  await fs.writeFile(path.join(emptyRoot,'Books','new.fb2'),'<FictionBook><description><title-info><book-title>New fixture</book-title></title-info></description><body><section><p>First book</p></section></body></FictionBook>');
  await evaluate("setMode('all');$('catalogRefresh').click()");
- await expect("data.some(r=>r.path==='Books/new.fb2') && document.querySelector('#items .name')","graphical catalog refresh finds newly added source file");
+ await expect("data.some(r=>r.path==='Books/new.fb2') && mode==='all'","graphical catalog refresh indexes newly added source file");
+ await evaluate("$('q').value='new';$('q').dispatchEvent(new Event('input',{bubbles:true}))");
+ await expect("document.querySelector('#items .name')?.textContent==='new'","newly indexed book accessible through catalog search");
  assert.deepEqual(errors,[],'no uncaught browser errors');
  console.log('Chromium: animated sidebar, centered dashboard, mobile overlay, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture, centered controls, reader navigation, popup sides, metadata, collections, full-text search and global notebook passed.');
 }catch(e){for(const p of children)console.error(p.log());throw e}
