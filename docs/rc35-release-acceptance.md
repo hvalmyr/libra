@@ -1,0 +1,57 @@
+# Libra 6.0 — release gate and physical acceptance
+
+**Stable: HOLD.** MIT is the owner-selected project license; separate third-party rights, history review and explicit release approval remain necessary. Do not tag, publish a release or upload a candidate before clearance. Repository visibility is not release approval.
+
+## Exact candidate
+
+Record the final commit, tree, source checks run, history audit run and independent review scope. Previous RC35 security acceptance covers the original RC35 mount fix, not arbitrary later code. Every subsequent change needs appropriate review. Build only from a trusted exact commit, using the official PDF.js 5.4.149 archive verified against the pinned checksum in check.yml.
+
+From a trusted checkout, using a separate output directory that does not exist:
+
+```sh
+candidate=$(git rev-parse HEAD)
+python3 tools/prepare_candidate.py --commit "$candidate" --pdfjs-dir /path/to/verified/pdfjs --output-dir ../libra-candidate
+(cd ../libra-candidate && sha256sum --check SHA256SUMS)
+```
+
+The output is a local candidate, not a release. SOURCE-COMMIT.json records commit, tree, version and archive digest. SHA256SUMS covers the archive and receipt; it is not a signature. Inspect the archive file set and notices before distributing; never include private state, reports, books, backups or Git metadata. The CI real bundle test builds from the exact checkout commit and exercises installation and transfer without publishing an artifact.
+
+## History review
+
+Run in a full trusted clone with all authorized refs. Keep the index outside the repository and never upload it. The scanner records only object IDs and finding categories, not matched strings or author addresses.
+
+```sh
+python3 tools/audit_history.py --check --review-index ../libra-private-review.json
+```
+
+Locally inspect each flagged object (git cat-file -t and git cat-file -p), classify synthetic/documentation examples versus genuine private data; review authors and committers and binary/oversize omissions. Do not paste raw values into tickets or public logs. Review all refs, inaccessible/unreachable objects and provider-side retained history separately. If real credentials are found, rotate them; owner approval is required for history rewriting or access changes. Public exposure cannot be undone by merely rewriting Git. A clean heuristic count is not clearance. Record only a redacted disposition and owner approval.
+
+## Physical acceptance (not CI)
+
+Use a disposable VM or separate Linux test account, copied books, separate HOME/XDG directories and verified backup. Record exact SHA, OS/kernel, desktop/compositor, browser, Tk, Orca and outcomes. Never modify real Docker mounts, production installation or the sole copy of user data.
+
+| ID | Test | Required outcome |
+|---|---|---|
+| P01 | Verify external digest; extract; launch native setup on fresh Linux | Correct version, license notices, safe empty library setup |
+| P02 | Repeat setup with existing unrelated Docker namespace mounts | Installation succeeds; no Docker or host mount changes |
+| P03 | In a disposable private mount namespace run mandatory mount suite | Covered nsfs and bind conflicts refused before mutation/journal |
+| P04 | Desktop launch, stop, restart, browser fallback | Correct icon/window, health, no unrelated process termination |
+| P05 | Real PDF, EPUB/FB2, search, notes, annotations, split reader | Correct navigation and persisted state; source files unchanged |
+| P06 | Backup/export/import into second isolated install; cancel; restore | Data preserved, SQLite integrity passes, source hashes unchanged |
+| P07 | Upgrade copied legacy install; recovery, retirement/reactivation | Verified journals, safe refusal, preserved data |
+| P08 | Keyboard-only and Orca; 200%/400% zoom; all themes | Named controls, logical focus, no traps, no clipped essential actions |
+| P09 | Fresh installation with documented prerequisites | Record supported versions and failures |
+| P10 | Review exact candidate archive, README, MIT and vendor notices | No personal files; checksums verify; owner confirms distribution |
+
+Retain the detailed earlier checklist in rc27-acceptance.md. Virtual desktop and automated tests are evidence, not physical acceptance.
+
+## Final publication gate
+
+- [ ] Exact candidate source checks and history audit pass.
+- [ ] Independent security review appropriate to final changes.
+- [ ] Owner accepts redacted history/privacy dispositions.
+- [ ] Physical acceptance and assistive-technology checks complete.
+- [ ] Exact package and third-party notices verified.
+- [ ] Final version/tag and publication explicitly approved.
+
+If a gate fails, keep HOLD. Do not convert an RC to Stable simply by changing VERSION. Record final source SHA and archive digest after the final version change and rerun checks.

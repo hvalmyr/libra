@@ -97,6 +97,7 @@ class Installation:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pdfjs-dir', required=True, type=Path)
+    parser.add_argument('--candidate-commit', help='Build and test the exact Git commit via the local candidate preparer')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='libra-release-real-') as tmp:
         tmp = Path(tmp)
@@ -104,8 +105,19 @@ def main():
         pdf_fixture(source)
         extracted = subprocess.check_output(['pdftotext', str(source), '-'], text=True)
         assert 'Libra real PDF first page' in extracted and 'Libra real PDF second page' in extracted
-        archive = tmp/'release.tar.gz'
-        run(sys.executable, ROOT/'tools/build_bundle.py', '--pdfjs-dir', args.pdfjs_dir.resolve(), '--output', archive)
+        if args.candidate_commit:
+            out=tmp/'candidate'
+            run(sys.executable,ROOT/'tools/prepare_candidate.py','--commit',args.candidate_commit,'--pdfjs-dir',args.pdfjs_dir.resolve(),'--output-dir',out)
+            run('sha256sum','--check','SHA256SUMS',cwd=out)
+            receipt=json.loads((out/'SOURCE-COMMIT.json').read_text())
+            assert receipt['commit']==args.candidate_commit
+            assert receipt['tree']==subprocess.check_output(['git','rev-parse',args.candidate_commit+'^{tree}'],cwd=ROOT,text=True).strip()
+            assert receipt['version']==VERSION
+            archive=out/receipt['archive']
+            assert hashlib.sha256(archive.read_bytes()).hexdigest()==receipt['sha256']
+        else:
+            archive = tmp/'release.tar.gz'
+            run(sys.executable, ROOT/'tools/build_bundle.py', '--pdfjs-dir', args.pdfjs_dir.resolve(), '--output', archive)
         unpacked = tmp/'unpacked'
         unpacked.mkdir()
         with tarfile.open(archive) as tar:

@@ -3,6 +3,8 @@
 import argparse
 import collections
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
 
@@ -28,7 +30,13 @@ def main():
         raise SystemExit('Full history required (fetch-depth: 0)')
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check',action='store_true',help='Fail on credential patterns or sensitive historical filenames')
+    parser.add_argument('--review-index',type=Path,help='Write an exclusive private local index of object IDs and categories, never matched values')
     args=parser.parse_args()
+    if args.review_index is not None:
+        worktree=Path(os.fsdecode(git('rev-parse','--show-toplevel').strip())).resolve()
+        index_path=args.review_index.expanduser().absolute()
+        if index_path.resolve().is_relative_to(worktree):raise SystemExit('Review index must be outside the repository')
+    review=collections.defaultdict(set)
     objects=set(git('rev-list','--objects','--all','--no-object-names').splitlines())
     sensitive=set()
     sensitive_paths=set()
@@ -43,9 +51,11 @@ def main():
             if kind==b'blob' and SENSITIVE_PATH.search(path.decode('utf-8','replace')):
                 sensitive.add(oid)
                 sensitive_paths.add((oid,path))
+                if args.review_index is not None:review[oid.decode('ascii')].add('sensitive_filename')
     counts = collections.Counter()
     hits = {name: 0 for name in PATTERNS}
     authors = collections.Counter()
+    committers = collections.Counter()
     regex = {name: re.compile(pattern) for name, pattern in PATTERNS.items()}
     with subprocess.Popen(['git', 'cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         for oid in sorted(objects):
@@ -65,6 +75,7 @@ def main():
                         raise RuntimeError('Truncated object')
                     remaining -= len(chunk)
                 counts['oversize_unscanned'] += 1
+                if args.review_index is not None:review[oid.decode('ascii')].add('oversize_unscanned')
                 data = None
             else:
                 data = p.stdout.read(size)
@@ -76,23 +87,24 @@ def main():
                 continue
             if kind == 'blob' and b'\0' in data:
                 counts['binary_blob'] += 1
+                if args.review_index is not None:review[oid.decode('ascii')].add('binary_blob_unscanned')
                 continue
             if kind in ('blob', 'commit', 'tag'):
                 for name, pattern in regex.items():
-                    hits[name] += bool(pattern.search(data))
+                    if pattern.search(data):
+                        hits[name] += 1
+                        if args.review_index is not None:review[oid.decode('ascii')].add(name)
             if kind == 'commit':
                 for line in data.split(b'\n'):
                     if not line:
                         break
-                    if line.startswith(b'author '):
+                    for header,counter in ((b'author ',authors),(b'committer ',committers)):
+                        if not line.startswith(header):continue
                         match = re.search(rb'<([^<>]*)>', line)
-                        if not match:
-                            authors['missing'] += 1
-                        elif match.group(1).lower().endswith(b'@users.noreply.github.com'):
-                            authors['github_noreply'] += 1
-                        else:
-                            authors['other'] += 1
-                        break
+                        category='missing' if not match else 'github_noreply' if match.group(1).lower().endswith(b'@users.noreply.github.com') else 'other'
+                        counter[category]+=1
+                        if category!='github_noreply' and args.review_index is not None:
+                            review[oid.decode('ascii')].add(header.decode('ascii').strip()+'_email_'+category)
         p.stdin.close()
         if p.wait() != 0:
             raise RuntimeError('Git object scan failed')
@@ -105,8 +117,14 @@ def main():
         'distinct_commit_root_trees': len(roots),
         'pattern_candidate_objects': hits,
         'author_email_categories': dict(authors),
+        'committer_email_categories': dict(committers),
         'limitations': 'Heuristic counts only; unrecognized secrets, binary/oversize content, non-commit tree refs, unreachable objects and inaccessible refs require separate review. No matched values printed.',
     }
+    if args.review_index is not None:
+        payload={'head':git('rev-parse','HEAD').decode('ascii').strip(),'summary':report,'candidates':[{'oid':oid,'categories':sorted(categories)} for oid,categories in sorted(review.items())]}
+        fd=os.open(index_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,'w',encoding='utf-8') as out:
+            json.dump(payload,out,indent=2,sort_keys=True);out.write('\n')
     print(json.dumps(report, indent=2, sort_keys=True))
     if args.check and (sensitive or any(v for k,v in hits.items() if k!='personal_path_candidate')):
         raise SystemExit(1)
