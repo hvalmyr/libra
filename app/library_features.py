@@ -71,6 +71,13 @@ def metadata_change(c,obj):
     if not isinstance(values,dict):raise ValueError("Некорректные метаданные")
     allowed={"title":500,"author":500,"year":32,"publisher":300,"language":80,"description":5000}
     if set(values)-set(allowed)-{"tags"}:raise ValueError("Неизвестное поле")
+    if "expected" in obj:
+        expected=obj["expected"]
+        if not patch or not isinstance(expected,dict) or set(expected)!=set(values):raise ValueError("Некорректный снимок метаданных")
+        current={**original,**overrides(c,ident)}
+        for k,v in expected.items():
+            if v!=(current.get(k) or ([] if k=="tags" else "")):
+                raise ValueError("Метаданные изменились в другом окне. Скачай черновик и обнови библиотеку.")
     result=overrides(c,ident) if patch else {}
     result.update({k:clean_text(v,allowed[k]) for k,v in values.items() if k in allowed})
     if "title" in result and not result["title"]:raise ValueError("Название не может быть пустым")

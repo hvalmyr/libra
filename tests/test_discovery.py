@@ -77,6 +77,11 @@ assert server.cover_for(ident)[1]=='image/png'
 assert server.ebook_state('Books/book.fb2')['title']=='Моя книга'
 assert server.ebook_state('Books/book.fb2')['author']=='Автор'
 with server.connect() as c:
+    try:f.metadata_change(c,{'id':ident,'patch':True,'metadata':{'title':'Stale title'},'expected':{'title':'old title'}})
+    except ValueError:pass
+    else:raise AssertionError('stale inline metadata overwrote a newer edit')
+    assert f.enrich(c,json.loads(f.record(c,ident)['payload']))['title']=='Моя книга'
+with server.connect() as c:
     assert f.index_status(c)['pending']==[ident]
 assert server.index_one({'id':ident})['status']=='ok'
 with server.connect() as c:
