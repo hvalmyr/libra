@@ -34,7 +34,7 @@ Disposition: accepted within the scan and reviewed-candidate scope. This is not 
 
 ## Physical acceptance (not CI)
 
-Prepare a disposable kit using the exact checkout commit and the official PDF.js 5.4.149 ZIP. The tool verifies the pinned ZIP digest before extraction, builds the candidate, writes synthetic PDF and FB2 fixtures and an unfilled acceptance record, and performs no installation or launch. The output must be a new directory outside the repository. See the generated START-HERE.md. The CI additionally rebuilds the same archive with independently unpacked PDF.js and compares hashes. Reproducibility is scoped to the same content and compatible Python/zlib tooling, not a signature or proof of authenticity.
+Prepare a disposable kit using the exact checkout commit and the official PDF.js 5.4.149 ZIP. The tool verifies the pinned ZIP digest before extraction, builds the candidate, writes synthetic PDF, image-only PDF (OCR), EPUB with internal footnote and FB2 fixtures and an indexed course and an unfilled acceptance record, and performs no installation or launch. Preparation requires Poppler (pdftoppm and pdftotext). The output must be a new directory outside the repository. See the generated START-HERE.md. The CI additionally rebuilds the same archive with independently unpacked PDF.js and compares hashes. Reproducibility is scoped to the same content and compatible Python/zlib tooling, not a signature or proof of authenticity.
 
 Use a disposable VM or separate Linux test account, copied books, separate HOME/XDG directories and verified backup. Record exact SHA, OS/kernel, desktop/compositor, browser, Tk, Orca and outcomes. Never modify real Docker mounts, production installation or the sole copy of user data.
 
@@ -44,7 +44,7 @@ Use a disposable VM or separate Linux test account, copied books, separate HOME/
 | P02 | Repeat setup with existing unrelated Docker namespace mounts | Installation succeeds; no Docker or host mount changes |
 | P03 | In a disposable private mount namespace run mandatory mount suite | Covered nsfs and bind conflicts refused before mutation/journal |
 | P04 | Desktop launch, stop, restart, browser fallback | Correct icon/window, health, no unrelated process termination |
-| P05 | Real PDF, EPUB/FB2, search, notes, annotations, split reader | Correct navigation and persisted state; source files unchanged |
+| P05 | Real PDF, EPUB/FB2, footnotes, OCR, course, search, notes, annotations, split reader | Correct navigation and persisted state; source files unchanged |
 | P06 | Backup/export/import into second isolated install; cancel; restore | Data preserved, SQLite integrity passes, source hashes unchanged |
 | P07 | Upgrade copied legacy install; recovery, retirement/reactivation | Verified journals, safe refusal, preserved data |
 | P08 | Keyboard-only and Orca; 200%/400% zoom; all themes | Named controls, logical focus, no traps, no clipped essential actions |
