@@ -35,6 +35,14 @@ def main(pdfjs):
     with tempfile.TemporaryDirectory(prefix='libra-historical-') as name:
         tmp=Path(name);fixture=tmp/'fixture.pdf';pdf_fixture(fixture)
         original=fixture.read_bytes()
+        # RC1 predates the official generic viewer.css filename support.
+        # Preserve the verified vendor bytes; supply an additional historical
+        # filename in a disposable copy, not a patch to the historical code.
+        legacy_pdfjs=tmp/'legacy-pdfjs'
+        shutil.copytree(pdfjs,legacy_pdfjs)
+        old_css=legacy_pdfjs/'web/pdf_viewer.css'
+        if not old_css.exists():
+            shutil.copyfile(legacy_pdfjs/'web/viewer.css',old_css)
         for version,commit in HISTORICAL.items():
             with tempfile.TemporaryDirectory(dir=tmp,prefix='historical-') as case:
                 case=Path(case);source=case/'source';source.mkdir()
@@ -42,7 +50,7 @@ def main(pdfjs):
                 run('git','-C',ROOT,'archive','--format=tar','--output='+str(archive),commit)
                 with tarfile.open(archive) as tar:tar.extractall(source,filter='data')
                 assert (source/'VERSION').read_text().strip()==version
-                oldroot,oldenv,oldcli,olddb=install(source,case/'old',pdfjs,fixture)
+                oldroot,oldenv,oldcli,olddb=install(source,case/'old',legacy_pdfjs,fixture)
                 with sqlite3.connect(olddb) as c:
                     ident=c.execute("SELECT id FROM items WHERE path='Books/fixture.pdf' AND present=1").fetchone()[0]
                     c.execute('INSERT INTO progress VALUES(?,?,?)',(ident,'В процессе',json.dumps({'note':'historical fixture note'})))
