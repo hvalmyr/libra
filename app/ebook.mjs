@@ -158,7 +158,7 @@ function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',t
 }
 function currentMark(){return info?.bookmarks?.find(x=>x.chapter===current&&Math.abs(x.offset-offset())<=Math.max(.000002,1/Math.max(1,stage.scrollHeight-stage.clientHeight)))}
 async function mark(){
- if(!ready||markBusy)return;markBusy=true;update();const payload=position();const existing=currentMark();payload.action=existing?'remove':'put';if(existing)payload.offset=existing.offset;
+ if(!ready||markBusy||annotationUI.blocked())return;const existing=currentMark();if(existing){await annotationUI.scheduleMarkDelete(existing);return}markBusy=true;update();const payload=position();payload.action='put';
  try{const r=await post('/api/ebook-bookmark',payload);info.bookmarks=r.bookmarks;if(panel==='marks'){closePanel();marks()}}catch(e){$('saved').textContent=e.message}finally{markBusy=false;update()}
 }
 function marks(){if(!ready)return;const p=openPanel('marks','Закладки',true);if(!p)return;

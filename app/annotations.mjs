@@ -253,7 +253,7 @@ export function annotations(api){
  },true);
  menu.addEventListener('focusout',e=>{if(e.relatedTarget&&!menu.contains(e.relatedTarget))hide()});
   api.stage.addEventListener('scroll',()=>hide(true),{passive:true});window.addEventListener('resize',()=>hide(true));
- window.addEventListener('beforeunload',e=>{if(busy||editor||study.blocked()){e.preventDefault();e.returnValue=''}});
+ window.addEventListener('beforeunload',e=>{if(busy||editor||pendingDelete||study.blocked()){e.preventDefault();e.returnValue=''}});
  const observer=new MutationObserver(refresh);observer.observe(api.stage,{childList:true,subtree:true,characterData:true});
- return {load,refresh,notebook,hide,study:()=>{const p=api.openStudy();if(p)study.panel(p)},formula:()=>study.formula(''),openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor||!!pendingDelete||study.blocked()};
+ return {load,refresh,notebook,hide,scheduleMarkDelete:async mark=>{if(busy||editor||pendingDelete)return;busy=true;let ok;try{ok=await load()}finally{busy=false}if(ok)scheduleMarkDelete(mark)},study:()=>{const p=api.openStudy();if(p)study.panel(p)},formula:()=>study.formula(''),openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor||!!pendingDelete||study.blocked()};
 }
