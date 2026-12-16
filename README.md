@@ -4,7 +4,7 @@ Local-first personal library and study workspace for Linux. **6.0.0 — final re
 
 ## Install
 
-Requirements: Linux with working exact INET_DIAG, SO_COOKIE, TCP_INFO, readable /proc/sys/kernel/overflowuid and /proc/self/mountinfo (experimental Revision 3; compatibility pending), Python 3.12 (CI baseline; other versions are not yet certified), Chromium-family browser and xdg-utils. Python Tk is required for graphical setup and maintenance. Poppler and Tesseract are optional reading/OCR tools. Quick scheduling of a PDF reading session requires Poppler `pdfinfo` to verify the actual page count; without it scheduling fails safely, while normal reading remains available. No system package or browser is installed automatically.
+Requirements: Linux with working exact INET_DIAG, SO_COOKIE, TCP_INFO, readable /proc/sys/kernel/overflowuid and /proc/self/mountinfo (experimental INET_DIAG candidate; compatibility limited to tested environments), Python 3.12 (CI baseline; other versions are not yet certified), Chromium-family browser and xdg-utils. Python Tk is required for graphical setup and maintenance. Poppler and Tesseract are optional reading/OCR tools. Quick scheduling of a PDF reading session requires Poppler `pdfinfo` to verify the actual page count; without it scheduling fails safely, while normal reading remains available. No system package or browser is installed automatically.
 
 Use a trusted offline bundle, independently verify its SHA-256 before extraction, then run:
 
@@ -16,7 +16,7 @@ Or from the extracted bundle: `python3 setup_gui.py`. Terminal alternative:
 
 From a trusted Git checkout, supply the unpacked official generic PDF.js distribution instead of vendor/pdfjs. The setup wizard creates missing Books/ and Courses/ directories without modifying existing source books. Choose a stable mounted library outside application/state directories. Do not use root for normal installation. A clean install refuses occupied destinations.
 
-Launch with `~/.local/bin/library` (add ~/.local/bin to PATH). Use `library --desktop` to create the managed desktop entry, `library --browser` for the default browser, `library --refresh` to reindex, `library --status` to check the local service, and `library --stop` to stop it. Closing the window does not stop the server. App mode uses the existing Chromium profile; grouping and extension integration depend on the browser and desktop.
+Launch with `~/.local/bin/library` (add ~/.local/bin to PATH). Use `library --desktop` to create the managed desktop entry, `library --browser` for the default browser, `library --refresh` to reindex, `library --status` to check the local service, and `library --stop` to stop it. Before starting the HTTP server, Libra tests the actual ownership proof on a temporary same-user loopback connection. Run `library --check-inet-diag` to test an installed copy without opening the library or reading its database (from a source checkout: `python3 app/server.py check-inet-diag`). Exit 78 means the proof could not be established; the diagnostic reports a stage and, if available, an OS errno. Unsupported kernels, sandbox policies and network namespace configurations are not automatically supported. Do not run as root or bypass the guard; no procfs fallback is available. A passing check is point-in-time evidence, not a guarantee of future request success. Closing the window does not stop the server. App mode uses the existing Chromium profile; grouping and extension integration depend on the browser and desktop.
 
 ## Read and study
 

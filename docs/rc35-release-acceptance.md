@@ -75,3 +75,8 @@ Final preparation includes version labels, documentation and release regression 
 ## Revision 3 experiment — HOLD
 
 Revision 2 remains frozen in PR #17. Revision 3 evaluates exact INET_DIAG ownership checks without request-time fallback, with retained procfs regressions, original descriptor cookie anchoring, four exact queries and strict reply validation. User-reported CachyOS experiments: 1,300/1,300 isolated connections and 2,400/2,400 real HTTP health requests using the prototype; 3/2,400 procfs refusals in the same comparison. These are exploratory results, not a release reliability estimate. An isolated alternate Linux environment returned ENOENT. Require exact-tree CI, real cross-UID and tuple reuse tests, kernel compatibility, independent review and repeat history/package gates before any promotion. No merge or distribution approved.
+
+
+## INET_DIAG compatibility follow-up — HOLD
+
+COMPAT-01: an additional isolated Linux environment returned ENOENT on exact diagnostic queries to live sockets; its root cause is not established. Add a mandatory pre-listen same-UID loopback proof and a standalone diagnostic command; a failing probe prevents HTTP startup with exit 78 and redacted diagnostic output. This provides explicit unsupported-environment behavior, not a fix for the underlying kernel/sandbox or certification of that environment. Require fresh exact-tree CI and independent review of the follow-up, and owner acceptance of the supported-environment scope before promotion. No authorization fallback, feature expansion, release publication or change to the frozen Revision 2 PR.

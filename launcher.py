@@ -101,6 +101,10 @@ def main():
             raise SystemExit('No safe recovery helper; use python3 app/recovery.py --recover --yes from trusted checkout: '+str(e))
         os.execv(sys.executable,[sys.executable,str(helper),*sys.argv[1:]])
     if sys.argv[1:2]!=['--stop']:assert_idle(state)
+    if len(sys.argv)>1 and sys.argv[1]=='--check-inet-diag':
+        if len(sys.argv)!=2:raise SystemExit('--check-inet-diag accepts no arguments')
+        app=xdg('XDG_DATA_HOME','.local/share')/'library'
+        os.execv(sys.executable,[sys.executable,str(app/'server.py'),'check-inet-diag'])
     if len(sys.argv)>1 and sys.argv[1]=='--data-dialog':
         app=xdg('XDG_DATA_HOME','.local/share')/'library'
         os.execv(sys.executable,[sys.executable,str(app/'maintenance_gui.py'),*sys.argv[2:]])
@@ -141,6 +145,8 @@ def main():
                 if proc.poll() is not None:break
                 time.sleep(.1)
             if not healthy():
+                if proc.poll()==78:
+                    sys.exit('Libra: INET_DIAG compatibility check failed. Run library --check-inet-diag; no fallback. See '+str(state/'server.log'))
                 if proc.poll() is None:proc.terminate()
                 sys.exit('Library server failed; see '+str(state/'server.log'))
     if command is None:print('Libra server ready: '+url)

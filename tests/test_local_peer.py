@@ -1,4 +1,6 @@
 import json
+import errno
+import io
 import os
 from pathlib import Path
 import socket
@@ -339,6 +341,46 @@ for _ in range(10):
                     self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             finally:
                 proc.terminate();proc.wait(timeout=10)
+
+class InetDiagStartupTests(unittest.TestCase):
+    def test_real_preflight(self):
+        server.check_inet_diag()
+
+    def test_preflight_failure_is_redacted_and_no_fallback(self):
+        for error,reason in ((OSError(errno.ENOENT,'PRIVATE test path'),'errno=2'),
+                             (ValueError('PRIVATE cookie'),'unverified'),
+                             (OSError(errno.EPERM,'PRIVATE path'),'errno=1')):
+            with self.subTest(reason=reason),patch.object(server,'tcp_peer_uid',side_effect=error) as proof,patch.object(server,'procfs_peer_uid') as fallback,contextlib.redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as caught:server.check_inet_diag()
+                self.assertEqual(caught.exception.code,78)
+                proof.assert_called_once()
+                fallback.assert_not_called()
+                self.assertIn('ownership-proof; '+reason,stderr.getvalue())
+                self.assertNotIn('PRIVATE',stderr.getvalue())
+
+    def test_ambiguous_uid_fails_before_socket_creation(self):
+        with patch.object(server,'peer_owner',side_effect=ValueError('PRIVATE UID')),patch.object(server.socket,'socket') as sock,contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as caught:server.check_inet_diag()
+            self.assertEqual(caught.exception.code,78)
+            sock.assert_not_called()
+            self.assertIn('uid; unverified',stderr.getvalue())
+
+    def test_server_aborts_before_state_access_or_http_bind(self):
+        with patch.object(sys,'argv',['server.py','serve']),patch.object(server,'check_inet_diag',side_effect=SystemExit(78)),patch.object(server.recovery,'assert_idle') as idle,patch.object(server,'connect') as db,patch.object(server,'ThreadingHTTPServer') as http:
+            with self.assertRaises(SystemExit) as caught:server.main()
+            self.assertEqual(caught.exception.code,78)
+            idle.assert_not_called()
+            db.assert_not_called()
+            http.assert_not_called()
+
+    def test_diagnostic_command_does_not_read_config_or_database(self):
+        with patch.object(sys,'argv',['server.py','check-inet-diag']),patch.object(server,'check_inet_diag') as check,patch.object(server,'config') as config,patch.object(server,'connect') as db,patch.object(server,'ThreadingHTTPServer') as http,contextlib.redirect_stdout(io.StringIO()) as stdout:
+            server.main()
+            check.assert_called_once_with()
+            config.assert_not_called()
+            db.assert_not_called()
+            http.assert_not_called()
+            self.assertIn('compatibility check passed',stdout.getvalue())
 
 class InetDiagTests(unittest.TestCase):
     def pair(self,stack):

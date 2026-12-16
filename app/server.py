@@ -1272,16 +1272,52 @@ def tcp_peer_uid(connection):
     check_descriptor()
     return owner
 
+def peer_owner():
+    # A foreign UID unmapped in a user namespace may appear as overflowuid.
+    # Never authorize that ambiguous identity, or a setuid server.
+    owner=os.geteuid()
+    if owner!=os.getuid() or owner==int(Path('/proc/sys/kernel/overflowuid').read_text().strip()):
+        raise ValueError('Ambiguous server UID')
+    return owner
+
 def trusted_peer(connection):
     try:
-        # A foreign UID unmapped in a user namespace may appear as overflowuid.
-        # Never authorize that ambiguous identity, or a setuid server.
-        owner=os.geteuid()
-        if owner!=os.getuid() or owner==int(Path('/proc/sys/kernel/overflowuid').read_text().strip()):
-            return False
+        owner=peer_owner()
         return tcp_peer_uid(connection)==owner
     except (OSError,ValueError,TypeError,AttributeError,OverflowError):
         return False
+
+# This exit status identifies an unsupported local ownership proof, not an
+# HTTP status. No request-time backend switch is permitted.
+INET_DIAG_UNAVAILABLE=78
+
+def check_inet_diag():
+    """Run the actual authorization proof on a disposable same-UID TCP pair."""
+    stage='uid'
+    try:
+        owner=peer_owner()
+        stage='loopback'
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
+            listener.settimeout(2)
+            listener.bind(('127.0.0.1',0))
+            listener.listen(1)
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as client:
+                client.settimeout(2)
+                client.connect(listener.getsockname())
+                accepted,_=listener.accept()
+                with accepted:
+                    stage='ownership-proof'
+                    if tcp_peer_uid(accepted)!=owner:
+                        raise ValueError('Unexpected peer owner')
+    except (OSError,ValueError,TypeError,AttributeError,OverflowError) as exc:
+        # Do not log endpoints, cookies, inode values, paths or raw exceptions.
+        number=exc.errno if isinstance(exc,OSError) else None
+        reason=f'errno={number}' if type(number) is int else 'unverified'
+        print(f'Libra: INET_DIAG compatibility check failed ({stage}; {reason}). '
+              'A working local IPv4 INET_DIAG/SO_COOKIE/TCP_INFO proof is required. '
+              'No fallback; server not started.',file=sys.stderr)
+        raise SystemExit(INET_DIAG_UNAVAILABLE) from None
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -1374,9 +1410,13 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.reply(500,{'error':str(e)})
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('action',choices=['refresh','serve']);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('action',choices=['refresh','serve','check-inet-diag']);a=p.parse_args()
     if a.action=='refresh': refresh()
+    elif a.action=='check-inet-diag':
+        check_inet_diag()
+        print('Libra: INET_DIAG compatibility check passed.')
     else:
+        check_inet_diag()
         recovery.assert_idle(STATE)
         STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
         with (STATE/'serve.lock').open('a') as lock:
