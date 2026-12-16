@@ -26,7 +26,15 @@ python3 tools/audit_history.py --check --review-index ../libra-private-review.js
 
 Locally inspect each flagged object (git cat-file -t and git cat-file -p), classify synthetic/documentation examples versus genuine private data; review authors and committers and binary/oversize omissions. Do not paste raw values into tickets or public logs. Review all refs, inaccessible/unreachable objects and provider-side retained history separately. If real credentials are found, rotate them; owner approval is required for history rewriting or access changes. Public exposure cannot be undone by merely rewriting Git. A clean heuristic count is not clearance. Record only a redacted disposition and owner approval.
 
+### Owner disposition (2026-12-16)
+
+Scope: commit f8601718cdec05662c43b8c0fbfe010663617586; history audit 49683315117 and local review index with 1,770 objects and 265 commits. The owner accepted retaining the existing history and its recorded author/committer addresses and historical disk configuration. The 111 path candidates were classified as 106 historical disk configuration code objects and five synthetic test objects. No tested token/private-key patterns or sensitive historical filenames matched. Two distinct author/committer addresses were identified locally; raw values are intentionally not recorded here.
+
+Disposition: accepted within the scan and reviewed-candidate scope. This is not a guarantee of absence of secrets or approval of arbitrary future history. Binary/oversize omissions, unreachable/inaccessible objects, provider retention and unrecognized patterns remain limitations. No history rewrite, access change or publication approved. New commits must not introduce new private material or identities without review.
+
 ## Physical acceptance (not CI)
+
+Prepare a disposable kit using the exact checkout commit and the official PDF.js 5.4.149 ZIP. The tool verifies the pinned ZIP digest before extraction, builds the candidate, writes synthetic PDF and FB2 fixtures and an unfilled acceptance record, and performs no installation or launch. The output must be a new directory outside the repository. See the generated START-HERE.md. The CI additionally rebuilds the same archive with independently unpacked PDF.js and compares hashes. Reproducibility is scoped to the same content and compatible Python/zlib tooling, not a signature or proof of authenticity.
 
 Use a disposable VM or separate Linux test account, copied books, separate HOME/XDG directories and verified backup. Record exact SHA, OS/kernel, desktop/compositor, browser, Tk, Orca and outcomes. Never modify real Docker mounts, production installation or the sole copy of user data.
 
@@ -49,7 +57,7 @@ Retain the detailed earlier checklist in rc27-acceptance.md. Virtual desktop and
 
 - [ ] Exact candidate source checks and history audit pass.
 - [ ] Independent security review appropriate to final changes.
-- [ ] Owner accepts redacted history/privacy dispositions.
+- [x] Owner accepts redacted history/privacy dispositions for the reviewed baseline (see scope above). Recheck new history for material changes.
 - [ ] Physical acceptance and assistive-technology checks complete.
 - [ ] Exact package and third-party notices verified.
 - [ ] Final version/tag and publication explicitly approved.

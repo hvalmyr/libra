@@ -540,6 +540,13 @@ runpy.run_path(sys.argv[0],run_name='__main__')
         self.assertFalse(bundle.exists())
         (self.pdfjs/'LICENSE').write_text('Synthetic license fixture; not a PDF.js distribution')
         self.run_cmd(builder,'--pdfjs-dir',self.pdfjs,'--output',bundle)
+        # Input content is identical, but the vendor mtimes and output
+        # filenames differ. The complete compressed archive must match.
+        for p in self.pdfjs.rglob('*'):
+            os.utime(p,(123456789,123456789))
+        second=self.home/'second-build.tar.gz'
+        self.run_cmd(builder,'--pdfjs-dir',self.pdfjs,'--output',second)
+        self.assertEqual(hashlib.sha256(bundle.read_bytes()).digest(),hashlib.sha256(second.read_bytes()).digest())
         self.run_cmd(builder,'--pdfjs-dir',self.pdfjs,'--output',bundle,ok=False)
         extracted=self.home/'extracted';extracted.mkdir()
         with tarfile.open(bundle) as archive:

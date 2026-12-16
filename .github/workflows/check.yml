@@ -46,8 +46,16 @@ jobs:
           curl --fail --location --retry 3 --max-time 120 -o "$RUNNER_TEMP/pdfjs.zip" https://github.com/mozilla/pdf.js/releases/download/v5.4.149/pdfjs-5.4.149-dist.zip
           echo "a0f6139f8d8de5f62f384b1de899e084f86dceb98b1cd3d8ee0d7bb40b1de541  $RUNNER_TEMP/pdfjs.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/pdfjs.zip" -d "$RUNNER_TEMP/pdfjs-official"
+      - name: Prepare offline physical acceptance kit from verified PDF.js
+        run: python3 tools/prepare_physical_acceptance.py --commit "$GITHUB_SHA" --pdfjs-archive "$RUNNER_TEMP/pdfjs.zip" --output-dir "$RUNNER_TEMP/libra-physical-kit"
+      - name: Independently rebuild identical candidate bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/prepare_candidate.py --commit "$GITHUB_SHA" --pdfjs-dir "$RUNNER_TEMP/pdfjs-official" --output-dir "$RUNNER_TEMP/libra-rebuild"
+          cmp "$RUNNER_TEMP/libra-physical-kit/candidate/SHA256SUMS" "$RUNNER_TEMP/libra-rebuild/SHA256SUMS"
       - name: Test real installed release bundle
-        run: python3 tests/release_bundle_smoke.py --pdfjs-dir "$RUNNER_TEMP/pdfjs-official" --candidate-commit "$GITHUB_SHA"
+        run: python3 tests/release_bundle_smoke.py --pdfjs-dir "$RUNNER_TEMP/pdfjs-official" --candidate-commit "$GITHUB_SHA" --candidate-dir "$RUNNER_TEMP/libra-physical-kit/candidate"
 
   desktop-bundle:
     runs-on: ubuntu-latest

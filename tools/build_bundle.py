@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a local, offline Linux release bundle from an explicit source allowlist."""
-import argparse, hashlib, json, os, re, shutil, sys, tarfile, tempfile
+import argparse, gzip, hashlib, json, os, re, shutil, sys, tarfile, tempfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -34,8 +34,15 @@ def build(pdfjs,output):
         try:
             def metadata(info):
                 info.uid=info.gid=0;info.uname=info.gname='';info.mode=0o755 if info.isdir() or info.name.endswith('/install.sh') else 0o644
+                info.mtime=0
+                info.pax_headers={}
                 return info
-            with tarfile.open(temp,'w:gz') as archive:archive.add(bundle,arcname=name,filter=metadata)
+            # Normalize both tar metadata and the gzip header; the temporary
+            # filename, wall clock and copied file mtimes are not release inputs.
+            with temp.open('wb') as raw:
+                with gzip.GzipFile(filename='',mode='wb',fileobj=raw,mtime=0) as compressed:
+                    with tarfile.open(fileobj=compressed,mode='w',format=tarfile.PAX_FORMAT) as archive:
+                        archive.add(bundle,arcname=name,filter=metadata)
             os.link(temp,output)
         finally:temp.unlink(missing_ok=True)
     print('Local release bundle:',output,'\nSHA-256:',sha(output))
