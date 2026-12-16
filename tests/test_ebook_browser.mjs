@@ -248,6 +248,7 @@ http.serve_forever()`],{env,cwd:app});
   await expect("document.activeElement.textContent==='Цитата'","Home returns to quote action");
   await evaluate("document.getElementById('stage').dispatchEvent(new Event('scroll'));document.getElementById('stage').dispatchEvent(new PointerEvent('pointerup',{button:0,bubbles:true}));new Promise(r=>setTimeout(r,20))");
   await expect("!document.querySelector('.annotation-menu').hidden && document.activeElement.textContent==='Цитата'","delayed scroll and selection callbacks preserve focused quote action");
+  await expect("document.querySelector('.annotation-menu button')===document.activeElement","focused quote button remains the active action before commit");
  await evaluate("[...document.querySelectorAll('.annotation-menu button')].find(x=>x.textContent==='Цитата').click()");
  const annotationState='/annotations/state?path=Books%2Flong.fb2';
  await waitFor(async()=> (await state(annotationState)).annotations.length===1,'quote persisted');

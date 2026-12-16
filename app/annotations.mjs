@@ -257,8 +257,9 @@ export function annotations(api){
  menu.addEventListener('focusout',e=>{if(e.relatedTarget&&!menu.contains(e.relatedTarget))hide()});
   function repositionOrHide(){
    if(!menu.hidden&&active&&menu.contains(document.activeElement)){
-    const range=active.range,box=range.getBoundingClientRect(),stage=api.stage.getBoundingClientRect();
-    if(range.startContainer.isConnected&&range.endContainer.isConnected&&box.bottom>=stage.top&&box.top<=stage.bottom&&box.right>=stage.left&&box.left<=stage.right){positionMenu(range);return}
+    const range=active.range,roots=api.roots(),box=range.getBoundingClientRect(),stage=api.stage.getBoundingClientRect();
+    // Keep a keyboard action stable even if its still-valid selection scrolls offscreen.
+    if(!range.collapsed&&range.startContainer.isConnected&&range.endContainer.isConnected&&roots.some(r=>r.contains(range.startContainer))&&roots.some(r=>r.contains(range.endContainer))){if(box.bottom>=stage.top&&box.top<=stage.bottom&&box.right>=stage.left&&box.left<=stage.right)positionMenu(range);return}
    }
    hide(true)
  }
