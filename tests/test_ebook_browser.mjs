@@ -866,8 +866,10 @@ http.serve_forever()`],{env,cwd:app});
  await expect("document.getElementById('planDialog').open&&!document.querySelector('#planDialog .date-popup:popover-open') && document.activeElement.classList.contains('date-trigger')","date escape leaves parent dialog open");
  await click('planCancel');
  await evaluate("editTask(planList()[0],null)");await dialogBounds('taskDialog');await click('taskCancel');
+ await cdp('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true});
  await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
- await expect("matchMedia('(pointer:coarse)').matches && [...document.querySelectorAll('#nav button')].every(b=>b.getBoundingClientRect().height>=44)","coarse pointer navigation targets are at least 44px");
+ await expect("matchMedia('(pointer:coarse)').matches","touch emulation produces coarse pointer media query");
+ await expect("[...document.querySelectorAll('#nav button')].every(b=>b.getBoundingClientRect().height>=44 && b.getBoundingClientRect().width>=44)","coarse pointer navigation targets are at least 44px in both dimensions");
  await cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
  await cdp('Emulation.clearDeviceMetricsOverride');
  // Real empty library with a separate origin, config and SQLite state.

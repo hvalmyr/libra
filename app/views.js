@@ -492,7 +492,7 @@ function updateMetadataRecovery(){
  $('metadataRecoveryStatus').textContent=count?'Несохранённые поля метаданных: '+count:'';
  $('metadataDraftOpen').disabled=!count;$('metadataDraftDownload').disabled=!count;$('metadataDraftDiscard').disabled=!count;
 }
-$('metadataDraftOpen').onclick=()=>{const draft=metadataDrafts.values().next().value,r=draft&&catalogById.get(draft.id);if(!r){notice('Материал черновика отсутствует. Скачай черновик.');return}openDetail(r);$('detail').querySelector('[data-metadata-key="'+draft.key+'"]')?.click()};
+$('metadataDraftOpen').onclick=async()=>{if(metadataPending)return;document.activeElement?.blur();await metadataQueue;const draft=metadataDrafts.values().next().value,r=draft&&catalogById.get(draft.id);if(!draft)return;if(!r){notice('Материал черновика отсутствует. Скачай черновик.');return}openDetail(r);$('detail').querySelector('[data-metadata-key="'+draft.key+'"]')?.click()};
 $('metadataDraftDownload').onclick=()=>{
  const body={version:1,kind:'libra-metadata-drafts',drafts:[...metadataDrafts.values()]},url=URL.createObjectURL(new Blob([JSON.stringify(body,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='libra-metadata-drafts.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)
 };
