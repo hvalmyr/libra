@@ -164,7 +164,7 @@ window.libraWorkspaceNavigate=(source,path)=>{
 };
 const planDialog=$('workspacePlan'),planForm=$('workspacePlanForm'),planSelect=$('workspacePlanSelect'),planName=$('workspaceNewPlan'),planFeedback=$('workspacePlanFeedback'),planSubmit=$('workspacePlanSubmit');
 let planContext=null,planBusy=false,planRequest=null;
-window.addEventListener('beforeunload',event=>{if(planBusy||planRequest){event.preventDefault();event.returnValue=''}});
+window.addEventListener('beforeunload',event=>{if(planBusy||planRequest||replacementBusy){event.preventDefault();event.returnValue=''}});
 function localDay(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function planControls(){
  const locked=planBusy||!!planRequest;
@@ -207,7 +207,7 @@ planForm.onsubmit=async e=>{
  e.preventDefault();const context=planContext;if(!context?.loaded||planBusy||(!planRequest&&planSubmit.disabled))return;
  if(!planRequest)planRequest={action:'add',requestId:crypto.randomUUID().replaceAll('-',''),planId:planSelect.value==='new'?'':planSelect.value.slice(3),planTitle:planSelect.value==='new'?planName.value.trim():'',title:$('workspacePlanTask').value.trim(),due:$('workspacePlanDate').value,minutes:Number($('workspacePlanMinutes').value),unit:context.unit};
  planBusy=true;planControls();planFeedback.textContent='Сохраняем занятие…';
- try{const result=await planApi(context,planRequest);planRequest=null;planDialog.close();status('Занятие добавлено в план «'+result.plan+'».')}
+ try{const result=await planApi(context,planRequest);planRequest=null;planDialog.close();status(result.replayed?'Запрос уже обработан. План не изменён.':'Занятие добавлено в план «'+result.plan+'».')}
  catch(e){if(e.definitive)planRequest=null;planFeedback.textContent=e.message+(planRequest?' — повтори тот же запрос, чтобы избежать дублей.':'')}
  finally{planBusy=false;planControls()}
 };

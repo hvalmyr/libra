@@ -4,7 +4,7 @@ Local-first personal library and study workspace for Linux. **6.0.0-rc.37 — re
 
 ## Install
 
-Requirements: Linux with readable /proc/self/net/tcp and /proc/self/mountinfo, Python 3.12 (CI baseline; other versions are not yet certified), Chromium-family browser and xdg-utils. Python Tk is required for graphical setup and maintenance. Poppler and Tesseract are optional reading/OCR tools. No system package or browser is installed automatically.
+Requirements: Linux with readable /proc/self/net/tcp and /proc/self/mountinfo, Python 3.12 (CI baseline; other versions are not yet certified), Chromium-family browser and xdg-utils. Python Tk is required for graphical setup and maintenance. Poppler and Tesseract are optional reading/OCR tools. Quick scheduling of a PDF reading session requires Poppler `pdfinfo` to verify the actual page count; without it scheduling fails safely, while normal reading remains available. No system package or browser is installed automatically.
 
 Use a trusted offline bundle, independently verify its SHA-256 before extraction, then run:
 

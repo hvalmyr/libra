@@ -147,7 +147,7 @@ signature=f.file_signature((root/'Books/moved.fb2').stat())
 request={'action':'add','path':'Books/moved.fb2','signature':signature,'requestId':'a'*32,'planId':'','planTitle':'Reading','title':'Read chapter','due':'2026-12-17','minutes':30,'unit':0}
 assert server.reader_plan({'action':'list','path':request['path'],'signature':signature})=={'plans':[],'canCreate':True,'canAdd':True}
 assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
-assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
 for invalid in ({**request,'unit':99999},{**request,'title':'Different retry'},{**request,'signature':'stale'},{**request,'requestId':'b'*32,'title':'bad'+chr(0)+'text'}):
     try:server.reader_plan(invalid)
     except (ValueError,server.Conflict):pass
@@ -159,7 +159,7 @@ with server.connect() as c:
     assert state['details'][ident]=={'note':'keep','favorite':True}
 # Exact retry does not increase the revision; a stale whole-state save cannot erase the new session.
 rev=state['revision']
-assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
 with server.connect() as c:assert server.load(c)[2]['revision']==rev
 try:server.store({'revision':rev-1,'preferences':{},'statuses':{},'details':{}})
 except server.Conflict:pass
@@ -170,21 +170,21 @@ prefs=st['preferences'];prefs['plans'][0]['tasks'][0]['title']='Edited by user'
 server.store({'revision':st['revision'],'preferences':prefs})
 with server.connect() as c:_,_,st=server.load(c)
 rev=st['revision']
-assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
 with server.connect() as c:
     _,_,st=server.load(c)
     assert st['revision']==rev and st['preferences']['plans'][0]['tasks'][0]['title']=='Edited by user'
 prefs=st['preferences'];prefs['plans'][0]['tasks']=[]
 server.store({'revision':rev,'preferences':prefs})
 with server.connect() as c:_,_,st=server.load(c)
-assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
 with server.connect() as c:
     _,_,st2=server.load(c)
     assert st2==st and st2['preferences']['plans'][0]['tasks']==[]
 prefs=st2['preferences'];prefs['plans']=[]
 server.store({'revision':st2['revision'],'preferences':prefs})
 with server.connect() as c:_,_,st=server.load(c)
-assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
 with server.connect() as c:
     assert server.load(c)[2]==st and not st['preferences']['plans']
 try:server.reader_plan({**request,'title':'Different retry'})
@@ -194,7 +194,8 @@ else:raise AssertionError('changed request accepted after deletion')
 from concurrent.futures import ThreadPoolExecutor
 q={**request,'requestId':'d'*32}
 with ThreadPoolExecutor(max_workers=2) as pool:
-    assert list(pool.map(server.reader_plan,[q,q]))==[{'ok':True,'plan':'Reading'}]*2
+    results=list(pool.map(server.reader_plan,[q,q]))
+    assert all(x['ok'] and x['plan']=='Reading' for x in results) and sum(x.get('replayed',False) for x in results)==1
 with server.connect() as c:
     _,_,st=server.load(c)
     assert len(st['preferences']['plans'])==1 and len(st['preferences']['plans'][0]['tasks'])==1
@@ -274,6 +275,11 @@ for bad in (2,100000):
     try:server.reader_plan({**request,'unit':bad})
     except ValueError:pass
     else:raise AssertionError('out-of-range PDF accepted with missing catalog count')
+with server.connect() as c:
+    rec['pages']='100000';c.execute('UPDATE items SET payload=? WHERE id=?',(json.dumps(rec),row['id']))
+try:server.reader_plan({**request,'unit':100000})
+except ValueError:pass
+else:raise AssertionError('unverified catalog count accepted as real page count')
 with patch.object(server.shutil,'which',return_value=None):
     try:server.reader_plan(request)
     except ValueError:pass

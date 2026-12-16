@@ -386,7 +386,7 @@ def reader_plan_receipt(c,key,fingerprint):
     if row is None:return None
     receipt=json.loads(row['value'])
     if receipt['fingerprint']!=fingerprint:raise Conflict('Запрос уже использован для другого занятия')
-    return {'ok':True,'plan':receipt['plan']}
+    return {'ok':True,'plan':receipt['plan'],'replayed':True}
 
 def reader_plan(obj):
     """Append one reading task without replacing another window's preferences."""
