@@ -219,6 +219,17 @@ def export_archive(state,output):
     print('Backup created:',output)
     return output
 
+def compatible_archive_versions(expected_version):
+    """Explicit forward-only 6.0 archive policy; unknown versions fail closed.
+
+    The exact database schema and integrity checks still apply independently.
+    Stable 6.0 accepts supported RC archives; RCs never accept future/stable data.
+    """
+    if expected_version=='6.0.0':return {'6.0.0',*(f'6.0.0-rc.{i}' for i in range(1,37))}
+    match=re.fullmatch(r'6\.0\.0-rc\.([1-9][0-9]*)',expected_version) if isinstance(expected_version,str) else None
+    if not match or not 1<=int(match[1])<=36:raise ValueError('Unsupported installed Libra archive version')
+    return {f'6.0.0-rc.{i}' for i in range(1,int(match[1])+1)}
+
 def unpack(source,dst,expected_version):
     source=Path(source).expanduser()
     if not source.is_file():raise ValueError('Backup file does not exist')
@@ -228,43 +239,7 @@ def unpack(source,dst,expected_version):
         meta=z.getinfo('manifest.json');data=z.getinfo('library.sqlite3')
         if meta.file_size>16384 or data.file_size<=0 or data.file_size>MAX_DB or any(i.compress_type!=zipfile.ZIP_STORED for i in infos):raise ValueError('Unsupported archive size or compression')
         manifest=json.loads(z.read(meta))
-        compatible={expected_version}
-        compatible.update({
-            '6.0.0-rc.2': {'6.0.0-rc.1'},
-            '6.0.0-rc.3': {'6.0.0-rc.1','6.0.0-rc.2'},
-            '6.0.0-rc.4': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3'},
-            '6.0.0-rc.5': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4'},
-            '6.0.0-rc.6': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5'},
-            '6.0.0-rc.7': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6'},
-            '6.0.0-rc.8': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7'},
-            '6.0.0-rc.9': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8'},
-            '6.0.0-rc.10': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9'},
-            '6.0.0-rc.11': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10'},
-            '6.0.0-rc.12': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11'},
-            '6.0.0-rc.13': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12'},
-            '6.0.0-rc.15': {f'6.0.0-rc.{i}' for i in range(1,15)},
-            '6.0.0-rc.16': {f'6.0.0-rc.{i}' for i in range(1,16)},
-            '6.0.0-rc.17': {f'6.0.0-rc.{i}' for i in range(1,17)},
-            '6.0.0-rc.18': {f'6.0.0-rc.{i}' for i in range(1,18)},
-            '6.0.0-rc.19': {f'6.0.0-rc.{i}' for i in range(1,19)},
-            '6.0.0-rc.20': {f'6.0.0-rc.{i}' for i in range(1,20)},
-            '6.0.0-rc.21': {f'6.0.0-rc.{i}' for i in range(1,21)},
-            '6.0.0-rc.22': {f'6.0.0-rc.{i}' for i in range(1,22)},
-            '6.0.0-rc.23': {f'6.0.0-rc.{i}' for i in range(1,23)},
-            '6.0.0-rc.24': {f'6.0.0-rc.{i}' for i in range(1,24)},
-            '6.0.0-rc.25': {f'6.0.0-rc.{i}' for i in range(1,25)},
-            '6.0.0-rc.26': {f'6.0.0-rc.{i}' for i in range(1,26)},
-            '6.0.0-rc.27': {f'6.0.0-rc.{i}' for i in range(1,27)},
-            '6.0.0-rc.28': {f'6.0.0-rc.{i}' for i in range(1,28)},
-            '6.0.0-rc.29': {f'6.0.0-rc.{i}' for i in range(1,29)},
-            '6.0.0-rc.30': {f'6.0.0-rc.{i}' for i in range(1,30)},
-            '6.0.0-rc.31': {f'6.0.0-rc.{i}' for i in range(1,31)},
-            '6.0.0-rc.32': {f'6.0.0-rc.{i}' for i in range(1,32)},
-            '6.0.0-rc.33': {f'6.0.0-rc.{i}' for i in range(1,33)},
-            '6.0.0-rc.34': {f'6.0.0-rc.{i}' for i in range(1,34)},
-            '6.0.0-rc.35': {f'6.0.0-rc.{i}' for i in range(1,35)},
-            '6.0.0-rc.14': {'6.0.0-rc.1','6.0.0-rc.2','6.0.0-rc.3','6.0.0-rc.4','6.0.0-rc.5','6.0.0-rc.6','6.0.0-rc.7','6.0.0-rc.8','6.0.0-rc.9','6.0.0-rc.10','6.0.0-rc.11','6.0.0-rc.12','6.0.0-rc.13'},
-        }.get(expected_version, set()))
+        compatible=compatible_archive_versions(expected_version)
         if not isinstance(manifest,dict) or manifest.get('format')!=FORMAT or manifest.get('version') not in compatible:raise ValueError('Backup must use a supported Libra version')
         if manifest.get('database_bytes')!=data.file_size:raise ValueError('Backup size mismatch')
         with z.open(data) as src,dst.open('xb') as out:shutil.copyfileobj(src,out,1024*1024)

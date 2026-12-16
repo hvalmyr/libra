@@ -20,6 +20,8 @@ jobs:
         run: sudo env LIBRA_REQUIRE_REAL_MOUNTS=1 "$(command -v python3)" -m unittest discover -s tests -p test_library_mount.py -v
       - name: Require actual lifecycle bind overlap and install refusal
         run: sudo env LIBRA_REQUIRE_REAL_MOUNTS=1 "$(command -v python3)" -m unittest discover -s tests -p test_lifecycle.py -k test_real_static_bind_mount_private_namespace -v
+      - name: Require real cross-UID HTTP isolation
+        run: sudo env LIBRA_REQUIRE_REAL_PEER_UID=1 "$(command -v python3)" -m unittest discover -s tests -p test_local_peer.py -v
       - run: node tests/test_ebook_browser.mjs
       - name: Install optional MCP test dependencies
         run: python3 -m pip install 'mcp>=1,<2' 'pypdf>=5,<8'

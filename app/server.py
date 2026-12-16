@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import math, fcntl
+import math, fcntl, socket, struct
 import argparse, csv, hashlib, json, os, secrets, sqlite3, subprocess, sys, time, uuid, shutil, tempfile, threading, re, datetime, zipfile, posixpath
 from urllib.parse import parse_qs, unquote
 from xml.etree import ElementTree as ET
@@ -972,7 +972,7 @@ def data_settings(obj):
     global DATA_DIALOG_PROCESS
     action=obj.get('action')
     if action=='info' and set(obj)=={'action'}:
-        return {'base':str(base()),'version':'6.0.0-rc.35','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
+        return {'base':str(base()),'version':'6.0.0-rc.36','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
     if not isinstance(action,str) or action not in DATA_ACTIONS or set(obj)!={'action'}:
         raise ValueError('Недопустимая операция с данными')
     if not importlib.util.find_spec('tkinter') or not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
@@ -983,15 +983,52 @@ def data_settings(obj):
             DATA_DIALOG_PROCESS=subprocess.Popen([sys.executable,str(APP/'maintenance_gui.py'),action],cwd=APP,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
         return {'opened':True}
 
+def tcp_endpoint(address):
+    host,number=address
+    return '%08X:%04X'%(struct.unpack('=I',socket.inet_aton(host))[0],number)
+
+def tcp_peer_uid(connection):
+    """Linux socket-owner UID, not an HTTP-supplied identity.
+
+    Match the reverse four-tuple of this still-open accepted IPv4 socket
+    against the kernel TCP table in our network namespace. A listener, a
+    TIME_WAIT entry, missing inode or ambiguous evidence is not a peer.
+    """
+    remote=connection.getpeername()
+    local=connection.getsockname()
+    if connection.family!=socket.AF_INET or remote[0]!='127.0.0.1' or local[0]!='127.0.0.1':
+        raise ValueError('Not a local IPv4 connection')
+    key=(tcp_endpoint(remote),tcp_endpoint(local))
+    matches=[]
+    for line in Path('/proc/net/tcp').read_text(encoding='ascii').splitlines()[1:]:
+        fields=line.split()
+        if len(fields)<3 or tuple(fields[1:3])!=key:continue
+        if len(fields)<10 or fields[3]!='01' or not fields[7].isdigit() or not fields[9].isdigit() or int(fields[9])<=0:
+            raise ValueError('Unverifiable client socket')
+        matches.append(int(fields[7]))
+    if len(matches)!=1:raise ValueError('Missing or ambiguous client socket')
+    return matches[0]
+
+def trusted_peer(connection):
+    try:
+        # A foreign UID unmapped in a user namespace may appear as overflowuid.
+        # Never authorize that ambiguous identity, or a setuid server.
+        owner=os.geteuid()
+        if owner!=os.getuid() or owner==int(Path('/proc/sys/kernel/overflowuid').read_text().strip()):
+            return False
+        return tcp_peer_uid(connection)==owner
+    except (OSError,ValueError,TypeError,AttributeError):
+        return False
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def reply(self,status,body,typ='application/json; charset=utf-8',csp=None,framed=False):
         if not isinstance(body,bytes): body=encode(body).encode()
         self.send_response(status);self.send_header('Content-Type',typ);self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','SAMEORIGIN' if framed else 'DENY');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',csp or "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");self.end_headers();self.wfile.write(body)
-    def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}'
+    def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}' and trusted_peer(self.connection)
     def do_GET(self):
-        if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.35','instance':config()['instance']})
+        if not self.allowed(): return self.reply(403,{'error':'Forbidden local client'})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.36','instance':config()['instance']})
         if urlparse(self.path).path in ('/workspace','/workspace.mjs'):
             if self.headers.get('Sec-Fetch-Site')=='cross-site':return self.reply(403,{'error':'Forbidden'})
             if urlparse(self.path).path=='/workspace.mjs':return self.reply(200,(APP/'workspace.mjs').read_bytes(),'text/javascript')
@@ -1015,11 +1052,11 @@ class Handler(BaseHTTPRequestHandler):
         tpl=(APP/'template-v3.html').read_text(encoding='utf-8')
         assets={'__STYLES__':'styles.css','__CORE__':'core.js','__VIEWS__':'views.js'}
         tpl=re.sub('|'.join(assets),lambda m:(APP/assets[m.group()]).read_text(encoding='utf-8')+('\n'+(APP/'ui.css').read_text(encoding='utf-8') if m.group()=='__STYLES__' else ''),tpl)
-        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.35'}
+        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.36'}
         html=re.sub('|'.join(mapping),lambda m:mapping[m.group()],tpl)
         self.reply(200,html.encode(),'text/html; charset=utf-8')
     def do_HEAD(self):
-        if not self.allowed(): return self.reply(403,{'error':'Forbidden host'})
+        if not self.allowed(): return self.reply(403,{'error':'Forbidden local client'})
         if not reader_get(self,True): self.send_response(404);self.end_headers()
     def do_POST(self):
         if not self.allowed() or self.headers.get('Origin')!=f'http://127.0.0.1:{port()}' or not secrets.compare_digest(self.headers.get('X-Library-Token',''),TOKEN): return self.reply(403,{'error':'Forbidden'})

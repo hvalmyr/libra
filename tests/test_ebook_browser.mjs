@@ -124,7 +124,9 @@ http.serve_forever()`],{env,cwd:app});
  // Dashboard and heading share a centered reading-width column in both sidebar states.
  const centered="(()=>{const s=document.querySelector('.sidebar').getBoundingClientRect(),sh=document.querySelector('.shell').getBoundingClientRect(),d=document.querySelector('.dashboard').getBoundingClientRect(),h=document.querySelector('.top').getBoundingClientRect();return Math.abs((d.left+d.right)/2-(s.right+sh.right)/2)<1 && Math.abs(h.left-d.left)<1 && Math.abs(h.right-d.right)<1})()";
  await expect(centered,'expanded dashboard centered');
- const motion=await evaluate(`(async()=>{const shell=document.querySelector('.shell'),side=document.querySelector('.sidebar'),before=side.getBoundingClientRect().width;document.getElementById('menu').click();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const animations=shell.getAnimations();return {before,width:side.getBoundingClientRect().width,transition:animations.some(a=>a.transitionProperty==='grid-template-columns')}})()`);
+ // Capture and sample the CSS transition synchronously rather than waiting
+ // for animation frames that a busy CI runner may deliver after it ends.
+ const motion=await evaluate(`(()=>{const shell=document.querySelector('.shell'),side=document.querySelector('.sidebar'),before=side.getBoundingClientRect().width;document.getElementById('menu').click();getComputedStyle(shell).gridTemplateColumns;const animation=shell.getAnimations().find(a=>a.transitionProperty==='grid-template-columns');if(!animation)return {before,width:side.getBoundingClientRect().width,transition:false};try{animation.pause();animation.currentTime=animation.effect.getTiming().duration/2;return {before,width:side.getBoundingClientRect().width,transition:true}}finally{animation.finish()}})()`);
  assert(motion.transition,'sidebar width transition is running');
  assert(motion.width>48&&motion.width<=motion.before,'intermediate sidebar width');
  await expect("document.querySelector('.shell').classList.contains('sidebar-hidden') && Math.abs(document.querySelector('.sidebar').getBoundingClientRect().width-48)<.1",'collapsed sidebar');
