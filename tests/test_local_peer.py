@@ -160,6 +160,58 @@ class SocketLifecycleTests(unittest.TestCase):
                 with patch.object(server,'tcp_table',side_effect=snapshots):
                     self.assertFalse(server.trusted_peer(accepted))
 
+    def test_identical_duplicate_requires_complete_fresh_proof(self):
+        with contextlib.ExitStack() as stack:
+            listener=self.listener(stack)
+            client=stack.enter_context(socket.socket())
+            client.connect(listener.getsockname())
+            accepted=stack.enter_context(listener.accept()[0])
+            own=(server.tcp_endpoint(accepted.getsockname()),server.tcp_endpoint(accepted.getpeername()))
+            peer=own[::-1]
+            lines=server.tcp_table()
+            own_row=next(line for line in lines if tuple(line.split()[1:3])==own)
+            peer_row=next(line for line in lines if tuple(line.split()[1:3])==peer)
+            for snapshots in ([lines+[own_row],lines,lines],
+                              [lines+[peer_row],lines,lines],
+                              [lines,lines+[own_row],lines,lines]):
+                with self.subTest(reads=len(snapshots)),patch.object(server,'tcp_table',side_effect=snapshots) as read:
+                    self.assertTrue(server.trusted_peer(accepted))
+                    self.assertEqual(read.call_count,len(snapshots))
+            # Persistent duplicates, missing rows, contradictory identities,
+            # and failed revalidation must never be treated as authorization.
+            contradictory=peer_row.split()
+            contradictory[9]=str(int(contradictory[9])+1)
+            missing=[line for line in lines if tuple(line.split()[1:3])!=peer]
+            foreign=[line if tuple(line.split()[1:3])!=peer else
+                     ' '.join(line.split()[:7]+[str(os.geteuid()+1)]+line.split()[8:])
+                     for line in lines]
+            for snapshots in ([lines+[own_row]]*3,
+                              [lines+[' '.join(contradictory)]],
+                              [missing],
+                              [lines+[own_row],missing],
+                              [foreign,lines+[own_row]]):
+                with self.subTest(denied_reads=len(snapshots)),patch.object(server,'tcp_table',side_effect=snapshots) as read:
+                    self.assertFalse(server.trusted_peer(accepted))
+                    self.assertEqual(read.call_count,len(snapshots))
+
+    def test_duplicate_retry_refuses_disconnected_original_descriptor(self):
+        with contextlib.ExitStack() as stack:
+            listener=self.listener(stack)
+            client=stack.enter_context(socket.socket())
+            client.connect(listener.getsockname())
+            accepted=stack.enter_context(listener.accept()[0])
+            own=(server.tcp_endpoint(accepted.getsockname()),server.tcp_endpoint(accepted.getpeername()))
+            lines=server.tcp_table()
+            row=next(line for line in lines if tuple(line.split()[1:3])==own)
+            def duplicate_then_close():
+                client.shutdown(socket.SHUT_WR)
+                accepted.settimeout(5)
+                self.assertEqual(accepted.recv(1),b'')
+                return lines+[row]
+            with patch.object(server,'tcp_table',side_effect=duplicate_then_close) as read:
+                self.assertFalse(server.trusted_peer(accepted))
+                self.assertEqual(read.call_count,1)
+
     def test_nonprivileged_server_and_foreign_uid(self):
         if os.geteuid()!=0:
             if os.environ.get('LIBRA_REQUIRE_REAL_PEER_UID')=='1':self.fail('Separate UID requires root')

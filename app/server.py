@@ -1132,6 +1132,9 @@ def established_socket(connection,inode):
     if info!=b'\x01' or os.fstat(connection.fileno()).st_ino!=inode:
         raise ValueError('Accepted socket is no longer established')
 
+class DuplicateTCPRecord(ValueError):
+    """A procfs traversal emitted the same established record more than once."""
+
 def tcp_record(lines,key):
     matches=[]
     for line in lines:
@@ -1140,6 +1143,8 @@ def tcp_record(lines,key):
         if len(fields)<10 or fields[3]!='01' or not fields[7].isdigit() or not fields[9].isdigit() or int(fields[9])<=0:
             raise ValueError('Unverifiable TCP socket')
         matches.append((int(fields[7]),int(fields[9])))
+    if len(matches)>1 and len(set(matches))==1:
+        raise DuplicateTCPRecord('Repeated identical TCP socket record')
     if len(matches)!=1:raise ValueError('Missing or ambiguous TCP socket')
     return matches[0]
 
@@ -1159,15 +1164,26 @@ def tcp_peer_uid(connection):
         raise ValueError('Not a local IPv4 connection')
     key=(tcp_endpoint(remote),tcp_endpoint(local));reverse=key[::-1]
     expected=(os.geteuid(),inode)
-    lines=tcp_table()
-    if tcp_record(lines,reverse)!=expected:raise ValueError('Accepted socket identity mismatch')
-    uid,peer_inode=tcp_record(lines,key)
-    if peer_inode==inode:raise ValueError('TCP peer identity overlaps accepted socket')
-    # procfs iteration is not an atomic snapshot. Re-read the accepted
-    # entry independently, after all peer evidence has been collected.
-    if tcp_record(tcp_table(),reverse)!=expected:raise ValueError('Accepted socket disappeared')
-    established_socket(connection,inode)
-    return uid
+    # A concurrent procfs traversal can emit an identical record twice.
+    # Never authorize from that traversal. Discard all its evidence and
+    # repeat the entire proof on fresh reads, anchored to the original
+    # accepted descriptor, at most twice. Contradictions, missing records,
+    # non-established sockets and foreign ownership are not retried.
+    for attempt in range(3):
+        uid=None
+        established_socket(connection,inode)
+        try:
+            lines=tcp_table()
+            if tcp_record(lines,reverse)!=expected:raise ValueError('Accepted socket identity mismatch')
+            uid,peer_inode=tcp_record(lines,key)
+            if peer_inode==inode:raise ValueError('TCP peer identity overlaps accepted socket')
+            # procfs iteration is not an atomic snapshot. Re-read the accepted
+            # entry independently, after all peer evidence has been collected.
+            if tcp_record(tcp_table(),reverse)!=expected:raise ValueError('Accepted socket disappeared')
+            established_socket(connection,inode)
+            return uid
+        except DuplicateTCPRecord:
+            if attempt==2 or (uid is not None and uid!=expected[0]):raise
 
 def trusted_peer(connection):
     try:
