@@ -184,3 +184,5 @@ Addresses the RC35 readiness audit: Linux HTTP peer socket ownership (same UID),
 ## RC37 — Security & Acceptance
 
 Bind TCP peer evidence to the live accepted socket inode and TCP state, including a fresh accepted-entry check after peer lookup. Add real tuple-reuse and nonprivileged server regressions. Native established IPv4 is the supported transport; mapped IPv6 and half-close fail closed. Extend explicit archive policy through RC37 and preserve schema/integrity gates. Stable remains HOLD pending review and physical acceptance.
+
+RC37 physical acceptance kit includes the detailed desktop checklist, verified vendor ZIP, exact source receipt, immutable-member checksums, and explicit source retrieval and legacy reconstruction instructions. P03/P07 are mandatory; missing source or prerequisites are BLOCKED, never PASS. The synthetic 5.4.1 installation reconstruction does not claim to be an original 5.4.1 installer, which did not exist.

@@ -114,9 +114,19 @@ def prepare_kit(commit,archive,output):
         finally:sys.path.pop(0)
         baseline={p.relative_to(fixtures).as_posix():digest(p) for p in sorted(fixtures.rglob('*')) if p.is_file()}
         (stage/'FIXTURE-SHA256.json').write_text(json.dumps(baseline,indent=2,sort_keys=True)+'\n',encoding='utf-8')
-        evidence={'commit':commit,'tree':receipt['tree'],'archive_sha256':receipt['sha256'],'pdfjs_zip_sha256':PDFJS_SHA256,'status':'UNTESTED','platform':{'os':None,'kernel':None,'desktop':None,'browser':None,'python_tk':None,'orca':None},'scenarios':{f'P{i:02}':{'result':'PENDING','notes':''} for i in range(1,11)}}
+        evidence={'commit':commit,'tree':receipt['tree'],'archive_sha256':receipt['sha256'],'pdfjs_zip_sha256':PDFJS_SHA256,'status':'UNTESTED','platform':{'os':None,'kernel':None,'desktop':None,'browser':None,'python_tk':None,'orca':None},'scenarios':{f'P{i:02}':{'result':'PENDING','notes':''} for i in range(1,11)},'desktop_details':{f'D{i:02}':{'result':'PENDING','notes':''} for i in range(1,10)}}
         (stage/'ACCEPTANCE-RESULT.json').write_text(json.dumps(evidence,indent=2)+'\n',encoding='utf-8')
         shutil.copyfile(ROOT/'docs/rc35-release-acceptance.md',stage/'ACCEPTANCE-PROCEDURE.md')
+        shutil.copyfile(ROOT/'docs/rc27-acceptance.md',stage/'rc27-acceptance.md')
+        shutil.copyfile(ROOT/'docs/third-party.md',stage/'third-party.md')
+        # Test code is obtained from the trusted exact checkout, separately
+        # from the allowlisted installation bundle. Retain the verified
+        # vendor ZIP for reproducing historical installations in a test VM.
+        shutil.copyfile(verified,stage/'pdfjs-official.zip')
+        legacy_commit='b90eac193f9b3156e623f20c6f08e89a66e1c801'
+        source_recipe={'repository':'https://github.com/hvalmyr/libra.git','commit':commit,'tree':receipt['tree'],'legacy_commit':legacy_commit,'legacy_version':'5.4.1'}
+        (stage/'ACCEPTANCE-SOURCE.json').write_text(json.dumps(source_recipe,indent=2,sort_keys=True)+'\n',encoding='utf-8')
+        shutil.copyfile(ROOT/'docs/physical-source-procedure.md',stage/'physical-source-procedure.md')
         instructions=f"""# Local Libra physical acceptance kit
 
 Candidate: {commit}
@@ -125,7 +135,7 @@ Archive SHA-256: {receipt['sha256']}
 
 This kit is not a release, installation, or passed physical acceptance.
 Use a disposable VM or separate OS test account, not your normal desktop
-profile or live library. Copy only this kit into that environment.
+profile or live library. Copy this kit into that environment. P03 and P07\nalso require a separately verified exact source checkout; follow\nphysical-source-procedure.md. If it cannot be obtained, record BLOCKED.
 
 1. Independently obtain the expected candidate digest from the trusted
    builder; in candidate/ run: sha256sum --check SHA256SUMS
@@ -136,10 +146,10 @@ profile or live library. Copy only this kit into that environment.
    The EPUB contains a footnote and internal link; scan.pdf has no text layer.
    For OCR install Tesseract and the English language data. The course is
    indexed under Science / Acceptance Course.
-4. Follow ACCEPTANCE-PROCEDURE.md. Keep all ten scenarios PENDING until
+4. Follow ACCEPTANCE-PROCEDURE.md, rc27-acceptance.md and\n   physical-source-procedure.md. Keep all P01-P10 and D01-D09 scenarios PENDING until
    actually exercised on the physical environment. Record failures as FAIL,
    unavailable scenarios as BLOCKED, never as PASS.
-5. Check copied fixture hashes against FIXTURE-SHA256.json after reading
+5. Verify the kit's immutable members using KIT-SHA256SUMS before use.\n   Check copied fixture hashes against FIXTURE-SHA256.json after reading
    and transfer. Keep all logs, screenshots and ACCEPTANCE-RESULT.json local
    until reviewed for privacy. Share only redacted evidence.
 6. Before deleting the disposable account/VM, close Libra and stop its
@@ -148,6 +158,10 @@ profile or live library. Copy only this kit into that environment.
 No scripts are executed against a live installation by the kit preparer.
 """
         (stage/'START-HERE.md').write_text(instructions,encoding='utf-8')
+        with (stage/'KIT-SHA256SUMS').open('x',encoding='utf-8') as checks:
+            for path in sorted(stage.rglob('*')):
+                if path.is_file() and path.name not in ('KIT-SHA256SUMS','ACCEPTANCE-RESULT.json'):
+                    checks.write(digest(path)+'  '+path.relative_to(stage).as_posix()+'\n')
         # Exclusive destination; a failed copy is incomplete and is never
         # marked ready. Do not delete arbitrary paths during error handling.
         output.mkdir(mode=0o700)

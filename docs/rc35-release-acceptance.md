@@ -51,7 +51,7 @@ Use a disposable VM or separate Linux test account, copied books, separate HOME/
 | P09 | Fresh installation with documented prerequisites | Record supported versions and failures |
 | P10 | Review exact candidate archive, README, MIT and vendor notices | No personal files; checksums verify; owner confirms distribution |
 
-Retain the detailed earlier checklist in rc27-acceptance.md. Virtual desktop and automated tests are evidence, not physical acceptance.
+The kit includes rc27-acceptance.md, third-party.md, the verified official PDF.js ZIP, the immutable-member checksum list, and physical-source-procedure.md. Follow that procedure to obtain and verify the exact source checkout and pinned 5.4.1 source in a disposable VM; do not run source tests from a live installation. If source retrieval is unavailable, mark P03/P07 BLOCKED. The kit is not a self-contained offline source distribution. Record both P01–P10 and D01–D09. Virtual desktop and automated tests are evidence, not physical acceptance.
 
 ## Final publication gate
 
