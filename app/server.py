@@ -983,7 +983,7 @@ def data_settings(obj):
     global DATA_DIALOG_PROCESS
     action=obj.get('action')
     if action=='info' and set(obj)=={'action'}:
-        return {'base':str(base()),'version':'6.0.0-rc.36','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
+        return {'base':str(base()),'version':'6.0.0-rc.37','desktop':bool(importlib.util.find_spec('tkinter') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')))}
     if not isinstance(action,str) or action not in DATA_ACTIONS or set(obj)!={'action'}:
         raise ValueError('Недопустимая операция с данными')
     if not importlib.util.find_spec('tkinter') or not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
@@ -998,27 +998,53 @@ def tcp_endpoint(address):
     host,number=address
     return '%08X:%04X'%(struct.unpack('=I',socket.inet_aton(host))[0],number)
 
-def tcp_peer_uid(connection):
-    """Linux socket-owner UID, not an HTTP-supplied identity.
+def tcp_table():
+    # A fresh proc read in the server's own network namespace.
+    return Path('/proc/self/net/tcp').read_text(encoding='ascii').splitlines()[1:]
 
-    Match the reverse four-tuple of this still-open accepted IPv4 socket
-    against the kernel TCP table in our network namespace. A listener, a
-    TIME_WAIT entry, missing inode or ambiguous evidence is not a peer.
+def established_socket(connection,inode):
+    # Linux struct tcp_info begins with the one-byte TCP state. A closed
+    # accepted socket must never inherit the identity of a new connection.
+    info=connection.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,1)
+    if info!=b'\x01' or os.fstat(connection.fileno()).st_ino!=inode:
+        raise ValueError('Accepted socket is no longer established')
+
+def tcp_record(lines,key):
+    matches=[]
+    for line in lines:
+        fields=line.split()
+        if len(fields)<3 or tuple(fields[1:3])!=key:continue
+        if len(fields)<10 or fields[3]!='01' or not fields[7].isdigit() or not fields[9].isdigit() or int(fields[9])<=0:
+            raise ValueError('Unverifiable TCP socket')
+        matches.append((int(fields[7]),int(fields[9])))
+    if len(matches)!=1:raise ValueError('Missing or ambiguous TCP socket')
+    return matches[0]
+
+def tcp_peer_uid(connection):
+    """Correlate a live accepted socket with the reverse local TCP tuple.
+
+    The accepted descriptor pins its inode. Verify its own kernel table
+    entry before and in a fresh read AFTER the peer lookup. A disconnected
+    socket cannot regain its established entry through ordinary TCP tuple
+    reuse. State checks alone would not prove that the old entry survives.
     """
+    inode=os.fstat(connection.fileno()).st_ino
+    established_socket(connection,inode)
     remote=connection.getpeername()
     local=connection.getsockname()
     if connection.family!=socket.AF_INET or remote[0]!='127.0.0.1' or local[0]!='127.0.0.1':
         raise ValueError('Not a local IPv4 connection')
-    key=(tcp_endpoint(remote),tcp_endpoint(local))
-    matches=[]
-    for line in Path('/proc/net/tcp').read_text(encoding='ascii').splitlines()[1:]:
-        fields=line.split()
-        if len(fields)<3 or tuple(fields[1:3])!=key:continue
-        if len(fields)<10 or fields[3]!='01' or not fields[7].isdigit() or not fields[9].isdigit() or int(fields[9])<=0:
-            raise ValueError('Unverifiable client socket')
-        matches.append(int(fields[7]))
-    if len(matches)!=1:raise ValueError('Missing or ambiguous client socket')
-    return matches[0]
+    key=(tcp_endpoint(remote),tcp_endpoint(local));reverse=key[::-1]
+    expected=(os.geteuid(),inode)
+    lines=tcp_table()
+    if tcp_record(lines,reverse)!=expected:raise ValueError('Accepted socket identity mismatch')
+    uid,peer_inode=tcp_record(lines,key)
+    if peer_inode==inode:raise ValueError('TCP peer identity overlaps accepted socket')
+    # procfs iteration is not an atomic snapshot. Re-read the accepted
+    # entry independently, after all peer evidence has been collected.
+    if tcp_record(tcp_table(),reverse)!=expected:raise ValueError('Accepted socket disappeared')
+    established_socket(connection,inode)
+    return uid
 
 def trusted_peer(connection):
     try:
@@ -1028,7 +1054,7 @@ def trusted_peer(connection):
         if owner!=os.getuid() or owner==int(Path('/proc/sys/kernel/overflowuid').read_text().strip()):
             return False
         return tcp_peer_uid(connection)==owner
-    except (OSError,ValueError,TypeError,AttributeError):
+    except (OSError,ValueError,TypeError,AttributeError,OverflowError):
         return False
 
 class Handler(BaseHTTPRequestHandler):
@@ -1039,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self): return self.headers.get('Host')==f'127.0.0.1:{port()}' and trusted_peer(self.connection)
     def do_GET(self):
         if not self.allowed(): return self.reply(403,{'error':'Forbidden local client'})
-        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.36','instance':config()['instance']})
+        if self.path=='/health': return self.reply(200,{'app':'library-3','version':'6.0.0-rc.37','instance':config()['instance']})
         if urlparse(self.path).path in ('/workspace','/workspace.mjs'):
             if self.headers.get('Sec-Fetch-Site')=='cross-site':return self.reply(403,{'error':'Forbidden'})
             if urlparse(self.path).path=='/workspace.mjs':return self.reply(200,(APP/'workspace.mjs').read_bytes(),'text/javascript')
@@ -1063,7 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
         tpl=(APP/'template-v3.html').read_text(encoding='utf-8')
         assets={'__STYLES__':'styles.css','__CORE__':'core.js','__VIEWS__':'views.js'}
         tpl=re.sub('|'.join(assets),lambda m:(APP/assets[m.group()]).read_text(encoding='utf-8')+('\n'+(APP/'ui.css').read_text(encoding='utf-8') if m.group()=='__STYLES__' else ''),tpl)
-        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.36'}
+        mapping={'__DATA__':safe(data),'__FOLDERS__':safe(fs),'__STATE__':safe(state),'__TOKEN__':safe(TOKEN),'__VERSION_LABEL__':'6.0.0-rc.37'}
         html=re.sub('|'.join(mapping),lambda m:mapping[m.group()],tpl)
         self.reply(200,html.encode(),'text/html; charset=utf-8')
     def do_HEAD(self):

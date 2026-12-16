@@ -180,3 +180,7 @@ The owner selected MIT for Libra. The project license and third-party inventory 
 ## RC36 — Release Hardening
 
 Addresses the RC35 readiness audit: Linux HTTP peer socket ownership (same UID), deterministic CSS transition sampling, explicit RC-to-stable archive policy, original historical export regressions, expanded acceptance kit and linear-time identity grouping. Stable remains HOLD pending exact CI, independent review, physical acceptance, accessibility and final publication approval. Same-UID processes and privileged users remain trusted; see README and security model. Original archive tests sample RC1, RC15, RC27 and RC35, not all historical releases or arbitrary personal databases.
+
+## RC37 — Security & Acceptance
+
+Bind TCP peer evidence to the live accepted socket inode and TCP state, including a fresh accepted-entry check after peer lookup. Add real tuple-reuse and nonprivileged server regressions. Native established IPv4 is the supported transport; mapped IPv6 and half-close fail closed. Extend explicit archive policy through RC37 and preserve schema/integrity gates. Stable remains HOLD pending review and physical acceptance.

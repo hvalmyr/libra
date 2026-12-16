@@ -128,7 +128,7 @@ http.serve_forever()`],{env,cwd:app});
  // for animation frames that a busy CI runner may deliver after it ends.
  const motion=await evaluate(`(()=>{const shell=document.querySelector('.shell'),side=document.querySelector('.sidebar'),before=side.getBoundingClientRect().width;document.getElementById('menu').click();getComputedStyle(shell).gridTemplateColumns;const animation=shell.getAnimations().find(a=>a.transitionProperty==='grid-template-columns');if(!animation)return {before,width:side.getBoundingClientRect().width,transition:false};try{animation.pause();animation.currentTime=animation.effect.getTiming().duration/2;return {before,width:side.getBoundingClientRect().width,transition:true}}finally{animation.finish()}})()`);
  assert(motion.transition,'sidebar width transition is running');
- assert(motion.width>48&&motion.width<=motion.before,'intermediate sidebar width');
+ assert(motion.width>48&&motion.width<motion.before,'intermediate sidebar width');
  await expect("document.querySelector('.shell').classList.contains('sidebar-hidden') && Math.abs(document.querySelector('.sidebar').getBoundingClientRect().width-48)<.1",'collapsed sidebar');
  await expect(centered,'collapsed dashboard centered');
  await click('menu');

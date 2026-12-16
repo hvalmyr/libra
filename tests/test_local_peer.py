@@ -2,6 +2,9 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
+import time
+import contextlib
 import subprocess
 import sys
 import threading
@@ -63,13 +66,130 @@ print('Real foreign UID rejected on all nine routes')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertIn('Real foreign UID rejected',result.stdout)
 
+class SocketLifecycleTests(unittest.TestCase):
+    def listener(self,stack):
+        sock=stack.enter_context(socket.socket())
+        sock.bind(('127.0.0.1',0));sock.listen()
+        sock.settimeout(5)
+        return sock
+
+    def test_real_tuple_reuse_at_both_snapshot_boundaries(self):
+        for boundary in (1,2):
+            with self.subTest(boundary=boundary),contextlib.ExitStack() as stack:
+                listener=self.listener(stack)
+                client=stack.enter_context(socket.socket())
+                client.connect(listener.getsockname())
+                old=stack.enter_context(listener.accept()[0]);address=client.getsockname()
+                self.assertEqual(server.tcp_peer_uid(old),os.geteuid())
+                original=server.tcp_table
+                count=0;replacement=None
+                def swap():
+                    nonlocal count,replacement
+                    count+=1
+                    if count==boundary:
+                        client.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
+                        client.close()
+                        deadline=time.monotonic()+3
+                        while old.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,1)==b'\x01' and time.monotonic()<deadline:
+                            time.sleep(.005)
+                        self.assertNotEqual(old.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,1),b'\x01')
+                        new=stack.enter_context(socket.socket())
+                        new.bind(address);new.connect(listener.getsockname())
+                        replacement=stack.enter_context(listener.accept()[0])
+                        self.assertEqual(replacement.getpeername(),address)
+                        self.assertNotEqual(os.fstat(old.fileno()).st_ino,os.fstat(replacement.fileno()).st_ino)
+                    return original()
+                with patch.object(server,'tcp_table',side_effect=swap):
+                    self.assertFalse(server.trusted_peer(old))
+                self.assertIsNotNone(replacement)
+                self.assertTrue(server.trusted_peer(replacement))
+
+    def test_real_half_close_refused(self):
+        with contextlib.ExitStack() as stack:
+            listener=self.listener(stack)
+            client=stack.enter_context(socket.socket())
+            client.connect(listener.getsockname())
+            accepted=stack.enter_context(listener.accept()[0])
+            self.assertTrue(server.trusted_peer(accepted))
+            client.shutdown(socket.SHUT_WR)
+            accepted.settimeout(5)
+            self.assertEqual(accepted.recv(1),b'')
+            self.assertFalse(server.trusted_peer(accepted))
+
+    def test_mapped_ipv6_is_explicitly_outside_ipv4_policy(self):
+        with contextlib.ExitStack() as stack:
+            listener=self.listener(stack)
+            try:
+                client=stack.enter_context(socket.socket(socket.AF_INET6))
+                client.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0)
+                client.connect(('::ffff:127.0.0.1',listener.getsockname()[1]))
+            except OSError as exc:
+                if os.environ.get('LIBRA_REQUIRE_REAL_PEER_UID')=='1':self.fail(str(exc))
+                self.skipTest('IPv4-mapped IPv6 unavailable')
+            accepted=stack.enter_context(listener.accept()[0])
+            self.assertFalse(server.trusted_peer(accepted))
+
+    def test_accepted_inode_mismatch_and_second_snapshot_failure(self):
+        with contextlib.ExitStack() as stack:
+            listener=self.listener(stack)
+            client=stack.enter_context(socket.socket())
+            client.connect(listener.getsockname())
+            accepted=stack.enter_context(listener.accept()[0])
+            lines=server.tcp_table()
+            own=(server.tcp_endpoint(accepted.getsockname()),server.tcp_endpoint(accepted.getpeername()))
+            changed=[]
+            for line in lines:
+                fields=line.split()
+                if tuple(fields[1:3])==own:
+                    fields[9]=str(int(fields[9])+1);line=' '.join(fields)
+                changed.append(line)
+            for snapshots in ([changed],[lines,changed],[lines,OSError('second snapshot unavailable')]):
+                with patch.object(server,'tcp_table',side_effect=snapshots):
+                    self.assertFalse(server.trusted_peer(accepted))
+
+    def test_nonprivileged_server_and_foreign_uid(self):
+        if os.geteuid()!=0:
+            if os.environ.get('LIBRA_REQUIRE_REAL_PEER_UID')=='1':self.fail('Separate UID requires root')
+            self.skipTest('Separate UIDs require root')
+        # A fresh listener is created after dropping privileges; do not
+        # inherit a root-created socket. Only synthetic health is served.
+        code="""import json,sys,server
+from http.server import ThreadingHTTPServer
+http=ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+port=http.server_address[1]
+server.config=lambda:{'port':port,'instance':'nonprivileged-fixture'}
+print(port,flush=True)
+http.serve_forever()
+"""
+        env={**os.environ,'PYTHONPATH':str(ROOT/'app'),'PYTHONDONTWRITEBYTECODE':'1'}
+        with subprocess.Popen([sys.executable,'-c',code],user=1001,group=1001,extra_groups=[],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as proc:
+            try:
+                import select
+                self.assertTrue(select.select([proc.stdout],[],[],10)[0],'server readiness timeout')
+                port=int(proc.stdout.readline())
+                request="""import sys,urllib.request,urllib.error
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+for _ in range(10):
+    try:
+        with opener.open(sys.argv[1],timeout=5) as r:status=r.status
+    except urllib.error.HTTPError as e:status=e.code
+    assert status==int(sys.argv[2]),status
+"""
+                for uid,status in ((1001,200),(1002,403),(65534,403)):
+                    result=subprocess.run([sys.executable,'-c',request,f'http://127.0.0.1:{port}/health',str(status)],user=uid,group=uid,extra_groups=[],capture_output=True,text=True,timeout=60)
+                    self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            finally:
+                proc.terminate();proc.wait(timeout=10)
+
 class ArchivePolicyTests(unittest.TestCase):
     def test_known_versions_only(self):
         import lifecycle
         self.assertEqual(lifecycle.compatible_archive_versions('6.0.0-rc.1'),{'6.0.0-rc.1'})
         self.assertEqual(len(lifecycle.compatible_archive_versions('6.0.0-rc.36')),36)
         self.assertNotIn('6.0.0',lifecycle.compatible_archive_versions('6.0.0-rc.36'))
-        self.assertIn('6.0.0-rc.36',lifecycle.compatible_archive_versions('6.0.0'))
-        self.assertEqual(len(lifecycle.compatible_archive_versions('6.0.0')),37)
-        for version in ('6.0.0-rc.0','6.0.0-rc.37','6.0.1','7.0.0',None):
+        self.assertEqual(len(lifecycle.compatible_archive_versions('6.0.0-rc.37')),37)
+        self.assertNotIn('6.0.0-rc.37',lifecycle.compatible_archive_versions('6.0.0-rc.36'))
+        self.assertIn('6.0.0-rc.37',lifecycle.compatible_archive_versions('6.0.0'))
+        self.assertEqual(len(lifecycle.compatible_archive_versions('6.0.0')),38)
+        for version in ('6.0.0-rc.0','6.0.0-rc.38','6.0.1','7.0.0',None):
             with self.assertRaises(ValueError):lifecycle.compatible_archive_versions(version)

@@ -225,9 +225,9 @@ def compatible_archive_versions(expected_version):
     The exact database schema and integrity checks still apply independently.
     Stable 6.0 accepts supported RC archives; RCs never accept future/stable data.
     """
-    if expected_version=='6.0.0':return {'6.0.0',*(f'6.0.0-rc.{i}' for i in range(1,37))}
+    if expected_version=='6.0.0':return {'6.0.0',*(f'6.0.0-rc.{i}' for i in range(1,38))}
     match=re.fullmatch(r'6\.0\.0-rc\.([1-9][0-9]*)',expected_version) if isinstance(expected_version,str) else None
-    if not match or not 1<=int(match[1])<=36:raise ValueError('Unsupported installed Libra archive version')
+    if not match or not 1<=int(match[1])<=37:raise ValueError('Unsupported installed Libra archive version')
     return {f'6.0.0-rc.{i}' for i in range(1,int(match[1])+1)}
 
 def unpack(source,dst,expected_version):

@@ -1,10 +1,10 @@
 # Либра.
 
-Local-first personal library and study workspace for Linux. **6.0.0-rc.36 — release candidate; Stable is not published.** Your books stay in your folders; the application keeps its index, notes and progress locally in SQLite.
+Local-first personal library and study workspace for Linux. **6.0.0-rc.37 — release candidate; Stable is not published.** Your books stay in your folders; the application keeps its index, notes and progress locally in SQLite.
 
 ## Install
 
-Requirements: Linux with readable /proc/net/tcp and /proc/self/mountinfo, Python 3.12 (CI baseline; other versions are not yet certified), Chromium-family browser and xdg-utils. Python Tk is required for graphical setup and maintenance. Poppler and Tesseract are optional reading/OCR tools. No system package or browser is installed automatically.
+Requirements: Linux with readable /proc/self/net/tcp and /proc/self/mountinfo, Python 3.12 (CI baseline; other versions are not yet certified), Chromium-family browser and xdg-utils. Python Tk is required for graphical setup and maintenance. Poppler and Tesseract are optional reading/OCR tools. No system package or browser is installed automatically.
 
 Use a trusted offline bundle, independently verify its SHA-256 before extraction, then run:
 
@@ -33,7 +33,7 @@ Settings → Data and backups opens native dialogs. Close all windows and local 
     library --import ~/libra-transfer.libra.zip --library-root ~/Library --yes
     library --relocate /path/to/library
 
-Portable archives are private, unencrypted, contain SQLite plus a manifest, and do not contain source books, PDF.js, configuration or browser storage. Restore/import replaces rather than merges data. RC36 accepts known RC1–RC36 archive versions only with a valid matching schema. Original historical exporters are tested for representative versions RC1/15/27/35; this is not a guarantee about every possible historical database. Copy books separately, preserving relative paths. Signature-bound data is rebound only after verified content match; stale, ambiguous or folder-only identities may not transfer. Relocation assumes source files are already at the new location. Automatic pre-restore backups are retained.
+Portable archives are private, unencrypted, contain SQLite plus a manifest, and do not contain source books, PDF.js, configuration or browser storage. Restore/import replaces rather than merges data. RC37 accepts known RC1–RC37 archive versions only with a valid matching schema. Original historical exporters are tested for representative versions RC1/15/27/35; this is not a guarantee about every possible historical database. Copy books separately, preserving relative paths. Signature-bound data is rebound only after verified content match; stale, ambiguous or folder-only identities may not transfer. Relocation assumes source files are already at the new location. Automatic pre-restore backups are retained.
 
 ## Updating and recovery
 
@@ -50,7 +50,7 @@ To retire an installation without deleting data, stop it then use `library --uni
 
 ## Security and privacy
 
-Linux single-user boundary: the local HTTP server verifies the client socket's system UID, in addition to Host/Origin and CSRF controls. Same-UID processes and privileged users remain trusted. No public/network sharing or reverse proxy is supported. See [security model](docs/security.md). Do not commit books, database, config, backups, audit reports or private screenshots. Git history retains previously accepted historical metadata. See [third-party notices](docs/third-party.md) and [MIT LICENSE](LICENSE).
+Linux single-user boundary: the local HTTP server verifies a live IPv4 accepted socket's inode and TCP peer UID, in addition to Host/Origin and CSRF controls. Only established native IPv4 connections to 127.0.0.1 are supported; IPv4-mapped IPv6 and half-closed sockets are refused. Same-UID processes and privileged users remain trusted. No public/network sharing or reverse proxy is supported. See [security model](docs/security.md). Do not commit books, database, config, backups, audit reports or private screenshots. Git history retains previously accepted historical metadata. See [third-party notices](docs/third-party.md) and [MIT LICENSE](LICENSE).
 
 ## Building and testing (source checkout)
 
