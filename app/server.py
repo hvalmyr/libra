@@ -354,6 +354,40 @@ def card_update(obj):
     return {'status':status,'detail':detail,'previousRevision':rev,'revision':rev+1}
 class Conflict(Exception): pass
 
+def pdf_plan_page_count(p):
+    """Use the actual PDF, never an unverified rename-plan page count."""
+    tool=shutil.which('pdfinfo')
+    if not tool:raise ValueError('Установи Poppler (pdfinfo), чтобы проверить число страниц PDF.')
+    # Bounded time and output; do not capture arbitrary PDF metadata in memory.
+    import selectors
+    proc=subprocess.Popen([tool,str(p)],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'})
+    data=bytearray();deadline=time.monotonic()+15
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(proc.stdout,selectors.EVENT_READ)
+            while True:
+                left=deadline-time.monotonic()
+                if left<=0 or not sel.select(left):raise ValueError('Не удалось определить число страниц PDF.')
+                chunk=os.read(proc.stdout.fileno(),8192)
+                if not chunk:break
+                data.extend(chunk)
+                if len(data)>65536:raise ValueError('Не удалось определить число страниц PDF.')
+        if proc.wait(timeout=max(.01,deadline-time.monotonic()))!=0:raise ValueError('Не удалось определить число страниц PDF.')
+        matches=re.findall(rb'^Pages:[ \t]+([0-9]{1,9})[ \t]*\r?$',bytes(data),re.M)
+        if len(matches)!=1 or int(matches[0])<1:raise ValueError('Не удалось определить число страниц PDF.')
+        return int(matches[0])
+    except subprocess.TimeoutExpired as exc:raise ValueError('Не удалось определить число страниц PDF.') from exc
+    finally:
+        if proc.poll() is None:proc.kill()
+        proc.wait();proc.stdout.close()
+
+def reader_plan_receipt(c,key,fingerprint):
+    row=c.execute('SELECT value FROM settings WHERE key=?',(key,)).fetchone()
+    if row is None:return None
+    receipt=json.loads(row['value'])
+    if receipt['fingerprint']!=fingerprint:raise Conflict('Запрос уже использован для другого занятия')
+    return {'ok':True,'plan':receipt['plan']}
+
 def reader_plan(obj):
     """Append one reading task without replacing another window's preferences."""
     action=obj.get('action')
@@ -365,9 +399,7 @@ def reader_plan(obj):
     rel=obj['path']
     if not isinstance(rel,str) or len(rel)>4096:raise ValueError('Некорректный путь')
     ebook=ebook_path(Path(rel))
-    p,row=reader_file(rel,ebook=ebook)
-    if not row or obj['signature']!=features.file_signature(p.stat()):
-        raise Conflict('Книга изменилась или отсутствует в каталоге. Обнови каталог.')
+    if not isinstance(obj['signature'],str) or len(obj['signature'])>160:raise ValueError('Некорректная сигнатура')
     if action=='add':
         rid=obj['requestId'];pid=obj['planId'];pt=obj['planTitle'];title=obj['title'];due=obj['due'];minutes=obj['minutes'];unit=obj['unit']
         if not isinstance(rid,str) or not re.fullmatch(r'[0-9a-f]{32}',rid) or not isinstance(pid,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{0,80}',pid):
@@ -380,14 +412,26 @@ def reader_plan(obj):
         datetime.date.fromisoformat(due)
         if type(unit) is not int or not (0 if ebook else 1)<=unit<=100000:
             raise ValueError('Некорректная позиция чтения')
+        receipt_key='reader-plan-request:'+rid
+        fingerprint=hashlib.sha256(json.dumps(obj,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode('ascii')).hexdigest()
+        # A completed request is independent of the current task, plan and file.
+        # Check before reading the source, then repeat under the write lock.
+        with connect() as c:
+            receipt=reader_plan_receipt(c,receipt_key,fingerprint)
+            if receipt is not None:return receipt
+    p,row=reader_file(rel,ebook=ebook)
+    if not row or obj['signature']!=features.file_signature(p.stat()):
+        raise Conflict('Книга изменилась или отсутствует в каталоге. Обнови каталог.')
+    if action=='add':
         if ebook:
             if unit>=len(read_book(p)['chapters']):raise ValueError('Раздел не существует')
-        else:
-            count=json.loads(row['payload']).get('pages')
-            if str(count).isdigit() and int(count)>0 and unit>int(count):raise ValueError('Страница не существует')
+        elif unit>pdf_plan_page_count(p):raise ValueError('Страница не существует')
         if obj['signature']!=features.file_signature(p.stat()):raise Conflict('Книга изменилась. Обнови каталог.')
     with connect() as c:
-        if action=='add':c.execute('BEGIN IMMEDIATE')
+        if action=='add':
+            c.execute('BEGIN IMMEDIATE')
+            receipt=reader_plan_receipt(c,receipt_key,fingerprint)
+            if receipt is not None:return receipt
         if not c.execute('SELECT 1 FROM items WHERE id=? AND path=? AND present=1 AND mtime=? AND size=?',(row['id'],rel,row['mtime'],row['size'])).fetchone():
             raise Conflict('Каталог изменился. Открой книгу заново.')
         if obj['signature']!=features.file_signature(p.stat()):raise Conflict('Книга изменилась. Обнови каталог.')
@@ -399,8 +443,9 @@ def reader_plan(obj):
         for q in plans:
             for existing in q['tasks']:
                 if existing['id']==task['id']:
-                    if q['id']==target and existing==task and (pid or q['title']==pt.strip()):return {'ok':True,'plan':q['title']}
-                    raise Conflict('Запрос уже использован для другого занятия')
+                    # A pre-Revision-2 or imported task has no trustworthy receipt.
+                    # Fail closed rather than mint one from mutable task fields.
+                    raise Conflict('Идентификатор занятия уже существует без записи запроса')
         plan=next((q for q in plans if q['id']==target),None)
         if not pid:
             if plan is not None:raise Conflict('План уже существует')
@@ -414,6 +459,7 @@ def reader_plan(obj):
         prefs['plans']=clean_preferences(prefs,items)['plans']
         c.execute("UPDATE settings SET value=? WHERE key='preferences'",(encode(prefs),))
         c.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
+        c.execute('INSERT INTO settings(key,value) VALUES(?,?)',(receipt_key,encode({'fingerprint':fingerprint,'plan':plan['title']})))
     return {'ok':True,'plan':plan['title']}
 
 TOKEN=secrets.token_urlsafe(32)

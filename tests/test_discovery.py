@@ -164,6 +164,32 @@ with server.connect() as c:assert server.load(c)[2]['revision']==rev
 try:server.store({'revision':rev-1,'preferences':{},'statuses':{},'details':{}})
 except server.Conflict:pass
 else:raise AssertionError('stale full state save overwrote reader plan')
+# A receipt survives later edits/deletion and never changes the revision on retry.
+with server.connect() as c:_,_,st=server.load(c)
+prefs=st['preferences'];prefs['plans'][0]['tasks'][0]['title']='Edited by user'
+server.store({'revision':st['revision'],'preferences':prefs})
+with server.connect() as c:_,_,st=server.load(c)
+rev=st['revision']
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+with server.connect() as c:
+    _,_,st=server.load(c)
+    assert st['revision']==rev and st['preferences']['plans'][0]['tasks'][0]['title']=='Edited by user'
+prefs=st['preferences'];prefs['plans'][0]['tasks']=[]
+server.store({'revision':rev,'preferences':prefs})
+with server.connect() as c:_,_,st=server.load(c)
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+with server.connect() as c:
+    _,_,st2=server.load(c)
+    assert st2==st and st2['preferences']['plans'][0]['tasks']==[]
+prefs=st2['preferences'];prefs['plans']=[]
+server.store({'revision':st2['revision'],'preferences':prefs})
+with server.connect() as c:_,_,st=server.load(c)
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+with server.connect() as c:
+    assert server.load(c)[2]==st and not st['preferences']['plans']
+try:server.reader_plan({**request,'title':'Different retry'})
+except server.Conflict:pass
+else:raise AssertionError('changed request accepted after deletion')
 assert (root/'Books/moved.fb2').read_text()==source
 assert server.cover_for(ident) is None
 (root/'Books/moved.fb2').write_text(source.replace('Linear algebra','Geometry'))
@@ -195,3 +221,34 @@ with server.connect() as c:
             p.write_bytes(pdf)
             env={**os.environ,'PYTHONPATH':str(ROOT/'app'),'PDF_FIXTURE':str(p)}
             subprocess.run([sys.executable,'-c',"import library_features as f,os; rows,limited=f.pdf_text(os.environ['PDF_FIXTURE']); assert not limited and len(rows)==1 and rows[0][0]==1 and 'Linear algebra fixture' in rows[0][1], rows"],env=env,check=True)
+            if not shutil.which('pdfinfo'):self.skipTest('Poppler pdfinfo not installed')
+            env.update(XDG_STATE_HOME=str(pathlib.Path(tmp)/'state'),XDG_CONFIG_HOME=str(pathlib.Path(tmp)/'config'))
+            code=r"""import server,os,json,shutil
+from pathlib import Path
+from unittest.mock import patch
+root=Path(os.environ['PDF_FIXTURE']).parent
+(root/'Books').mkdir();(root/'Courses').mkdir()
+p=root/'Books/fixture.pdf';shutil.copyfile(os.environ['PDF_FIXTURE'],p)
+server.CONFIG.parent.mkdir(parents=True)
+server.CONFIG.write_text(json.dumps({'base':str(root),'port':18764,'instance':'test'}))
+server.refresh()
+request={'action':'add','path':'Books/fixture.pdf','signature':server.features.file_signature(p.stat()),'requestId':'c'*32,'planId':'','planTitle':'PDF','title':'Read','due':'2026-12-17','minutes':20,'unit':1}
+assert server.pdf_plan_page_count(p)==1
+with server.connect() as c:
+    row=c.execute('SELECT id,payload FROM items WHERE path=?',(request['path'],)).fetchone()
+    rec=json.loads(row['payload']);rec.pop('pages',None)
+    c.execute('UPDATE items SET payload=? WHERE id=?',(json.dumps(rec),row['id']))
+    before=server.load(c)[2]
+for bad in (2,100000):
+    try:server.reader_plan({**request,'unit':bad})
+    except ValueError:pass
+    else:raise AssertionError('out-of-range PDF accepted with missing catalog count')
+with patch.object(server.shutil,'which',return_value=None):
+    try:server.reader_plan(request)
+    except ValueError:pass
+    else:raise AssertionError('unverified PDF accepted without pdfinfo')
+with server.connect() as c:assert server.load(c)[2]==before
+assert server.reader_plan(request)=={'ok':True,'plan':'PDF'}
+with server.connect() as c:assert server.load(c)[2]['preferences']['plans'][0]['tasks'][0]['unit']==1
+"""
+            subprocess.run([sys.executable,'-c',code],env=env,check=True)
