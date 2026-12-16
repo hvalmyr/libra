@@ -22,7 +22,11 @@ course=root/'Courses/Art/Course';course.mkdir(parents=True)
 lesson=course/'lesson.fb2';lesson.write_text(source.replace('Linear algebra is useful.','Course-only geometry material.'))
 server.CONFIG.parent.mkdir(parents=True)
 server.CONFIG.write_text(json.dumps({'base':str(root),'port':18764,'instance':'test'}))
-server.refresh()
+try:
+    server.refresh_catalog({'path':'/tmp'})
+except ValueError:pass
+else:raise AssertionError('refresh accepted user path')
+assert server.refresh_catalog({})=={'ok':True}
 with server.connect() as c:
     ident=c.execute('SELECT id FROM items WHERE path=?',('Books/book.fb2',)).fetchone()[0]
     group=f.collection_change(c,{'action':'create','name':'Учёба'})['id']

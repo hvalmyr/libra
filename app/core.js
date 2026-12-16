@@ -116,6 +116,25 @@ function save(){
 }
 $('saveRetry').onclick=()=>{if(!saveBlocked||savePending||$('saveRetry').hidden)return;saveBlocked=false;save()};
 $('saveDownload').onclick=()=>$('export').click();
+let catalogRefreshBusy=false;
+async function refreshCatalog(){
+ if(catalogRefreshBusy)return;
+ catalogRefreshBusy=true;
+ const buttons=()=>document.querySelectorAll('[data-catalog-refresh]');
+ const updateButtons=()=>{for(const b of buttons()){b.disabled=catalogRefreshBusy;b.textContent=catalogRefreshBusy?'Обновляем каталог…':'Обновить каталог'}};
+ updateButtons();
+ try{
+  flushDetailSave();await saveQueue;await metadataQueue;
+  if(saveBlocked)throw Error('Сначала сохрани или скачай текущие изменения.');
+  notice('Проверяем папки Books и Courses…');
+  await api('/api/catalog-refresh',{});
+  flushDetailSave();await saveQueue;await metadataQueue;
+  if(saveBlocked||document.querySelector('dialog[open]:not(#settings)')){notice('Каталог обновлён. Заверши редактирование и перезагрузи Либру.');return}
+  rememberCatalogUi();location.reload()
+ }catch(e){notice('Не удалось обновить каталог: '+e.message)}
+ finally{catalogRefreshBusy=false;updateButtons()}
+}
+for(const button of document.querySelectorAll('[data-catalog-refresh]'))button.onclick=refreshCatalog;
 async function openPath(path){flushDetailSave();if(/\.pdf$/i.test(path)||isEbook(path)){await saveQueue;if(saveBlocked){notice('Сначала экспортируй несохранённые данные и перезагрузи страницу.');return}location.href=readerUrl(path);return}try{await api('/api/open',{path});const r=catalogByPath.get(path);if(r){extra[r.id]={...detail(r),opened:Date.now()};await save();render()}}catch(e){notice(e.message)}}
 document.addEventListener('click',e=>{const a=e.target.closest('a[href^="/open-placeholder?"]');if(!a)return;e.preventDefault();openPath(new URL(a.href).searchParams.get('path'))});
 function changeStatus(r,s){return cardMutation(r,'status',s)}
@@ -247,7 +266,7 @@ function openMaterial(r){return r.kind==='Course'?openCourse(r):openPath(r.path)
 function clickableCard(a,fn){a.classList.add('clickable-card');a.addEventListener('click',e=>{if(e.defaultPrevented||e.target.closest('button,a,input,select,textarea,summary')||getSelection()?.toString().trim())return;fn()});return a}
 function catalogRow(r,table=false){const a=el('article','item'),info=el('div','info'),link=el('a','name',r.title);a.dataset.materialId=r.id;link.href=r.kind==='Course'?'/?course='+encodeURIComponent(r.id):(/\.pdf$/i.test(r.path)||isEbook(r.path))?readerUrl(r.path):r.url;const activate=()=>{if(bulkMode&&libraryModes.includes(mode)){a.querySelector('[data-bulk-id]')?.click();return}openMaterial(r)};link.onclick=e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();activate()};clickableCard(a,activate);const title=el('div','itemtitle');title.append(makeCover(r),link);const actions=cardActions(r);if(bulkMode&&libraryModes.includes(mode)){const check=el('input','bulk-check');check.type='checkbox';check.checked=bulkSelected.has(r.id);check.dataset.bulkId=r.id;check.setAttribute('aria-label','Выбрать: '+r.title);check.onclick=e=>e.stopPropagation();check.onchange=()=>{if(check.checked&&bulkSelected.size>=200){check.checked=false;notice('Максимум 200 материалов за один раз.');return}if(check.checked)bulkSelected.add(r.id);else bulkSelected.delete(r.id);updateBulkBar()};actions.replaceChildren(check)}if(table){a.classList.add('tablerow');a.setAttribute('role','row');a.append(title,el('div','author',r.author||'—'),el('div','meta',[r.category,r.subject].filter(Boolean).join(' / ')),progressBar(r),actions);[...a.children].forEach((cell,i)=>{cell.setAttribute('role',i===0?'rowheader':'cell');cell.setAttribute('aria-colindex',String(i+1))});return a}const cover=title.firstChild;info.append(link);if(r.author)info.append(el('div','author',r.author));if(r.tags?.length)info.append(el('div','book-tags',r.tags.join(' · ')));info.append(progressBar(r));a.append(cover,info,actions);return a}
 
-function openDetail(r){flushDetailSave();selected=r;$('detailCover').replaceChildren(makeCover(r));const d=detail(r);$('detailTitle').textContent=r.title;$('detailAuthor').textContent=r.author;$('detailMeta').textContent=meta(r)+(r.review?' · Метаданные не подтверждены':'');$('detailPath').textContent=r.path;$('detailFolder').onclick=()=>{flushDetailSave();$('detail').close();enterFolder(r.kind==='Course'?r.path:parentPath(r.path))};$('detailPlanReading').hidden=!canPlanReading(r);$('detailPlanReading').onclick=()=>{flushDetailSave();$('detail').close();startReadingPlan(r)};const n=Number(r.pages),book=r.kind!=='Course';$('pageLabel').hidden=!book;$('pageLabel').querySelector('span').textContent=isEbook(r.path)?'Прогресс чтения':'Текущая страница';$('page').textContent=isEbook(r.path)?Math.round(progress(r))+'%':n>0?`${r.readerPage??d.page??0} / ${n}`:r.readerPage?String(r.readerPage):'—';$('percentLabel').hidden=book;$('percent').value=d.percent??progress(r);$('note').value=typeof d.note==='string'?d.note:'';editMetadata(r);if(!$('detail').open)$('detail').showModal()}
+function openDetail(r){flushDetailSave();selected=r;$('detailCover').replaceChildren(makeCover(r));const d=detail(r);$('detailTitle').textContent=r.title;$('detailAuthor').textContent=r.author;$('detailMeta').textContent=meta(r)+(r.review?' · Метаданные не подтверждены':'');$('detailPath').textContent=r.path;$('detailFolder').onclick=()=>{flushDetailSave();$('detail').close();enterFolder(r.kind==='Course'?r.path:parentPath(r.path))};$('detailOpen').textContent=r.kind==='Course'?'Открыть курс':progress(r)>0?'Продолжить чтение':'Открыть материал';$('detailOpen').onclick=async()=>{flushDetailSave();await saveQueue;await metadataQueue;if(saveBlocked){$('detailSaveStatus').textContent='Сначала сохрани изменения.';return}$('detail').close();openMaterial(r)};$('detailPlanReading').hidden=!canPlanReading(r);$('detailPlanReading').onclick=()=>{flushDetailSave();$('detail').close();startReadingPlan(r)};const n=Number(r.pages),book=r.kind!=='Course';$('pageLabel').hidden=!book;$('pageLabel').querySelector('span').textContent=isEbook(r.path)?'Прогресс чтения':'Текущая страница';$('page').textContent=isEbook(r.path)?Math.round(progress(r))+'%':n>0?`${r.readerPage??d.page??0} / ${n}`:r.readerPage?String(r.readerPage):'—';$('percentLabel').hidden=book;$('percent').value=d.percent??progress(r);$('note').value=typeof d.note==='string'?d.note:'';editMetadata(r);if(!$('detail').open)$('detail').showModal()}
 let detailSaveTimer=0,detailSavePending=0;
 function flushDetailSave(){
  if(!detailSaveTimer)return;

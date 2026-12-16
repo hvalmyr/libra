@@ -481,6 +481,13 @@ http.serve_forever()`],{env,cwd:app});
   await expect("$('notice').textContent.includes('Не удалось импортировать JSON') && JSON.stringify([state,extra,prefs])===window.libraImportBefore","invalid JSON import leaves all live data unchanged");
   await evaluate("(()=>{const id=data[0].id;const old=window.confirm;window.confirm=()=>false;const dt=new DataTransfer();dt.items.add(new File([JSON.stringify({version:3,statuses:{[id]:'Завершено'},details:{}})],'cancel.json',{type:'application/json'}));$('importfile').files=dt.files;return $('importfile').onchange().finally(()=>window.confirm=old)})()");
   await expect("JSON.stringify([state,extra,prefs])===window.libraImportBefore","cancelled JSON import leaves live data unchanged");
+  await evaluate("(()=>{const original=window.fetch;window.libraFetch=original;window.fetch=(url,options)=>url==='/api/save'?Promise.reject(new Error('simulated network error')):original(url,options);return save()})()");
+  await expect("saveBlocked && !$('saveRecovery').hidden && !$('saveRetry').hidden && !$('saveDownload').disabled","temporary save failure exposes retry and download");
+  await evaluate("window.fetch=window.libraFetch;$('saveRetry').click();saveQueue");
+  await expect("!saveBlocked && $('saveRecovery').hidden && $('saveState').textContent==='Сохранено'","explicit save retry succeeds");
+  await evaluate("(()=>{const original=window.fetch;window.libraFetch=original;window.fetch=(url,options)=>url==='/api/save'?Promise.resolve(new Response(JSON.stringify({error:'conflict'}),{status:409,headers:{'Content-Type':'application/json'}})):original(url,options);return save()})()");
+  await expect("saveBlocked && $('saveRetry').hidden && !$('saveRecovery').hidden && $('saveState').textContent.includes('другом окне')","revision conflict does not offer blind retry");
+  await evaluate("window.fetch=window.libraFetch;saveBlocked=false;showSaveState('Сохранено')");
   await evaluate("setMode('notebook');setMode('all')");
   await expect("$('formatFilter').value==='fb2' && $('tagFilter').value==='math' && $('extraFilters').open","catalog filters survive section switch");
   await expect("$('activeFilters').querySelectorAll('.filter-chip').length===2 && $('activeFilters').textContent.includes('FB2')","active filters visible outside collapsed filter panel");
@@ -843,6 +850,9 @@ http.serve_forever()`],{env:{...env,XDG_STATE_HOME:path.join(tmp,'empty-state'),
  await expect("document.getElementById('items').textContent.includes('Нет записей.')","fresh empty notebook");
  await evaluate("setMode('planner')");
  await expect("document.querySelector('.calendar-grid') && planList().length===0","empty planner calendar remains available");
+ await fs.writeFile(path.join(emptyRoot,'Books','new.fb2'),'<FictionBook><description><title-info><book-title>New fixture</book-title></title-info></description><body><section><p>First book</p></section></body></FictionBook>');
+ await evaluate("setMode('all');$('catalogRefresh').click()");
+ await expect("data.some(r=>r.path==='Books/new.fb2') && document.querySelector('#items .name')","graphical catalog refresh finds newly added source file");
  assert.deepEqual(errors,[],'no uncaught browser errors');
  console.log('Chromium: animated sidebar, centered dashboard, mobile overlay, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture, centered controls, reader navigation, popup sides, metadata, collections, full-text search and global notebook passed.');
 }catch(e){for(const p of children)console.error(p.log());throw e}

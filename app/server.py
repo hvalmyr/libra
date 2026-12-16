@@ -95,6 +95,13 @@ def refresh():
         recovery.assert_idle(STATE)
         return _refresh()
 
+def refresh_catalog(obj):
+    # Reuse the locked local refresh operation; no user-supplied paths or commands.
+    if obj != {}:
+        raise ValueError('Недопустимые параметры обновления каталога')
+    refresh()
+    return {'ok':True}
+
 def assign_unmatched(prior,prepared,currentpaths,used):
     """Match moved items only when the old and new identity groups are unique."""
     def key(legacy,digest):
@@ -1103,6 +1110,7 @@ class Handler(BaseHTTPRequestHandler):
             obj=json.loads(self.rfile.read(n))
             if not isinstance(obj,dict):raise ValueError('Invalid body')
             if self.path=='/api/data-settings':return self.reply(200,data_settings(obj))
+            if self.path=='/api/catalog-refresh':return self.reply(200,refresh_catalog(obj))
             if self.path=='/api/text-index':return self.reply(200,index_one(obj))
             if self.path in ('/api/metadata','/api/metadata-bulk','/api/collections','/api/notebook','/api/text-status','/api/text-search'):
                 with connect() as c:
