@@ -33,7 +33,7 @@ export function annotations(api){
  const menu=el('div','','annotation-menu');menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label','Выделенный текст');document.body.append(menu);
  let items=[],markNotes=[],loaded=false,busy=false,active=null,lastColor='yellow',drawPanel=null,frame=0,painted=[],editor=null;
  let pendingDelete=null;
- const deleteNotice=el('div','','annotation-delete-notice');deleteNotice.hidden=true;deleteNotice.setAttribute('role','group');deleteNotice.setAttribute('aria-label','Отмена удаления аннотации');
+ const deleteNotice=el('div','','annotation-delete-notice');deleteNotice.hidden=true;deleteNotice.setAttribute('role','group');deleteNotice.setAttribute('aria-label','Отмена удаления записи');
  const deleteMessage=el('span');deleteMessage.setAttribute('role','status');
  const undoDelete=btn('Отменить',()=>cancelDelete()),commitDelete=btn('Удалить сейчас',()=>finishDelete());
  deleteNotice.append(deleteMessage,undoDelete,commitDelete);document.body.append(deleteNotice);
@@ -43,12 +43,12 @@ export function annotations(api){
  }
  function cancelDelete(){
   const pending=clearDelete();if(!pending)return;
-  drawPanel?.();const target=[...document.querySelectorAll('.notebook-card')].find(card=>card.dataset.annotationId===pending.a.id);
+  drawPanel?.();const target=[...document.querySelectorAll('.notebook-card')].find(card=>pending.mark?card.dataset.markKey===pending.key:card.dataset.annotationId===pending.a.id);
   (target?.querySelector('.notebook-open')||api.stage).focus({preventScroll:true})
  }
  async function finishDelete(){
   const pending=clearDelete();if(!pending)return;
-  try{await save(pending.a,'remove',pending.expected)}
+  try{if(pending.mark){busy=true;try{await api.removeMark(pending.mark,pending.expected);markNotes=markNotes.filter(n=>n.unit!==(pending.mark.page??pending.mark.chapter)||(pending.mark.chapter!==undefined&&n.offset!==pending.mark.offset))}finally{busy=false;drawPanel?.()}}else await save(pending.a,'remove',pending.expected)}
   catch(e){error(e);await load();drawPanel?.()}
   if(document.activeElement===document.body||deleteNotice.contains(document.activeElement))api.stage.focus({preventScroll:true})
  }
@@ -58,6 +58,13 @@ export function annotations(api){
   deleteMessage.textContent='Аннотация и её связи будут удалены через 12 секунд.';
   deleteNotice.hidden=false;drawPanel?.();undoDelete.focus({preventScroll:true});
   pendingDelete.timer=setTimeout(finishDelete,12000)
+ }
+ function markKey(mark){return JSON.stringify([mark.page??mark.chapter,mark.offset??null])}
+ function scheduleMarkDelete(mark){
+  if(busy||editor||pendingDelete){error('Сначала завершите текущее действие.');return}
+  const unit=mark.page??mark.chapter,n=markNotes.find(x=>x.unit===unit&&(mark.chapter===undefined||x.offset===mark.offset));
+  pendingDelete={mark:{...mark},key:markKey(mark),expected:{created:mark.created,...(mark.page===undefined?{}:{label:mark.label}),note:n?{note:n.note,updated:n.updated}:null},timer:0};
+  deleteMessage.textContent='Закладка и запись к ней будут удалены через 12 секунд.';deleteNotice.hidden=false;drawPanel?.();undoDelete.focus({preventScroll:true});pendingDelete.timer=setTimeout(finishDelete,12000)
  }
  let enabled=!!(globalThis.CSS?.highlights&&globalThis.Highlight);
  const study=studyTools(api);
@@ -202,16 +209,16 @@ export function annotations(api){
      if(tab==='marks'){
        for(const mark of api.marks()){
          const label=api.markLabel(mark),unit=mark.page??mark.chapter,note=markNotes.find(n=>n.unit===unit&&(mark.chapter===undefined||n.offset===mark.offset))?.note||'';if(!(label+' '+note).toLocaleLowerCase().includes(query))continue;
-         const card=el('div','','notebook-card');card.append(btn(label,()=>{api.closePanel();api.goMark(mark)},'notebook-open'));if(note)card.append(el('p',note,'notebook-note'));
+         const card=el('div','','notebook-card');card.dataset.markKey=markKey(mark);card.append(btn(label,()=>{api.closePanel();api.goMark(mark)},'notebook-open'));if(note)card.append(el('p',note,'notebook-note'));
          const footer=el('div','','notebook-footer');footer.append(el('span',dateTime(mark.created)));
-         footer.append(btn(note?'Изменить запись':'Добавить запись',()=>{if(card.querySelector('textarea'))return;const form=el('div','','bookmark-note-form'),input=el('textarea');input.value=note;input.maxLength=10000;input.setAttribute('aria-label','Запись к закладке');const save=btn('Сохранить',async()=>{save.disabled=cancel.disabled=true;busy=true;try{const result=await api.post('/api/bookmark-note',{path:api.path,unit,offset:mark.offset,note:input.value});markNotes=result.bookmarkNotes;draw()}catch(e){error(e);save.disabled=cancel.disabled=false}finally{busy=false}},'notebook-action'),cancel=btn('Отмена',()=>form.remove(),'notebook-action');form.append(input,save,cancel);card.append(form);input.focus()},'notebook-action'),btn('Удалить',async()=>{try{await api.removeMark(mark);markNotes=markNotes.filter(n=>n.unit!==unit||(mark.chapter!==undefined&&n.offset!==mark.offset));draw()}catch(e){error(e)}},'notebook-action'));card.append(footer);list.append(card);
+         footer.append(btn(note?'Изменить запись':'Добавить запись',()=>{if(busy||pendingDelete||card.querySelector('textarea'))return;const form=el('div','','bookmark-note-form'),input=el('textarea');input.value=note;input.maxLength=10000;input.setAttribute('aria-label','Запись к закладке');const save=btn('Сохранить',async()=>{save.disabled=cancel.disabled=true;busy=true;try{const result=await api.post('/api/bookmark-note',{path:api.path,unit,offset:mark.offset,note:input.value});markNotes=result.bookmarkNotes;draw()}catch(e){error(e);save.disabled=cancel.disabled=false}finally{busy=false}},'notebook-action'),cancel=btn('Отмена',()=>form.remove(),'notebook-action');form.append(input,save,cancel);card.append(form);input.focus()},'notebook-action'),btn(pendingDelete?.key===markKey(mark)?'Ожидает удаления':'Удалить',()=>scheduleMarkDelete(mark),'notebook-action'));if(pendingDelete)footer.querySelectorAll('button').forEach(b=>b.disabled=true);card.append(footer);list.append(card);
        }
      }else for(const a of items){
        if(a.kind!==tab||selectedColor&&selectedColor!==a.color||!(a.quote+' '+a.note+' '+api.label(a.unit)).toLocaleLowerCase().includes(query))continue;
        const card=el('div','','notebook-card');card.dataset.annotationId=a.id;const text=btn(a.quote,()=>jump(a),'notebook-open annotation-quote');text.style.borderLeftColor=COLORS[a.color];card.append(text);
        if(a.note)card.append(el('p',a.note,'notebook-note'));
        const footer=el('div','','notebook-footer');footer.append(el('span',api.label(a.unit)+' · '+dateTime(a.updated)));
-       const editButton=btn('Изменить',()=>edit(a),'notebook-action'),deleteButton=btn(pendingDelete?.a.id===a.id?'Ожидает удаления':'Удалить',()=>scheduleDelete(a),'notebook-action');
+       const editButton=btn('Изменить',()=>edit(a),'notebook-action'),deleteButton=btn(pendingDelete?.a?.id===a.id?'Ожидает удаления':'Удалить',()=>scheduleDelete(a),'notebook-action');
        editButton.disabled=deleteButton.disabled=!!pendingDelete;
        footer.append(editButton,deleteButton);
        if(api.signature)footer.append(btn('Связи',()=>study.links(a,async id=>{if(await load()){const target=items.find(x=>x.id===id);if(target)await jump(target);else error('Заметка не найдена')}}),'notebook-action'));

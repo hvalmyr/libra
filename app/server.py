@@ -547,6 +547,10 @@ def reader_bookmark(obj):
             actual=c.execute('SELECT path,mtime,size FROM items WHERE id=? AND present=1',(key,)).fetchone()
             if not actual or (actual['path'],actual['mtime'],actual['size'])!=(rel,row['mtime'],row['size']): raise ValueError('PDF изменился. Обнови каталог.')
         if action=='remove':
+            if 'expected' in obj:
+                mark=c.execute('SELECT created,label FROM reader_bookmarks WHERE id=? AND page=?',(key,page)).fetchone()
+                note=c.execute('SELECT note,updated FROM bookmark_notes WHERE book=? AND unit=?',(key,page)).fetchone()
+                if not mark or obj['expected']!={'created':mark['created'],'label':mark['label'],'note':dict(note) if note else None}:raise Conflict('Закладка изменилась в другом окне. Обнови блокнот.')
             c.execute('DELETE FROM reader_bookmarks WHERE id=? AND page=?',(key,page))
             c.execute('DELETE FROM bookmark_notes WHERE book=? AND unit=?',(key,page))
         else:
@@ -612,6 +616,9 @@ def ebook_bookmark(obj):
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
         if action=='remove':
+            if 'expected' in obj:
+                mark=c.execute('SELECT created,note,updated FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos)).fetchone()
+                if not mark or obj['expected']!={'created':mark['created'],'note':{'note':mark['note'],'updated':mark['updated']} if mark['note'] else None}:raise Conflict('Закладка изменилась в другом окне. Обнови блокнот.')
             c.execute('DELETE FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos))
         else:
             if c.execute('SELECT count(*) FROM ebook_marks_v2 WHERE id=?',(key,)).fetchone()[0]>=1000 and not c.execute('SELECT 1 FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos)).fetchone():raise ValueError('Максимум 1000 закладок на документ')

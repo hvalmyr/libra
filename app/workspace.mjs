@@ -4,13 +4,13 @@ const tabs=$('workspaceTabs'),panes=$('workspacePanes'),picker=$('workspacePicke
 const maxTabs=4,books=new Map(),opened=new Map();
 const tools=$('workspaceTools'),primaryTools=$('workspacePrimaryTools'),overflow=$('workspaceOverflow'),more=$('workspaceMore'),divider=$('workspaceDivider');
 const narrow=matchMedia('(max-width:760px)'),compact=matchMedia('(max-width:420px)'),stacked=matchMedia('(max-width:720px)');
-const essential=new Set(['outlineToggle','tocBtn','marksList','marksBtn','appearance','appearanceBtn']);
+const essential=new Set(['outlineToggle','tocBtn','marksList','marksBtn','appearance','appearanceBtn']),alwaysVisible=new Set(['outlineToggle','tocBtn']);
 function closeOverflow(){if(overflow.matches(':popover-open'))overflow.hidePopover()}
 function clearTools(){closeOverflow();primaryTools.replaceChildren();overflow.replaceChildren();more.hidden=true}
 function arrangeTools(){
  const wasFocused=document.activeElement,wasOverflow=overflow.contains(wasFocused);
- for(const [id,proxy] of toolButtons){const parent=compact.matches||(narrow.matches&&!essential.has(id))?overflow:primaryTools;if(proxy.parentElement!==parent)parent.append(proxy)}
- more.hidden=![...overflow.children].some(b=>!b.hidden);if(more.hidden)closeOverflow();
+ for(const [id,proxy] of toolButtons){const parent=(compact.matches&&!alwaysVisible.has(id))||(!compact.matches&&narrow.matches&&!essential.has(id))?overflow:primaryTools;if(proxy.parentElement!==parent)parent.append(proxy)}
+ more.hidden=![...overflow.children].some(b=>b.matches('button')&&!b.hidden);if(more.hidden)closeOverflow();
  if(wasFocused?.matches('[data-reader-control]')&&wasFocused.isConnected&&document.activeElement!==wasFocused){if(!overflow.contains(wasFocused)||overflow.matches(':popover-open'))wasFocused.focus({preventScroll:true});else more.focus({preventScroll:true})}
  if(wasOverflow&&more.hidden&&wasFocused?.isConnected&&!wasFocused.hidden)wasFocused.focus({preventScroll:true});
 }
@@ -39,7 +39,7 @@ function refreshTools(){
    const id=original.id,proxy=button('',()=>{
     // Re-resolve the current reader at click time; never dispatch to a stale tab.
     const current=activeRecord();
-    if(busy||!menuOpen||current!==record||!visible(current.path))return;
+    if(busy||planDialog.open||!menuOpen||current!==record||!visible(current.path))return;
     const doc=current.frame.contentDocument,action=doc?.getElementById(id);
     if(!action||action.disabled||doc.querySelector('dialog[open]'))return;
     if(overflow.contains(proxy)){closeOverflow();more.focus({preventScroll:true})}
@@ -58,6 +58,7 @@ function refreshTools(){
    const value=original.getAttribute(name);
    if(value===null)proxy.removeAttribute(name);else proxy.setAttribute(name,value)
   }
+  proxy.dataset.toolLabel=original.getAttribute('aria-label')||original.title||original.textContent;
   // Trusted local reader markup; clone only the display, not IDs or handlers.
   const markup=original.innerHTML;
   if(proxy.dataset.renderedMarkup!==markup){
@@ -163,6 +164,7 @@ window.libraWorkspaceNavigate=(source,path)=>{
 };
 const planDialog=$('workspacePlan'),planForm=$('workspacePlanForm'),planSelect=$('workspacePlanSelect'),planName=$('workspaceNewPlan'),planFeedback=$('workspacePlanFeedback'),planSubmit=$('workspacePlanSubmit');
 let planContext=null,planBusy=false,planRequest=null;
+window.addEventListener('beforeunload',event=>{if(planBusy||planRequest){event.preventDefault();event.returnValue=''}});
 function localDay(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function planControls(){
  const locked=planBusy||!!planRequest;
@@ -196,9 +198,10 @@ window.libraWorkspacePlan=(source,context)=>{
  planDialog.showModal();loadPlans(planContext);return true
 };
 planSelect.onchange=planControls;
+planForm.addEventListener('input',()=>{if(!planBusy&&!planRequest&&planContext?.loaded)planFeedback.textContent=''})
 $('workspacePlanClose').onclick=()=>{if(!planBusy&&(!planRequest||confirm('Ответ сервера не получен. Занятие могло сохраниться. Закрыть форму?')))planDialog.close()};
 planDialog.addEventListener('cancel',e=>{if(planBusy||planRequest)e.preventDefault()});
-planDialog.addEventListener('close',()=>{const context=planContext;planContext=null;planRequest=null;planBusy=false;if(context&&visible(context.record.path))context.record.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})});
+planDialog.addEventListener('close',()=>{if(planDialog.open)return;const context=planContext;planContext=null;planRequest=null;planBusy=false;if(context&&visible(context.record.path))context.record.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})});
 $('workspacePlanFull').onclick=()=>{if(planBusy||!planContext||planRequest)return;const path=planContext.record.path;planDialog.close();leave('/?planReading='+encodeURIComponent(path))};
 planForm.onsubmit=async e=>{
  e.preventDefault();const context=planContext;if(!context?.loaded||planBusy)return;

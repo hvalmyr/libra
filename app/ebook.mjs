@@ -145,7 +145,7 @@ async function planCurrentReading(){
  if(inWorkspace()){if(!await prepareReaderExit())return;closePanel();if(!workspacePlan({token:info.token,signature:info.sourceSignature,unit:current,label:'Раздел '+(current+1)+' · '+info.chapters[current].title}))$('saved').textContent='Не удалось открыть планировщик.';return}
  if(await prepareReaderExit())location.href='/?planReading='+encodeURIComponent(path)
 }
-function additionalTools(){const p=openPanel('tools','Инструменты');if(!p)return;p.append(element('h3','Учёба и аннотации','reader-tool-heading'));if(ready&&info?.tracked)p.append(button('Запланировать чтение',planCurrentReading,'outline-tool'));p.append(button('Учёба',()=>annotationUI.study(),'outline-tool'),button('Ввести формулу LaTeX',()=>annotationUI.formula(),'outline-tool'),button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));}
+function additionalTools(){const p=openPanel('tools','Инструменты');if(!p)return;p.append(element('h3','Обучение','reader-tool-heading'));if(ready&&info?.tracked)p.append(button('Запланировать чтение',planCurrentReading,'outline-tool'));p.append(button('Учёба',()=>annotationUI.study(),'outline-tool'),element('h3','Аннотации','reader-tool-heading'),button('Ввести формулу LaTeX',()=>annotationUI.formula(),'outline-tool'),element('h3','Просмотр документа','reader-tool-heading'),button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));}
 function toc(){if(!ready)return;const p=openPanel('toc','Оглавление',true);if(!p)return;
  // Structural headings are derived from the sanitized tree without splitting chapters or shifting annotation units.
  function headings(v,out){if(!Array.isArray(v)||v[0]==='img')return;if(/^h[1-6]$/.test(v[0]))out.push(textOf(v).replace(/\s+/g,' ').trim());for(const x of v[1])headings(x,out)}
@@ -226,7 +226,7 @@ const annotationUI=annotations({
  marks:()=>info?.bookmarks||[],
  markLabel:b=>(info?.chapters[b.chapter]?.title||'Раздел '+(b.chapter+1))+' · '+Math.round(b.offset*100)+'%',
  goMark:b=>jumpChapter(b.chapter,b.offset),
- removeMark:async b=>{const r=await post('/api/ebook-bookmark',{path,chapter:b.chapter,chapters:info.chapters.length,offset:b.offset,action:'remove'});info.bookmarks=r.bookmarks;update()},
+ removeMark:async(b,expected)=>{if(markBusy)throw Error('Закладка ещё сохраняется');markBusy=true;update();try{const r=await post('/api/ebook-bookmark',{path,chapter:b.chapter,chapters:info.chapters.length,offset:b.offset,action:'remove',expected});info.bookmarks=r.bookmarks}finally{markBusy=false;update()}},
  openPanel:()=>ready?openPanel('notebook','Блокнот',true):null,closePanel
 });
 const loupe=attachLoupe(stage);
