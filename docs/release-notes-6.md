@@ -1,4 +1,4 @@
-# Libra 6.0 — draft release notes
+# Libra 6.0.0 — final release notes (pending publication)
 
 Not a published release. Final supported platforms and package details depend on acceptance.
 
@@ -21,4 +21,4 @@ Close Libra and local clients before updating. Keep an independent backup of use
 
 ## Known boundaries
 
-Linux-first; browser app-mode rather than a native bundled browser. Portable data archives do not include source books. Physical desktop/accessibility acceptance, historical privacy clearance and final package approval remain release gates. Screenshots must be captured from a disposable fixture library, without personal material. No external publication is authorized by this draft.
+Linux-first; browser app-mode rather than a native bundled browser. Portable data archives do not include source books. The owner waived the additional disposable-VM acceptance round and Orca validation on 2026-12-16; these are not passed tests. Manual CachyOS/Niri functional checks were reported successful for exercised scenarios, with Ctrl+F opening browser search rather than in-book search and a request to improve annotation/context menus. Yomitan, remaining unexercised desktop scenarios and full accessibility conformance are not certified. Final exact-version CI, review, history/privacy disposition, package and distribution approval remain release gates. Screenshots must be captured from a disposable fixture library, without personal material. No external publication is authorized by this draft.

@@ -19,6 +19,7 @@ HISTORICAL={
     '6.0.0-rc.15':'04c6de90caf88bbe09cef9e1a37ed210cbf13711',
     '6.0.0-rc.27':'52a1f290444a4d4babad80b190576bf7db658728',
     '6.0.0-rc.35':'eb7192ab9d63ce83c932fcd9dc5a7e8fb1ec7d1b',
+    '6.0.0-rc.37':'3f4009c0840476d06e6196f0b9d6cfcb9b20b6f0',
 }
 
 def install(source,home,pdfjs,fixture):

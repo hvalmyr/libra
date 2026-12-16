@@ -1,6 +1,6 @@
 # Либра.
 
-Local-first personal library and study workspace for Linux. **6.0.0-rc.37 — release candidate; Stable is not published.** Your books stay in your folders; the application keeps its index, notes and progress locally in SQLite.
+Local-first personal library and study workspace for Linux. **6.0.0 — final release preparation; publication not yet approved.** Your books stay in your folders; the application keeps its index, notes and progress locally in SQLite.
 
 ## Install
 
@@ -33,7 +33,7 @@ Settings → Data and backups opens native dialogs. Close all windows and local 
     library --import ~/libra-transfer.libra.zip --library-root ~/Library --yes
     library --relocate /path/to/library
 
-Portable archives are private, unencrypted, contain SQLite plus a manifest, and do not contain source books, PDF.js, configuration or browser storage. Restore/import replaces rather than merges data. RC37 accepts known RC1–RC37 archive versions only with a valid matching schema. Original historical exporters are tested for representative versions RC1/15/27/35; this is not a guarantee about every possible historical database. Copy books separately, preserving relative paths. Signature-bound data is rebound only after verified content match; stale, ambiguous or folder-only identities may not transfer. Relocation assumes source files are already at the new location. Automatic pre-restore backups are retained.
+Portable archives are private, unencrypted, contain SQLite plus a manifest, and do not contain source books, PDF.js, configuration or browser storage. Restore/import replaces rather than merges data. Version 6.0.0 accepts its own archive format and known RC1–RC37 versions only with a valid matching schema. Original historical exporter regression coverage targets representative versions RC1/15/27/35/37; this is not a guarantee about every possible historical database. Copy books separately, preserving relative paths. Signature-bound data is rebound only after verified content match; stale, ambiguous or folder-only identities may not transfer. Relocation assumes source files are already at the new location. Automatic pre-restore backups are retained.
 
 ## Updating and recovery
 
@@ -58,6 +58,6 @@ Linux single-user boundary: the local HTTP server verifies a live IPv4 accepted 
     node tests/test_ebook_browser.mjs
     python3 tools/build_bundle.py --pdfjs-dir /path/to/verified/pdfjs --output ../libra-linux.tar.gz
 
-The builder creates a deterministic local archive for identical inputs and compatible tooling; SHA-256 is not a signature. CI verifies a pinned official PDF.js ZIP, the archive, clean installs, transfer, historical exporters, real mount regressions and virtual desktop tests. Use `tools/prepare_physical_acceptance.py --help` for a disposable kit; preparation requires Poppler. See [release history and gates](docs/release-6.md) and [physical acceptance](docs/rc35-release-acceptance.md) in the source checkout. Physical desktop, Orca and independent review remain mandatory; no Stable tag or distribution is authorized.
+The builder creates a deterministic local archive for identical inputs and compatible tooling; SHA-256 is not a signature. CI verifies a pinned official PDF.js ZIP, the archive, clean installs, transfer, historical exporters, real mount regressions and virtual desktop tests. Use `tools/prepare_physical_acceptance.py --help` for a disposable kit; preparation requires Poppler. See [release history and gates](docs/release-6.md) and [physical acceptance](docs/rc35-release-acceptance.md) in the source checkout. See the release gate for the owner-recorded waiver of additional disposable-VM and Orca checks; unverified scenarios remain explicitly unverified. No Stable tag or distribution is authorized by this preparation branch.
 
 Historical feature and operation details are retained in the Git history and [release notes](docs/release-6.md).

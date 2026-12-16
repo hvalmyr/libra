@@ -63,3 +63,11 @@ The kit includes rc27-acceptance.md, third-party.md, the verified official PDF.j
 - [ ] Final version/tag and publication explicitly approved.
 
 If a gate fails, keep HOLD. Do not convert an RC to Stable simply by changing VERSION. Record final source SHA and archive digest after the final version change and rerun checks.
+
+## 6.0.0 final preparation — owner decision (2026-12-16)
+
+Integrated RC37 baseline: `10567c69088a787c9eb97ec142098d892a7623f1`, tree `8ad6abf2373b592d7fb980b7ede341cf5b1fead2`. Independent Revision 2 review ACCEPT on `3f4009c0840476d06e6196f0b9d6cfcb9b20b6f0` with identical tree, [PR #16 review](https://github.com/hvalmyr/libra/pull/16#issuecomment-7757347693). [Integrated source CI](https://github.com/hvalmyr/libra/actions/runs/49709059883) and [history audit](https://github.com/hvalmyr/libra/actions/runs/49709059890) passed. The owner confirmed local review and retention of candidate history before merge. The merge added one commit and no blobs or trees. New final preparation commits and identities require review.
+
+The owner explicitly declined further disposable-VM testing after the guarded script refused on the host; the subsequent owner-approved preparation plan also records Orca as waived. Record these as WAIVED, not PASS; do not run privileged acceptance on the production host. Existing real mount/UID CI, historical synthetic migration, real PDF.js, cross-install transfer and virtual desktop evidence remain valid for the RC37 tree. The owner reported successful manual functional and integrity checks in CachyOS/Niri using separate HOME/XDG directories under the ordinary UID, not the required separate OS account. Full P01–P10/D01–D09 and Yomitan are not certified; individual unexercised rows remain pending or blocked. This is a risk acceptance for the waived checks only, not a WCAG or cross-platform certification.
+
+Final preparation is limited to version labels, documentation and release regression coverage. Keep the final version off main until exact-head CI and appropriate independent delta review; verify history, archive digest, included notices, and obtain explicit approval of exact final commit/tag/distribution. No tag or release publication authorized yet. Defer feature/UX changes to 6.1.
