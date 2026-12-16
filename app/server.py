@@ -1132,13 +1132,8 @@ def established_socket(connection,inode):
     if info!=b'\x01' or os.fstat(connection.fileno()).st_ino!=inode:
         raise ValueError('Accepted socket is no longer established')
 
-class DuplicateTCPRecord(ValueError):
-    """A procfs traversal emitted the same established identity more than once."""
-    def __init__(self,key,record):
-        super().__init__('Repeated identical TCP socket record')
-        self.key=key;self.record=record
-
 def tcp_record(lines,key):
+    """Return one established identity and whether it was duplicated."""
     matches=[]
     for line in lines:
         fields=line.split()
@@ -1146,18 +1141,25 @@ def tcp_record(lines,key):
         if len(fields)<10 or fields[3]!='01' or not fields[7].isdigit() or not fields[9].isdigit() or int(fields[9])<=0:
             raise ValueError('Unverifiable TCP socket')
         matches.append((int(fields[7]),int(fields[9])))
-    if len(matches)>1 and len(set(matches))==1:
-        raise DuplicateTCPRecord(key,matches[0])
-    if len(matches)!=1:raise ValueError('Missing or ambiguous TCP socket')
-    return matches[0]
+    if not matches or len(set(matches))!=1:raise ValueError('Missing or ambiguous TCP socket')
+    return matches[0],len(matches)>1
+
+def tcp_snapshot(lines,key,reverse,expected):
+    # A duplicate is only a flag, never an exception that skips validation
+    # of the other endpoint. Validate both identities before considering retry.
+    own,own_duplicate=tcp_record(lines,reverse)
+    peer,peer_duplicate=tcp_record(lines,key)
+    if own!=expected:raise ValueError('Accepted socket identity mismatch')
+    if peer[0]!=expected[0]:raise ValueError('Foreign TCP peer')
+    if peer[1]==expected[1]:raise ValueError('TCP peer identity overlaps accepted socket')
+    return peer,own_duplicate or peer_duplicate
 
 def tcp_peer_uid(connection):
     """Correlate a live accepted socket with the reverse local TCP tuple.
 
-    The accepted descriptor pins its inode. Verify its own kernel table
-    entry before and in a fresh read AFTER the peer lookup. A disconnected
-    socket cannot regain its established entry through ordinary TCP tuple
-    reuse. State checks alone would not prove that the old entry survives.
+    Pin the original accepted inode; require two fresh, unambiguous reads
+    and final descriptor validation. A disconnected socket cannot regain
+    its established entry through ordinary TCP tuple reuse.
     """
     inode=os.fstat(connection.fileno()).st_ino
     established_socket(connection,inode)
@@ -1167,34 +1169,21 @@ def tcp_peer_uid(connection):
         raise ValueError('Not a local IPv4 connection')
     key=(tcp_endpoint(remote),tcp_endpoint(local));reverse=key[::-1]
     expected=(os.geteuid(),inode)
-    # A concurrent procfs traversal can emit an identical record twice.
-    # Never authorize from that traversal. Discard all its evidence and
-    # repeat the entire proof on fresh reads, anchored to the original
-    # accepted descriptor, at most twice. Contradictions, missing records,
-    # non-established sockets and foreign ownership are not retried.
+    observed_peer=None
     for attempt in range(3):
-        uid=None
         established_socket(connection,inode)
-        try:
-            lines=tcp_table()
-            if tcp_record(lines,reverse)!=expected:raise ValueError('Accepted socket identity mismatch')
-            uid,peer_inode=tcp_record(lines,key)
-            if peer_inode==inode:raise ValueError('TCP peer identity overlaps accepted socket')
-            # procfs iteration is not an atomic snapshot. Re-read the accepted
-            # entry independently, after all peer evidence has been collected.
-            if tcp_record(tcp_table(),reverse)!=expected:raise ValueError('Accepted socket disappeared')
-            established_socket(connection,inode)
-            return uid
-        except DuplicateTCPRecord as duplicate:
-            # Even duplicated evidence must not hide an observed ownership
-            # or inode contradiction. Only a consistent expected identity
-            # may trigger a fresh proof; it can never authorize by itself.
-            if duplicate.key==reverse:
-                if duplicate.record!=expected:raise
-            elif duplicate.key==key:
-                if duplicate.record[0]!=expected[0] or duplicate.record[1]==inode:raise
-            else:raise
-            if attempt==2 or (uid is not None and uid!=expected[0]):raise
+        peer,duplicate=tcp_snapshot(tcp_table(),key,reverse,expected)
+        # Earlier observations can only veto, never authorize a later proof.
+        if observed_peer is not None and peer!=observed_peer:raise ValueError('TCP peer identity changed')
+        observed_peer=peer
+        if not duplicate:
+            second,duplicate=tcp_snapshot(tcp_table(),key,reverse,expected)
+            if second!=peer:raise ValueError('TCP peer identity changed')
+        established_socket(connection,inode)
+        if not duplicate:return peer[0]
+        # Only a fully validated duplicate snapshot permits retry. No
+        # duplicated snapshot contributes to a successful two-read proof.
+    raise ValueError('Persistent duplicate TCP socket records')
 
 def trusted_peer(connection):
     try:

@@ -173,7 +173,9 @@ class SocketLifecycleTests(unittest.TestCase):
             peer_row=next(line for line in lines if tuple(line.split()[1:3])==peer)
             for snapshots in ([lines+[own_row],lines,lines],
                               [lines+[peer_row],lines,lines],
-                              [lines,lines+[own_row],lines,lines]):
+                              [lines,lines+[own_row],lines,lines],
+                              [lines+[own_row,peer_row],lines,lines],
+                              [lines,lines+[peer_row],lines,lines]):
                 with self.subTest(reads=len(snapshots)),patch.object(server,'tcp_table',side_effect=snapshots) as read:
                     self.assertTrue(server.trusted_peer(accepted))
                     self.assertEqual(read.call_count,len(snapshots))
@@ -199,10 +201,60 @@ class SocketLifecycleTests(unittest.TestCase):
                               [lines+[' '.join(contradictory)]],
                               [missing],
                               [lines+[own_row],missing],
-                              [foreign,lines+[own_row]]):
+                              [foreign]):
                 with self.subTest(denied_reads=len(snapshots)),patch.object(server,'tcp_table',side_effect=snapshots) as read:
                     self.assertFalse(server.trusted_peer(accepted))
                     self.assertEqual(read.call_count,len(snapshots))
+
+    def test_duplicate_never_masks_invalid_other_endpoint(self):
+        with contextlib.ExitStack() as stack:
+            listener=self.listener(stack)
+            client=stack.enter_context(socket.socket())
+            client.connect(listener.getsockname())
+            accepted=stack.enter_context(listener.accept()[0])
+            own=(server.tcp_endpoint(accepted.getsockname()),server.tcp_endpoint(accepted.getpeername()))
+            peer=own[::-1]
+            lines=server.tcp_table()
+            own_row=next(line for line in lines if tuple(line.split()[1:3])==own)
+            peer_row=next(line for line in lines if tuple(line.split()[1:3])==peer)
+            def changed(row,index,value):
+                fields=row.split();fields[index]=str(value);return ' '.join(fields)
+            def replace(row,replacement):
+                return [replacement if line==row else line for line in lines]
+            wrong_peer=changed(peer_row,9,int(peer_row.split()[9])+1)
+            bad_peer_cases={
+                'foreign':replace(peer_row,changed(peer_row,7,os.geteuid()+1)),
+                'overflow':replace(peer_row,changed(peer_row,7,Path('/proc/sys/kernel/overflowuid').read_text().strip())),
+                'missing':[line for line in lines if line!=peer_row],
+                'zero_inode':replace(peer_row,changed(peer_row,9,0)),
+                'malformed_inode':replace(peer_row,changed(peer_row,9,'invalid')),
+                'short_record':replace(peer_row,' '.join(peer_row.split()[:3])),
+                'not_established':replace(peer_row,changed(peer_row,3,'08')),
+                'contradictory_inode':lines+[wrong_peer],
+                'overlap':replace(peer_row,changed(peer_row,9,own_row.split()[9])),
+            }
+            for name,bad in bad_peer_cases.items():
+                for prefix in ([],[lines]):
+                    # Supply a clean future proof: denial must occur without reading it.
+                    with self.subTest(case=name,second=bool(prefix)),patch.object(server,'tcp_table',side_effect=prefix+[bad+[own_row],lines,lines]) as read:
+                        self.assertFalse(server.trusted_peer(accepted))
+                        self.assertEqual(read.call_count,len(prefix)+1)
+            # Symmetric duplicate peer with contradictory accepted identity.
+            wrong_own=changed(own_row,9,int(own_row.split()[9])+1)
+            for prefix in ([],[lines]):
+                with self.subTest(case='wrong_accepted',second=bool(prefix)),patch.object(server,'tcp_table',side_effect=prefix+[replace(own_row,wrong_own)+[peer_row],lines,lines]) as read:
+                    self.assertFalse(server.trusted_peer(accepted))
+                    self.assertEqual(read.call_count,len(prefix)+1)
+            # A different valid-looking peer inode across snapshots is a veto,
+            # including after a duplicated snapshot has been discarded.
+            changed_peer=replace(peer_row,wrong_peer)
+            for first in (lines,lines+[own_row]):
+                with self.subTest(case='changed_peer',duplicate=first!=lines),patch.object(server,'tcp_table',side_effect=[first,changed_peer,lines,lines]) as read:
+                    self.assertFalse(server.trusted_peer(accepted))
+                    self.assertEqual(read.call_count,2)
+            with patch.object(server,'tcp_table',side_effect=[lines,lines+[peer_row]]*3) as read:
+                self.assertFalse(server.trusted_peer(accepted))
+                self.assertEqual(read.call_count,6)
 
     def test_duplicate_retry_refuses_disconnected_original_descriptor(self):
         with contextlib.ExitStack() as stack:
