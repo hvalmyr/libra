@@ -41,7 +41,7 @@ From the trusted source checkout, build a local Linux archive with an official u
 
     python3 tools/build_bundle.py --pdfjs-dir /path/to/pdfjs --output ~/libra-linux.tar.gz
 
-Unpack the archive and run `install.sh` (or `python3 setup_gui.py`). PDF.js is included, so the end user selects only the library location. Python, Tk for graphical setup, a browser and xdg-utils are system prerequisites; the bundle does not install system packages. The terminal fallback is `python3 deploy.py --install --library-root ~/Library --pdfjs-dir vendor/pdfjs`. On a file manager that permits executable scripts, install.sh can be opened directly. This is a local release archive, not a distro package or native binary; do not distribute until licensing is approved. No personal data or Git metadata is copied. The manifest contains hashes, not a digital signature. Bundle installations update manually with deploy.py from a trusted new extracted release; library --update requires a Git checkout. An existing installation can use the regular deploy path without replacing PDF.js.
+Unpack the archive and run `install.sh` (or `python3 setup_gui.py`). PDF.js is included, so the end user selects only the library location. Python, Tk for graphical setup, a browser and xdg-utils are system prerequisites; the bundle does not install system packages. The terminal fallback is `python3 deploy.py --install --library-root ~/Library --pdfjs-dir vendor/pdfjs`. On a file manager that permits executable scripts, install.sh can be opened directly. This is a local release archive, not a distro package or native binary; do not publish an official stable bundle until the remaining release gates and distribution approval are complete. No personal data or Git metadata is copied. The manifest contains hashes, not a digital signature. Bundle installations update manually with deploy.py from a trusted new extracted release; library --update requires a Git checkout. An existing installation can use the regular deploy path without replacing PDF.js.
 
 ## Existing installation
 
@@ -114,7 +114,7 @@ Upgrading from a recorded 4.3.x deployment adds the new reader files and tables.
 - `VERSION`: application release.
 - `baseline-4.3.1.json`: known migration baseline.
 
-Keep the database, personal catalog metadata, configuration, PDFs, courses, caches and backups outside Git. Existing XDG paths and port remain unchanged. Third-party icons retain notices in the source; PDF.js is not distributed in this repository. No project license has been selected yet.
+Keep the database, personal catalog metadata, configuration, PDFs, courses, caches and backups outside Git. Existing XDG paths and port remain unchanged. Third-party icons retain notices in the source; PDF.js is not distributed in this repository. Libra's own code is licensed under the [MIT License](LICENSE). Third-party components retain their own licenses; see [third-party inventory](docs/third-party.md). This does not approve publication of the repository, its history, user data or a stable release.
 
 ## Verification
 
@@ -203,7 +203,7 @@ Official PDF.js generic releases can contain `web/viewer.css` instead of `web/pd
 
 ## Stable release acceptance (RC10)
 
-See `docs/release-6.md` for the acceptance checklist and `docs/third-party.md` for the dependency and license inventory. RC9's actual bundle test passed with official PDF.js 5.4.149. RC10 retries the virtual desktop gate with a real X11 window manager and waits for Tk mapping before driving widgets. A green CI does not certify physical desktop integration or Yomitan. No project license, stable tag, public downloadable release or release approval has been added. Historical archives and local backups contain user data; do not upload them.
+See `docs/release-6.md` for the acceptance checklist and `docs/third-party.md` for the dependency and license inventory. RC9's actual bundle test passed with official PDF.js 5.4.149. RC10 retries the virtual desktop gate with a real X11 window manager and waits for Tk mapping before driving widgets. A green CI does not certify physical desktop integration or Yomitan. At RC10 no project license, stable tag, public downloadable release or release approval had been added. MIT was subsequently selected for Libra; stable publication remains on HOLD. Historical archives and local backups contain user data; do not upload them.
 
 ## Interrupted maintenance (RC15)
 

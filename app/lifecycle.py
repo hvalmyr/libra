@@ -73,7 +73,7 @@ def pdfjs_source(value):
         if q.is_symlink() or not (q.is_dir() or q.is_file()):raise ValueError('Unsafe PDF.js file: '+str(q))
     return p
 
-BUNDLE_TOP=('deploy.py','launcher.py','setup_gui.py','install.sh','VERSION','README.md','baseline-4.3.1.json','baseline-4.3.2-blobs.json','docs/release-6.md')
+BUNDLE_TOP=('deploy.py','launcher.py','setup_gui.py','install.sh','VERSION','README.md','baseline-4.3.1.json','baseline-4.3.2-blobs.json','docs/release-6.md','LICENSE','docs/third-party.md')
 PDF_DIRS=('build','web','cmaps','standard_fonts','wasm','iccs','image_decoders')
 PDF_NOTICES=('LICENSE','LICENSE.txt','NOTICE')
 
@@ -106,6 +106,8 @@ def verify_bundle(repo,names):
             raise ValueError('Bundle checksum mismatch: '+rel)
     if not any((vendor/n).is_file() and (vendor/n).stat().st_size for n in ('LICENSE','LICENSE.txt')):
         raise ValueError('Bundled PDF.js license missing')
+    for notice in ('LICENSE','docs/third-party.md'):
+        if not (repo/notice).stat().st_size:raise ValueError('Empty Libra license or third-party inventory: '+notice)
     pdfjs_source(vendor)
     return True
 

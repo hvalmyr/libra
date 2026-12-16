@@ -172,3 +172,7 @@ RC33 independent review rejected two real bind-mount counterexamples: missing co
 ## RC35 — Linux Mount Compatibility (MOUNT-01)
 
 Physical acceptance of RC34 found that valid nsfs roots such as net:[4026532936] caused Invalid mountinfo path on Docker hosts. RC35 parses namespace roots as opaque records only for filesystem type nsfs, retains the mount ID, device and validated absolute mountpoint, and refuses non-spatial records in or above checked trees or returned by a descriptor. Ordinary path grammar, physical projection and mount snapshot consistency are unchanged. Tests cover unrelated namespace mounts, malformed/non-nsfs identifiers, mountpoint grammar, overlap/descriptor refusal, and actual namespace-file bind mounts in an isolated Linux namespace. CI requires the real tests without skip. RC1–RC34 archives remain compatible; format-2 journals and history audit are unchanged. Stable remains HOLD pending full CI, independent HIGH-review, renewed physical acceptance, historical privacy clearance and licensing/publication approval.
+
+## RC35 follow-up — MIT licensing
+
+The owner selected MIT for Libra. The project license and third-party inventory are included in offline bundles and covered by manifest verification; missing or changed notices are rejected before installation. PDF.js retains its own Apache-2.0 license. This is not a Stable release approval, repository visibility change or historical privacy clearance. The feature freeze and all remaining physical acceptance and publication gates remain in force.

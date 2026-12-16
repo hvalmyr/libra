@@ -1,6 +1,6 @@
-# Third-party inventory — RC10
+# Third-party inventory — RC35
 
-This inventory is not a grant of rights or legal approval. The project has no owner-approved license yet. Public visibility alone does not grant general permission to redistribute Libra.
+Libra's original code is licensed under the MIT License (see ../LICENSE). This inventory records separate third-party licensing boundaries; it is not legal clearance of every dependency or approval of public release.
 
 | Component | Distribution boundary | License / evidence |
 | --- | --- | --- |
@@ -12,6 +12,6 @@ This inventory is not a grant of rights or legal approval. The project has no ow
 | MCP and pypdf | Optional separate development/MCP environment; not bundled by tools/build_bundle.py | Review exact versions and transitive dependencies before redistribution |
 | Experimental outline engines and their dependencies | Optional research tools; excluded from release bundle | Separate license and model-weight review; unverified Chapter Segmentation requires explicit opt-in |
 
-The existing bundle allowlist excludes tools, tests, Git metadata and user data. The project license must be selected by the owner and the allowlist updated to include the final project license and third-party inventory before stable distribution. The release builder preserves PDF.js license files and hashes the shipped files; hashes are not signatures.
+The existing bundle allowlist excludes tools, tests, Git metadata and user data. The bundle allowlist includes the MIT license and this third-party inventory; both are required and covered by the bundle manifest. PDF.js and Bootstrap Icons retain their respective notices. The release builder preserves PDF.js license files and hashes the shipped files; hashes are not signatures.
 
-License options: MIT for permissive reuse; GPL-3.0 for reciprocal distribution obligations; or a proprietary license for more restricted redistribution. No option is selected in RC10.
+Owner decision: MIT for Libra. Stable distribution still requires history/privacy clearance, physical acceptance, third-party notice review and explicit publication approval. No stable tag or public package is authorized by the license decision alone.
