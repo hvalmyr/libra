@@ -185,7 +185,17 @@ class SocketLifecycleTests(unittest.TestCase):
             foreign=[line if tuple(line.split()[1:3])!=peer else
                      ' '.join(line.split()[:7]+[str(os.geteuid()+1)]+line.split()[8:])
                      for line in lines]
+            foreign_row=next(line for line in foreign if tuple(line.split()[1:3])==peer)
+            wrong_own=own_row.split();wrong_own[9]=str(int(wrong_own[9])+1)
+            wrong_own=' '.join(wrong_own)
+            wrong=[line if tuple(line.split()[1:3])!=own else wrong_own for line in lines]
+            overlap=peer_row.split();overlap[9]=own_row.split()[9]
+            overlap=' '.join(overlap)
+            overlapping=[line if tuple(line.split()[1:3])!=peer else overlap for line in lines]
             for snapshots in ([lines+[own_row]]*3,
+                              [foreign+[foreign_row]],
+                              [wrong+[wrong_own]],
+                              [overlapping+[overlap]],
                               [lines+[' '.join(contradictory)]],
                               [missing],
                               [lines+[own_row],missing],

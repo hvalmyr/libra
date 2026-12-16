@@ -1133,7 +1133,10 @@ def established_socket(connection,inode):
         raise ValueError('Accepted socket is no longer established')
 
 class DuplicateTCPRecord(ValueError):
-    """A procfs traversal emitted the same established record more than once."""
+    """A procfs traversal emitted the same established identity more than once."""
+    def __init__(self,key,record):
+        super().__init__('Repeated identical TCP socket record')
+        self.key=key;self.record=record
 
 def tcp_record(lines,key):
     matches=[]
@@ -1144,7 +1147,7 @@ def tcp_record(lines,key):
             raise ValueError('Unverifiable TCP socket')
         matches.append((int(fields[7]),int(fields[9])))
     if len(matches)>1 and len(set(matches))==1:
-        raise DuplicateTCPRecord('Repeated identical TCP socket record')
+        raise DuplicateTCPRecord(key,matches[0])
     if len(matches)!=1:raise ValueError('Missing or ambiguous TCP socket')
     return matches[0]
 
@@ -1182,7 +1185,15 @@ def tcp_peer_uid(connection):
             if tcp_record(tcp_table(),reverse)!=expected:raise ValueError('Accepted socket disappeared')
             established_socket(connection,inode)
             return uid
-        except DuplicateTCPRecord:
+        except DuplicateTCPRecord as duplicate:
+            # Even duplicated evidence must not hide an observed ownership
+            # or inode contradiction. Only a consistent expected identity
+            # may trigger a fresh proof; it can never authorize by itself.
+            if duplicate.key==reverse:
+                if duplicate.record!=expected:raise
+            elif duplicate.key==key:
+                if duplicate.record[0]!=expected[0] or duplicate.record[1]==inode:raise
+            else:raise
             if attempt==2 or (uid is not None and uid!=expected[0]):raise
 
 def trusted_peer(connection):
