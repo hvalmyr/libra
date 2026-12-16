@@ -242,6 +242,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert isinstance(root,recovery.NamespaceRoot),(root,point)
         assert point==target and device==(os.major(st.st_dev),os.minor(st.st_dev))
         print('Actual nsfs root:',root.value,flush=True)
+        return mid
     try:
         # Docker-like unrelated file mount: normal preflight remains usable.
         bind(outside/'netns')
@@ -251,12 +252,35 @@ with tempfile.TemporaryDirectory() as tmp:
             assert lifecycle.root_path(library)==library
         # A namespace mount inside a protected installation directory must
         # refuse before taking any mutation lock or publishing a journal.
-        bind(app/'netns')
+        ns_id=bind(app/'netns')
         for moving in (False,True):
             refuse(lambda:recovery.require_disjoint((app,state),moving=moving),'Non-spatial')
         with patch.object(lifecycle,'locations',return_value=(app,state,t/'config/config.json',t/'bin/library')),patch.object(recovery,'move_lock',side_effect=AssertionError('reached mutation')):
             refuse(lambda:lifecycle.install(Path(sys.argv[1]).parent,recovery.APP_NAMES,library,t/'pdfjs'),'Non-spatial')
-        assert not (state/recovery.MOVE_PENDING).exists()
+        assert not recovery.move_marker(state).exists()
+        assert not (state.parent/'.libra-moves.lock').exists()
+        assert not list(t.glob('.libra-stage-*'))
+        # Cover the entire app directory with an ordinary bind mount. The
+        # old nsfs entry must remain in mountinfo even though a descriptor
+        # for the same pathname now resolves to an ordinary file.
+        cover=outside/'cover';cover.mkdir();(cover/'netns').touch()
+        run('mount','--bind',str(cover),str(app));mounted.append(app)
+        records=recovery.parse_mountinfo(recovery.mountinfo_bytes())
+        assert ns_id in records and records[ns_id][2]==app/'netns'
+        assert isinstance(records[ns_id][1],recovery.NamespaceRoot)
+        st,visible_id=recovery.mount_identity(app/'netns')
+        assert visible_id!=ns_id
+        device,visible_root,point=records[visible_id]
+        assert not isinstance(visible_root,recovery.NamespaceRoot)
+        assert point==app and device==(os.major(st.st_dev),os.minor(st.st_dev))
+        for moving in (False,True):
+            refuse(lambda:recovery.require_disjoint((app,state),moving=moving),'Non-spatial')
+        refuse(lambda:recovery.library_mount(app),'Non-spatial')
+        with patch.object(lifecycle,'locations',return_value=(app,state,t/'config/config.json',t/'bin/library')),patch.object(recovery,'move_lock',side_effect=AssertionError('reached mutation')):
+            refuse(lambda:lifecycle.install(Path(sys.argv[1]).parent,recovery.APP_NAMES,library,t/'pdfjs'),'Non-spatial')
+        assert not recovery.move_marker(state).exists()
+        assert not (state.parent/'.libra-moves.lock').exists()
+        run('umount',str(app));mounted.remove(app)
         # A namespace file under Books must not pass library access.
         bind(library/'Books'/'netns')
         with patch.object(server,'config',return_value={'base':str(library)}):

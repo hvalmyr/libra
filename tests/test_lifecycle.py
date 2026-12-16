@@ -193,13 +193,19 @@ with patch.object(recovery,'mountinfo_bytes',return_value=raw),patch.object(reco
     def test_real_static_bind_mount_private_namespace(self):
         # The deterministic topology test above is mandatory. This additional
         # integration test uses real mountinfo/fdinfo only in a private namespace.
+        required=os.environ.get('LIBRA_REQUIRE_REAL_MOUNTS')=='1'
+        def unavailable(message):
+            if required:self.fail(message)
+            self.skipTest(message)
         unshare=shutil.which('unshare');mount=shutil.which('mount')
         if not unshare or not mount or not shutil.which('umount'):
-            self.skipTest('Linux namespace tools unavailable')
-        prefix=[unshare,'--user','--map-root-user','--mount','--propagation','private']
+            unavailable('Linux namespace tools unavailable')
+        prefix=[unshare]
+        if os.geteuid()!=0:prefix+=['--user','--map-root-user']
+        prefix+=['--mount','--propagation','private']
         probe=subprocess.run([*prefix,'true'],capture_output=True,text=True,timeout=10)
         if probe.returncode:
-            self.skipTest('Unprivileged private mount namespace unavailable: '+probe.stderr.strip())
+            unavailable('Private mount namespace unavailable: '+probe.stderr.strip())
         code="""import os,sys,subprocess
 from pathlib import Path
 sys.path.insert(0,str(Path(sys.argv[1])/'app'))
@@ -238,7 +244,7 @@ finally:
     for dst in reversed(mounts):subprocess.run(['umount',str(dst)],check=True)
 """
         r=subprocess.run([*prefix,sys.executable,'-c',code,str(ROOT),str(self.home)],env=self.env,capture_output=True,text=True,timeout=60)
-        if r.returncode==77:self.skipTest('Bind mount not permitted in private namespace: '+r.stdout.strip())
+        if r.returncode==77:unavailable('Bind mount not permitted in private namespace: '+r.stdout.strip())
         self.assertEqual(r.returncode,0,r.stdout+r.stderr)
         self.assertEqual(self.book.read_bytes(),b'%PDF-1.4 fixture')
 
