@@ -138,7 +138,7 @@ function selectTab(path){
  active=path;draw()
 }
 function open(path,mode='open'){
- if(busy||!books.has(path)){status('Книга отсутствует в каталоге.');return false}
+ if(busy||planDialog.open||!books.has(path)){status('Книга отсутствует в каталоге.');return false}
  if(mode==='split'&&path===primary){status('Выбери другую книгу для второй панели.');return false}
  if(!opened.has(path)){
   if(opened.size>=maxTabs){status('Открыто 4 книги. Закрой одну из вкладок или выбери уже открытую.');if(picker.open)$('workspacePickerFeedback').textContent='Открыто 4 книги. Закрой окно выбора, затем закрой одну из вкладок.';return false}
@@ -161,9 +161,52 @@ window.libraWorkspaceNavigate=(source,path)=>{
  if(path===null){leave();return true}
  return typeof path==='string'&&open(path)
 };
-window.libraWorkspacePlan=source=>{
- const r=sourceRecord(source);if(!r||!visible(r.path)||busy)return false;
- leave('/?planReading='+encodeURIComponent(r.path));return true
+const planDialog=$('workspacePlan'),planForm=$('workspacePlanForm'),planSelect=$('workspacePlanSelect'),planName=$('workspaceNewPlan'),planFeedback=$('workspacePlanFeedback'),planSubmit=$('workspacePlanSubmit');
+let planContext=null,planBusy=false,planRequest=null;
+function localDay(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function planControls(){
+ const locked=planBusy||!!planRequest;
+ for(const node of planForm.querySelectorAll('input,select'))node.disabled=locked;
+ const newPlan=planSelect.value==='new';$('workspaceNewPlanLabel').hidden=!newPlan;planName.required=newPlan;
+ $('workspacePlanClose').disabled=planBusy;$('workspacePlanFull').disabled=planBusy||!!planRequest;
+ planSubmit.disabled=planBusy||!planContext?.loaded;
+ planSubmit.textContent=planBusy?'Сохранение…':planRequest?'Повторить запрос':'Добавить занятие';
+}
+async function planApi(context,body){
+ const response=await fetch('/api/reader-plan',{method:'POST',headers:{'Content-Type':'application/json','X-Library-Token':context.token},body:JSON.stringify({path:context.record.path,signature:context.signature,...body})});
+ const data=await response.json();if(!response.ok){const e=Error(data.error||'Ошибка сервера');e.definitive=response.status>=400&&response.status<500;throw e}return data
+}
+async function loadPlans(context){
+ planBusy=true;planControls();planFeedback.textContent='Загрузка планов…';
+ try{
+  const result=await planApi(context,{action:'list'});if(planContext!==context)return;
+  planSelect.replaceChildren();
+  const add=el('option','Создать новый план');add.value='new';planSelect.append(add);
+  for(const p of result.plans){const option=el('option',p.title+(p.tasks>=300?' (лимит этапов)':''));option.value='id:'+p.id;option.disabled=p.tasks>=300;planSelect.append(option)}
+  context.loaded=true;planFeedback.textContent='';
+ }catch(e){if(planContext===context)planFeedback.textContent='Не удалось загрузить планы: '+e.message+' — можно открыть полное автопланирование.'}
+ finally{planBusy=false;planControls();if(planContext===context)planSelect.focus()}
+}
+window.libraWorkspacePlan=(source,context)=>{
+ const record=sourceRecord(source);
+ if(!record||!visible(record.path)||busy||planDialog.open||picker.open||!context||typeof context.token!=='string'||typeof context.signature!=='string'||!Number.isInteger(context.unit)||typeof context.label!=='string')return false;
+ planContext={record,token:context.token,signature:context.signature,unit:context.unit,loaded:false,focus:record.frame.contentDocument.activeElement};planRequest=null;
+ planSelect.replaceChildren();planName.value=('Чтение: '+record.title).slice(0,200);$('workspacePlanBook').textContent=record.title+' · '+context.label;
+ $('workspacePlanTask').value=('Читать: '+record.title+' · '+context.label).slice(0,300);$('workspacePlanDate').value=localDay();$('workspacePlanMinutes').value='30';
+ planDialog.showModal();loadPlans(planContext);return true
+};
+planSelect.onchange=planControls;
+$('workspacePlanClose').onclick=()=>{if(!planBusy&&(!planRequest||confirm('Ответ сервера не получен. Занятие могло сохраниться. Закрыть форму?')))planDialog.close()};
+planDialog.addEventListener('cancel',e=>{if(planBusy||planRequest)e.preventDefault()});
+planDialog.addEventListener('close',()=>{const context=planContext;planContext=null;planRequest=null;planBusy=false;if(context&&visible(context.record.path))context.record.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})});
+$('workspacePlanFull').onclick=()=>{if(planBusy||!planContext||planRequest)return;const path=planContext.record.path;planDialog.close();leave('/?planReading='+encodeURIComponent(path))};
+planForm.onsubmit=async e=>{
+ e.preventDefault();const context=planContext;if(!context?.loaded||planBusy)return;
+ if(!planRequest)planRequest={action:'add',requestId:crypto.randomUUID().replaceAll('-',''),planId:planSelect.value==='new'?'':planSelect.value.slice(3),planTitle:planSelect.value==='new'?planName.value.trim():'',title:$('workspacePlanTask').value.trim(),due:$('workspacePlanDate').value,minutes:Number($('workspacePlanMinutes').value),unit:context.unit};
+ planBusy=true;planControls();planFeedback.textContent='Сохраняем занятие…';
+ try{const result=await planApi(context,planRequest);planRequest=null;planDialog.close();status('Занятие добавлено в план «'+result.plan+'».')}
+ catch(e){if(e.definitive)planRequest=null;planFeedback.textContent=e.message+(planRequest?' — повтори тот же запрос, чтобы избежать дублей.':'')}
+ finally{planBusy=false;planControls()}
 };
 async function prepare(record){
  try{
@@ -174,7 +217,7 @@ async function prepare(record){
  }catch(e){status('Не удалось сохранить '+record.title+': '+e.message);return false}
 }
 async function closeTab(path){
- if(busy)return;const record=opened.get(path);if(!record)return;const restoreFocus=tabs.contains(document.activeElement);busy=true;draw();
+ if(busy||planDialog.open)return;const record=opened.get(path);if(!record)return;const restoreFocus=tabs.contains(document.activeElement);busy=true;draw();
  try{
   if(!await prepare(record)){status('Сначала сохрани изменения в книге: '+record.title);return}
   record.frame.remove();opened.delete(path);
@@ -185,7 +228,7 @@ async function closeTab(path){
  }finally{busy=false;draw();if(restoreFocus&&(document.activeElement===document.body||tabs.contains(document.activeElement)))(tabs.querySelector('[aria-selected=true]')||$('workspaceAdd')).focus({preventScroll:true})}
 }
 async function leave(destination='/'){
- if(busy)return;busy=true;draw();
+ if(busy||planDialog.open)return;busy=true;draw();
  try{
   for(const record of opened.values())if(!await prepare(record)){status('Сначала сохрани изменения в книге: '+record.title);return}
   location.href=destination
@@ -202,7 +245,7 @@ function drawPicker(){
  for(const b of found){const n=button('',()=>{if(!opened.has(b.path)&&opened.size>=maxTabs){offerReplacement(b.path);return}if(open(b.path,pickMode))picker.close()},'workspace-book');n.dataset.path=b.path;n.append(el('strong',b.title),el('small',b.author||b.path));results.append(n)}
  if(!found.length)results.append(el('p','Ничего не найдено.','empty'));else if(matches.length>found.length){results.append(el('p','Показано '+found.length+' из '+matches.length+' книг.','meta'),button('Показать ещё',()=>{const first=pickerLimit;pickerLimit+=80;drawPicker();results.querySelectorAll('.workspace-book')[first]?.focus({preventScroll:true})},'workspace-book'))}
 }
-function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;pickerLimit=80;$('workspacePickerFeedback').textContent='';$('workspaceReplace').hidden=true;$('workspaceReplace').replaceChildren();$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
+function choose(mode){if(busy||planDialog.open)return;menuOpen=true;syncMenu();pickMode=mode;pickerLimit=80;$('workspacePickerFeedback').textContent='';$('workspaceReplace').hidden=true;$('workspaceReplace').replaceChildren();$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
 $('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};
 $('workspaceLibrary').onclick=()=>leave();$('workspacePickerClose').onclick=()=>picker.close();query.oninput=()=>{pickerLimit=80;$('workspaceReplace').hidden=true;$('workspaceReplace').replaceChildren();drawPicker()};
 tabs.addEventListener('keydown',event=>{const tab=event.target.closest('[role=tab]');if(!tab||busy||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;const paths=[...opened.keys()],i=[...tabs.querySelectorAll('[role=tab]')].indexOf(tab);if(i<0)return;let next;if(event.key==='ArrowRight')next=(i+1)%paths.length;else if(event.key==='ArrowLeft')next=(i+paths.length-1)%paths.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=paths.length-1;else if(event.key==='Delete'){event.preventDefault();closeTab(paths[i]);return}else return;event.preventDefault();selectTab(paths[next]);tabs.querySelector('[aria-selected=true]')?.focus({preventScroll:true})});

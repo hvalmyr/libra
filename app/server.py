@@ -353,6 +353,66 @@ def card_update(obj):
         c.execute("UPDATE settings SET value=? WHERE key='revision'",(str(rev+1),))
     return {'status':status,'detail':detail,'previousRevision':rev,'revision':rev+1}
 class Conflict(Exception): pass
+
+def reader_plan(obj):
+    """Append one reading task without replacing another window's preferences."""
+    action=obj.get('action')
+    if action not in ('list','add'):
+        raise ValueError('Недопустимое действие')
+    keys={'action','path','signature'}
+    if action=='add':keys|={'requestId','planId','planTitle','title','due','minutes','unit'}
+    if set(obj)!=keys:raise ValueError('Недопустимые параметры')
+    rel=obj['path']
+    if not isinstance(rel,str):raise ValueError('Некорректный путь')
+    ebook=ebook_path(Path(rel))
+    p,row=reader_file(rel,ebook=ebook)
+    if not row or obj['signature']!=features.file_signature(p.stat()):
+        raise Conflict('Книга изменилась или отсутствует в каталоге. Обнови каталог.')
+    if action=='add':
+        rid=obj['requestId'];pid=obj['planId'];pt=obj['planTitle'];title=obj['title'];due=obj['due'];minutes=obj['minutes'];unit=obj['unit']
+        if not isinstance(rid,str) or not re.fullmatch(r'[0-9a-f]{32}',rid) or not isinstance(pid,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{0,80}',pid):
+            raise ValueError('Некорректный идентификатор')
+        if not isinstance(pt,str) or len(pt)>200 or (not pid and not pt.strip()) or (pid and pt!=''):
+            raise ValueError('Укажи название нового плана')
+        if not isinstance(title,str) or not title.strip() or len(title)>300 or not isinstance(due,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',due) or type(minutes) is not int or not 1<=minutes<=1440:
+            raise ValueError('Проверь название, дату и длительность')
+        datetime.date.fromisoformat(due)
+        if type(unit) is not int or not (0 if ebook else 1)<=unit<=100000:
+            raise ValueError('Некорректная позиция чтения')
+        if ebook:
+            if unit>=len(read_book(p)['chapters']):raise ValueError('Раздел не существует')
+        else:
+            count=json.loads(row['payload']).get('pages')
+            if str(count).isdigit() and int(count)>0 and unit>int(count):raise ValueError('Страница не существует')
+        if obj['signature']!=features.file_signature(p.stat()):raise Conflict('Книга изменилась. Обнови каталог.')
+    with connect() as c:
+        if action=='add':c.execute('BEGIN IMMEDIATE')
+        if not c.execute('SELECT 1 FROM items WHERE id=? AND path=? AND present=1 AND mtime=? AND size=?',(row['id'],rel,row['mtime'],row['size'])).fetchone():
+            raise Conflict('Каталог изменился. Открой книгу заново.')
+        prefs=json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
+        plans=prefs.get('plans',[])
+        if action=='list':return {'plans':[{'id':q['id'],'title':q['title'],'tasks':len(q['tasks'])} for q in plans]}
+        target=pid or 'reader-plan-'+rid
+        task={'id':'reader-task-'+rid,'title':title.strip(),'material':row['id'],'due':due,'done':False,'repeat':'none','until':'','time':'','minutes':minutes,'unit':unit,'lesson':'','completedDates':[]}
+        for q in plans:
+            for existing in q['tasks']:
+                if existing['id']==task['id']:
+                    if q['id']==target and existing==task and (pid or q['title']==pt.strip()):return {'ok':True,'plan':q['title']}
+                    raise Conflict('Запрос уже использован для другого занятия')
+        plan=next((q for q in plans if q['id']==target),None)
+        if not pid:
+            if plan is not None:raise Conflict('План уже существует')
+            plan={'id':target,'title':pt.strip(),'goal':'','due':'','tasks':[]}
+            plans.append(plan)
+        elif plan is None:raise Conflict('План был удалён. Открой форму заново.')
+        plan['tasks'].append(task)
+        prefs['plans']=plans
+        items={r['id']:json.loads(r['payload']) for r in c.execute('SELECT id,payload FROM items')}
+        prefs['plans']=clean_preferences(prefs,items)['plans']
+        c.execute("UPDATE settings SET value=? WHERE key='preferences'",(encode(prefs),))
+        c.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
+    return {'ok':True,'plan':plan['title']}
+
 TOKEN=secrets.token_urlsafe(32)
 # Reader routes for Libra 4.1. All documents must be indexed and inside Books/Courses.
 import mimetypes
@@ -1111,6 +1171,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(obj,dict):raise ValueError('Invalid body')
             if self.path=='/api/data-settings':return self.reply(200,data_settings(obj))
             if self.path=='/api/catalog-refresh':return self.reply(200,refresh_catalog(obj))
+            if self.path=='/api/reader-plan':return self.reply(200,reader_plan(obj))
             if self.path=='/api/text-index':return self.reply(200,index_one(obj))
             if self.path in ('/api/metadata','/api/metadata-bulk','/api/collections','/api/notebook','/api/text-status','/api/text-search'):
                 with connect() as c:

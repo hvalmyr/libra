@@ -142,7 +142,7 @@ function appearance(){
 }
 async function planCurrentReading(){
  if(!ready||!info?.tracked)return;
- if(inWorkspace()){if(!workspacePlan())$('saved').textContent='Не удалось открыть планировщик.';return}
+ if(inWorkspace()){if(!await prepareReaderExit())return;closePanel();if(!workspacePlan({token:info.token,signature:info.sourceSignature,unit:current,label:'Раздел '+(current+1)+' · '+info.chapters[current].title}))$('saved').textContent='Не удалось открыть планировщик.';return}
  if(await prepareReaderExit())location.href='/?planReading='+encodeURIComponent(path)
 }
 function additionalTools(){const p=openPanel('tools','Инструменты');if(!p)return;p.append(element('h3','Учёба и аннотации','reader-tool-heading'));if(ready&&info?.tracked)p.append(button('Запланировать чтение',planCurrentReading,'outline-tool'));p.append(button('Учёба',()=>annotationUI.study(),'outline-tool'),button('Ввести формулу LaTeX',()=>annotationUI.formula(),'outline-tool'),button(loupe.enabled?'Выключить лупу':'Лупа для иллюстраций',()=>{loupe.toggle();closePanel();showControls(false)},'outline-tool'));}
