@@ -1,6 +1,13 @@
 import pathlib, unittest, shutil, subprocess, tempfile, os, json, sys, sqlite3
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 class Smoke(unittest.TestCase):
+    def test_server_release_version_matches_package(self):
+        import ast, re
+        tree=ast.parse((ROOT/'app/server.py').read_text())
+        versions={node.value for node in ast.walk(tree)
+                  if isinstance(node,ast.Constant) and isinstance(node.value,str)
+                  and re.fullmatch(r'6\.0\.0-rc\.\d+',node.value)}
+        self.assertEqual(versions,{(ROOT/'VERSION').read_text().strip()})
     def test_python(self):
         for p in [ROOT/'deploy.py',ROOT/'launcher.py',ROOT/'setup_gui.py',ROOT/'tools/build_bundle.py',* (ROOT/'app').glob('*.py')]:compile(p.read_bytes(),str(p),'exec')
     @unittest.skipUnless(shutil.which('node'),'node required for JS syntax checks')
