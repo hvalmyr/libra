@@ -140,10 +140,10 @@ assert server.annotation_state(bookmark['path'])['bookmarkNotes']==[]
 # Reader quick plan appends only the requested task and handles exact retries.
 signature=f.file_signature((root/'Books/moved.fb2').stat())
 request={'action':'add','path':'Books/moved.fb2','signature':signature,'requestId':'a'*32,'planId':'','planTitle':'Reading','title':'Read chapter','due':'2026-12-17','minutes':30,'unit':0}
-assert server.reader_plan({'action':'list','path':request['path'],'signature':signature})=={'plans':[]}
+assert server.reader_plan({'action':'list','path':request['path'],'signature':signature})=={'plans':[],'canCreate':True,'canAdd':True}
 assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
 assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
-for invalid in ({**request,'unit':99999},{**request,'title':'Different retry'},{**request,'signature':'stale'}):
+for invalid in ({**request,'unit':99999},{**request,'title':'Different retry'},{**request,'signature':'stale'},{**request,'requestId':'b'*32,'title':'bad'+chr(0)+'text'}):
     try:server.reader_plan(invalid)
     except (ValueError,server.Conflict):pass
     else:raise AssertionError('invalid quick plan accepted')

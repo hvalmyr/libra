@@ -363,7 +363,7 @@ def reader_plan(obj):
     if action=='add':keys|={'requestId','planId','planTitle','title','due','minutes','unit'}
     if set(obj)!=keys:raise ValueError('Недопустимые параметры')
     rel=obj['path']
-    if not isinstance(rel,str):raise ValueError('Некорректный путь')
+    if not isinstance(rel,str) or len(rel)>4096:raise ValueError('Некорректный путь')
     ebook=ebook_path(Path(rel))
     p,row=reader_file(rel,ebook=ebook)
     if not row or obj['signature']!=features.file_signature(p.stat()):
@@ -376,6 +376,7 @@ def reader_plan(obj):
             raise ValueError('Укажи название нового плана')
         if not isinstance(title,str) or not title.strip() or len(title)>300 or not isinstance(due,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',due) or type(minutes) is not int or not 1<=minutes<=1440:
             raise ValueError('Проверь название, дату и длительность')
+        pt=features.clean_text(pt,200);title=features.clean_text(title,300)
         datetime.date.fromisoformat(due)
         if type(unit) is not int or not (0 if ebook else 1)<=unit<=100000:
             raise ValueError('Некорректная позиция чтения')
@@ -389,9 +390,10 @@ def reader_plan(obj):
         if action=='add':c.execute('BEGIN IMMEDIATE')
         if not c.execute('SELECT 1 FROM items WHERE id=? AND path=? AND present=1 AND mtime=? AND size=?',(row['id'],rel,row['mtime'],row['size'])).fetchone():
             raise Conflict('Каталог изменился. Открой книгу заново.')
+        if obj['signature']!=features.file_signature(p.stat()):raise Conflict('Книга изменилась. Обнови каталог.')
         prefs=json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
         plans=prefs.get('plans',[])
-        if action=='list':return {'plans':[{'id':q['id'],'title':q['title'],'tasks':len(q['tasks'])} for q in plans]}
+        if action=='list':return {'plans':[{'id':q['id'],'title':q['title'],'tasks':len(q['tasks'])} for q in plans],'canCreate':len(plans)<100,'canAdd':sum(len(q['tasks']) for q in plans)<3000}
         target=pid or 'reader-plan-'+rid
         task={'id':'reader-task-'+rid,'title':title.strip(),'material':row['id'],'due':due,'done':False,'repeat':'none','until':'','time':'','minutes':minutes,'unit':unit,'lesson':'','completedDates':[]}
         for q in plans:
@@ -405,6 +407,7 @@ def reader_plan(obj):
             plan={'id':target,'title':pt.strip(),'goal':'','due':'','tasks':[]}
             plans.append(plan)
         elif plan is None:raise Conflict('План был удалён. Открой форму заново.')
+        if len(plans)>100 or len(plan['tasks'])>=300 or sum(len(q['tasks']) for q in plans)>=3000:raise ValueError('Достигнут лимит планов или занятий. Освободи место в планировщике.')
         plan['tasks'].append(task)
         prefs['plans']=plans
         items={r['id']:json.loads(r['payload']) for r in c.execute('SELECT id,payload FROM items')}

@@ -171,7 +171,7 @@ function planControls(){
  for(const node of planForm.querySelectorAll('input,select'))node.disabled=locked;
  const newPlan=planSelect.value==='new';$('workspaceNewPlanLabel').hidden=!newPlan;planName.required=newPlan;
  $('workspacePlanClose').disabled=planBusy;$('workspacePlanFull').disabled=planBusy||!!planRequest;
- planSubmit.disabled=planBusy||!planContext?.loaded;
+ planSubmit.disabled=planBusy||!planContext?.loaded||(!planRequest&&(!planContext.canAdd||planSelect.selectedOptions[0]?.disabled||!planSelect.value));
  planSubmit.textContent=planBusy?'Сохранение…':planRequest?'Повторить запрос':'Добавить занятие';
 }
 async function planApi(context,body){
@@ -183,9 +183,9 @@ async function loadPlans(context){
  try{
   const result=await planApi(context,{action:'list'});if(planContext!==context)return;
   planSelect.replaceChildren();
-  const add=el('option','Создать новый план');add.value='new';planSelect.append(add);
-  for(const p of result.plans){const option=el('option',p.title+(p.tasks>=300?' (лимит этапов)':''));option.value='id:'+p.id;option.disabled=p.tasks>=300;planSelect.append(option)}
-  context.loaded=true;planFeedback.textContent='';
+  const add=el('option','Создать новый план');add.value='new';add.disabled=!result.canCreate||!result.canAdd;planSelect.append(add);
+  for(const p of result.plans){const option=el('option',p.title+(p.tasks>=300?' (лимит этапов)':''));option.value='id:'+p.id;option.disabled=p.tasks>=300||!result.canAdd;planSelect.append(option)}
+  context.loaded=true;context.canAdd=result.canAdd;const available=[...planSelect.options].find(o=>!o.disabled);planSelect.value=available?.value||'';planFeedback.textContent=available?'':'Достигнут лимит планов или занятий. Освободи место в полном планировщике.';
  }catch(e){if(planContext===context)planFeedback.textContent='Не удалось загрузить планы: '+e.message+' — можно открыть полное автопланирование.'}
  finally{planBusy=false;planControls();if(planContext===context)planSelect.focus()}
 }
@@ -198,13 +198,13 @@ window.libraWorkspacePlan=(source,context)=>{
  planDialog.showModal();loadPlans(planContext);return true
 };
 planSelect.onchange=planControls;
-planForm.addEventListener('input',()=>{if(!planBusy&&!planRequest&&planContext?.loaded)planFeedback.textContent=''})
+planForm.addEventListener('input',()=>{if(!planBusy&&!planRequest&&planContext?.loaded&&planContext.canAdd&&planSelect.value)planFeedback.textContent=''})
 $('workspacePlanClose').onclick=()=>{if(!planBusy&&(!planRequest||confirm('Ответ сервера не получен. Занятие могло сохраниться. Закрыть форму?')))planDialog.close()};
 planDialog.addEventListener('cancel',e=>{if(planBusy||planRequest)e.preventDefault()});
 planDialog.addEventListener('close',()=>{if(planDialog.open)return;const context=planContext;planContext=null;planRequest=null;planBusy=false;if(context&&visible(context.record.path))context.record.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})});
 $('workspacePlanFull').onclick=()=>{if(planBusy||!planContext||planRequest)return;const path=planContext.record.path;planDialog.close();leave('/?planReading='+encodeURIComponent(path))};
 planForm.onsubmit=async e=>{
- e.preventDefault();const context=planContext;if(!context?.loaded||planBusy)return;
+ e.preventDefault();const context=planContext;if(!context?.loaded||planBusy||(!planRequest&&planSubmit.disabled))return;
  if(!planRequest)planRequest={action:'add',requestId:crypto.randomUUID().replaceAll('-',''),planId:planSelect.value==='new'?'':planSelect.value.slice(3),planTitle:planSelect.value==='new'?planName.value.trim():'',title:$('workspacePlanTask').value.trim(),due:$('workspacePlanDate').value,minutes:Number($('workspacePlanMinutes').value),unit:context.unit};
  planBusy=true;planControls();planFeedback.textContent='Сохраняем занятие…';
  try{const result=await planApi(context,planRequest);planRequest=null;planDialog.close();status('Занятие добавлено в план «'+result.plan+'».')}
