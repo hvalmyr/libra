@@ -216,8 +216,9 @@ async function init(){
  let t=info.theme;try{t=localStorage.getItem('libra-reader-theme')||t}catch{}theme(t);applyStyle();
  let sum=0;weights=info.chapters.map(c=>{const before=sum;sum+=c.weight;return before});total=Math.max(1,sum);
  const target=new URL(location.href).searchParams,at=target.get('at'),offset=target.get('offset');const jump=at!==null&&/^\d+$/.test(at);openChapter(jump?Number(at):info.position?.chapter||0,jump?(offset!==null&&Number.isFinite(Number(offset))?clamp(Number(offset),0,1):0):info.position?.offset||0);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));else if(initialSearchQuery()){await nextFrame();showSearchChapter(initialSearchQuery());update();await persist()}
- }catch(e){$('message').textContent='Не удалось открыть книгу: '+e.message;showControls(true)}
+ }catch(e){$('message').textContent='Не удалось открыть книгу: '+e.message;$('readerRecovery').hidden=false;showControls(true)}
 }
+$('readerRetry').onclick=()=>location.reload();$('readerReturn').onclick=()=>navigate(null);
 const annotationUI=annotations({
  path,stage,signature:()=>info?.sourceSignature,unit:()=>current,jumpUnit:n=>{closePanel();jumpChapter(n)},openStudy:()=>ready?openPanel('study','Учёба',true):null,roots:()=>ready?[article]:[],post,
  message:s=>$('saved').textContent=s,

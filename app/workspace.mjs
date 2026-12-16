@@ -67,7 +67,7 @@ function refreshTools(){
  }
  arrangeTools()
 }
-let primary=null,secondary=null,active=null,busy=false,pickMode='open',menuOpen=false,syncingMenu=false,nextTabId=0;
+let primary=null,secondary=null,active=null,busy=false,pickMode='open',menuOpen=false,syncingMenu=false,nextTabId=0,pickerLimit=80;
 const initialURL=new URL(location.href);let initialPending=true,sessionReady=false,splitRatio=50;
 const sessionKey='libra-reader-session-v1',persistentKey='libra-reader-session-persistent-v1';
 function readSession(persistent=false){try{const x=JSON.parse((persistent?localStorage:sessionStorage).getItem(persistent?persistentKey:sessionKey)||'null');if(!x||!Array.isArray(x.paths)||x.paths.length>maxTabs||!x.paths.every(p=>typeof p==='string')||new Set(x.paths).size!==x.paths.length)return null;return x}catch{return null}}
@@ -141,7 +141,7 @@ function open(path,mode='open'){
  if(busy||!books.has(path)){status('Книга отсутствует в каталоге.');return false}
  if(mode==='split'&&path===primary){status('Выбери другую книгу для второй панели.');return false}
  if(!opened.has(path)){
-  if(opened.size>=maxTabs){status('Открыто 4 книги. Закрой одну из вкладок.');return false}
+  if(opened.size>=maxTabs){status('Открыто 4 книги. Закрой одну из вкладок или выбери уже открытую.');if(picker.open)$('workspacePickerFeedback').textContent='Открыто 4 книги. Закрой окно выбора, затем закрой одну из вкладок.';return false}
   const book=books.get(path),frame=el('iframe'),url=readerURL(path,initialPending&&path===initialURL.searchParams.get('path'));initialPending=false;frame.id='workspace-book-'+(++nextTabId);frame.title=book.title;frame.src=url;frame.allowFullscreen=true;
   const record={path,title:book.title,frame,url};opened.set(path,record);
   frame.addEventListener('load',()=>{if(opened.get(path)===record){notify(record);syncMenu();refreshTools()}});panes.append(frame)
@@ -193,13 +193,13 @@ async function leave(destination='/'){
 }
 function drawPicker(){
  results.replaceChildren();const words=query.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
- const matches=[...books.values()].filter(b=>pickMode!=='split'||b.path!==primary).filter(b=>{const haystack=(b.title+' '+b.author+' '+b.path).toLocaleLowerCase();return words.every(w=>haystack.includes(w))}),found=matches.slice(0,80);
+ const matches=[...books.values()].filter(b=>pickMode!=='split'||b.path!==primary).filter(b=>{const haystack=(b.title+' '+b.author+' '+b.path).toLocaleLowerCase();return words.every(w=>haystack.includes(w))}),found=matches.slice(0,pickerLimit);
  for(const b of found){const n=button('',()=>{if(open(b.path,pickMode))picker.close()},'workspace-book');n.dataset.path=b.path;n.append(el('strong',b.title),el('small',b.author||b.path));results.append(n)}
- if(!found.length)results.append(el('p','Ничего не найдено.','empty'));else if(matches.length>found.length)results.append(el('p','Первые '+found.length+' из '+matches.length+' книг. Уточните запрос.','meta'))
+ if(!found.length)results.append(el('p','Ничего не найдено.','empty'));else if(matches.length>found.length){results.append(el('p','Показано '+found.length+' из '+matches.length+' книг.','meta'),button('Показать ещё',()=>{const first=pickerLimit;pickerLimit+=80;drawPicker();results.querySelectorAll('.workspace-book')[first]?.focus({preventScroll:true})},'workspace-book'))}
 }
-function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
+function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;pickerLimit=80;$('workspacePickerFeedback').textContent='';$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
 $('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};
-$('workspaceLibrary').onclick=()=>leave();$('workspacePickerClose').onclick=()=>picker.close();query.oninput=drawPicker;
+$('workspaceLibrary').onclick=()=>leave();$('workspacePickerClose').onclick=()=>picker.close();query.oninput=()=>{pickerLimit=80;drawPicker()};
 tabs.addEventListener('keydown',event=>{const tab=event.target.closest('[role=tab]');if(!tab||busy||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;const paths=[...opened.keys()],i=[...tabs.querySelectorAll('[role=tab]')].indexOf(tab);if(i<0)return;let next;if(event.key==='ArrowRight')next=(i+1)%paths.length;else if(event.key==='ArrowLeft')next=(i+paths.length-1)%paths.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=paths.length-1;else if(event.key==='Delete'){event.preventDefault();closeTab(paths[i]);return}else return;event.preventDefault();selectTab(paths[next]);tabs.querySelector('[aria-selected=true]')?.focus({preventScroll:true})});
 document.addEventListener('keydown',event=>{if(event.defaultPrevented)return;if(event.key==='Escape'&&menuOpen&&!picker.open&&!busy){event.preventDefault();menuOpen=false;syncMenu();activeRecord()?.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})}});
 async function ensureBook(path){

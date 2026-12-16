@@ -835,7 +835,8 @@ async function init(){buttons(false);$('external').disabled=true;try{
  loading.onPassword=(update,reason)=>{const password=prompt(reason===2?'Неверный пароль. Повтори ввод:':'Пароль PDF:');if(password===null){loading.destroy();return}update(password)};
  doc=await loading.promise;$('page').max=doc.numPages;if(doc.numPages>5000)mode='single';$('mode').value=mode;const target=new URL(location.href).searchParams,at=target.get('at');await render(clamp(at!==null&&/^\d+$/.test(at)?Number(at):info.page||1),'position',true,true);await annotationUI.load();if(target.get('annotation'))await annotationUI.openSaved(target.get('annotation'));else if(initialSearchQuery())await showSearchPage(current,initialSearchQuery());
  try{const outline=await doc.getOutline();if(outline?.length){hasNativeOutline=true;tocNodes(outline,$('toc'));indexChapters(outline)}else await loadGeneratedOutline()}catch{await loadGeneratedOutline()}
- }catch(e){$('message').textContent='Не удалось открыть PDF: '+e.message;statusText('Можно открыть файл во внешнем приложении.');showControls(true)}}
+ }catch(e){$('message').textContent='Не удалось открыть PDF: '+e.message;statusText('Можно открыть файл во внешнем приложении.');$('readerRecovery').hidden=false;showControls(true)}}
+$('readerRetry').onclick=()=>location.reload();$('readerReturn').onclick=()=>navigate(null);
 
 
 /* Bootstrap Icons — https://icons.getbootstrap.com/ . Glyph outlines converted to inline SVG.

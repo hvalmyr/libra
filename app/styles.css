@@ -391,3 +391,6 @@ dialog .feature-toolbar button,dialog .settingsbuttons button,dialog .themecontr
 
 /* UX foundation: durable save feedback, available independently of catalog filters. */
 .save-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;color:var(--muted);font-size:12px;min-width:0}.save-banner.save-failed{padding:10px 12px;border:1px solid var(--accent);border-radius:8px;color:var(--text);background:var(--panel)}.save-recovery{display:flex;flex-wrap:wrap;gap:8px}.save-recovery button{min-height:36px;white-space:normal;text-align:left}.catalog-empty{overflow-wrap:anywhere}
+
+.dashboard-continue{align-self:start;margin-bottom:8px}.inline-edit:hover{border-color:var(--line)}
+@media(pointer:coarse){.actions .iconbtn,.folder-actions .iconbtn,.global-color-filter .global-color-dot{min-width:36px;min-height:36px}.actions{flex-wrap:wrap}}
