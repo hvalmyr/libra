@@ -152,6 +152,13 @@ with server.connect() as c:
     assert len(state['preferences']['plans'])==1 and len(state['preferences']['plans'][0]['tasks'])==1
     assert state['preferences']['plans'][0]['tasks'][0]['material']==ident
     assert state['details'][ident]=={'note':'keep','favorite':True}
+# Exact retry does not increase the revision; a stale whole-state save cannot erase the new session.
+rev=state['revision']
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+with server.connect() as c:assert server.load(c)[2]['revision']==rev
+try:server.store({'revision':rev-1,'preferences':{},'statuses':{},'details':{}})
+except server.Conflict:pass
+else:raise AssertionError('stale full state save overwrote reader plan')
 assert (root/'Books/moved.fb2').read_text()==source
 assert server.cover_for(ident) is None
 (root/'Books/moved.fb2').write_text(source.replace('Linear algebra','Geometry'))

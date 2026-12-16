@@ -127,7 +127,10 @@ export function annotations(api){
    menu.style.top=Math.max(8,Math.min(innerHeight-height-8,b.bottom+8+height<=innerHeight?b.bottom+8:b.top-height-8))+'px';
  }
  function showSelection(){
-   if(!loaded||busy||editor||document.body.classList.contains('ink-mode'))return false;const a=selection();if(!a){hide();return false}
+   if(!loaded||busy||editor||pendingDelete||document.body.classList.contains('ink-mode'))return false;
+   // A delayed selection callback must not replace the keyboard-focused actions.
+   if(!menu.hidden&&active&&menu.contains(document.activeElement))return true;
+   const a=selection();if(!a){hide();return false}
    if(!enabled){error('Для разметки нужен браузер с CSS Custom Highlights');return false}active=a;menu.replaceChildren();
    const first=el('div','','annotation-menu-row');
    first.append(btn('Цитата',()=>commitSelection('quote'),'annotation-action'),palette(a.color,c=>{lastColor=c;commitSelection('quote',c)}),el('kbd','Q'));
@@ -252,7 +255,14 @@ export function annotations(api){
    const k=e.key.toLowerCase();if(k==='q'||k==='n'||k==='c'){e.preventDefault();e.stopImmediatePropagation();if(k==='c'){navigator.clipboard.writeText(active.quote).then(()=>hide(true)).catch(error)}else commitSelection(k==='q'?'quote':'note')}
  },true);
  menu.addEventListener('focusout',e=>{if(e.relatedTarget&&!menu.contains(e.relatedTarget))hide()});
-  api.stage.addEventListener('scroll',()=>hide(true),{passive:true});window.addEventListener('resize',()=>hide(true));
+  function repositionOrHide(){
+   if(!menu.hidden&&active&&menu.contains(document.activeElement)){
+    const range=active.range,box=range.getBoundingClientRect(),stage=api.stage.getBoundingClientRect();
+    if(range.startContainer.isConnected&&range.endContainer.isConnected&&box.bottom>=stage.top&&box.top<=stage.bottom&&box.right>=stage.left&&box.left<=stage.right){positionMenu(range);return}
+   }
+   hide(true)
+ }
+ api.stage.addEventListener('scroll',repositionOrHide,{passive:true});window.addEventListener('resize',repositionOrHide);
  window.addEventListener('beforeunload',e=>{if(busy||editor||pendingDelete||study.blocked()){e.preventDefault();e.returnValue=''}});
  const observer=new MutationObserver(refresh);observer.observe(api.stage,{childList:true,subtree:true,characterData:true});
  return {load,refresh,notebook,hide,scheduleMarkDelete:async mark=>{if(busy||editor||pendingDelete)return;busy=true;let ok;try{ok=await load()}finally{busy=false}if(ok)scheduleMarkDelete(mark)},study:()=>{const p=api.openStudy();if(p)study.panel(p)},formula:()=>study.formula(''),openSaved:async id=>{const a=items.find(a=>a.id===id);if(a)await jump(a);else error('Запись не найдена в блокноте этой книги')},blocked:()=>busy||!!editor||!!pendingDelete||study.blocked()};
