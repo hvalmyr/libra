@@ -1154,7 +1154,7 @@ def tcp_snapshot(lines,key,reverse,expected):
     if peer[1]==expected[1]:raise ValueError('TCP peer identity overlaps accepted socket')
     return peer,own_duplicate or peer_duplicate
 
-def tcp_peer_uid(connection):
+def procfs_peer_uid(connection):
     """Correlate a live accepted socket with the reverse local TCP tuple.
 
     Pin the original accepted inode; require two fresh, unambiguous reads
@@ -1184,6 +1184,93 @@ def tcp_peer_uid(connection):
         # Only a fully validated duplicate snapshot permits retry. No
         # duplicated snapshot contributes to a successful two-read proof.
     raise ValueError('Persistent duplicate TCP socket records')
+
+# Linux UAPI: NETLINK_SOCK_DIAG, SOCK_DIAG_BY_FAMILY, inet_diag_req_v2
+# and inet_diag_msg. Use a fresh unicast netlink socket per exact query;
+# no dump, wildcard endpoint, retries, or request-time fallback.
+DIAG_NO_COOKIE=b'\xff'*8
+DIAG_SO_COOKIE=getattr(socket,'SO_COOKIE',57)
+DIAG_MAX_REPLY=65536
+
+def diag_socket_cookie(connection):
+    # SO_COOKIE is a native u64; inet_diag_sockid contains low/high u32.
+    raw=connection.getsockopt(socket.SOL_SOCKET,DIAG_SO_COOKIE,8)
+    if len(raw)!=8:raise ValueError('Invalid socket cookie size')
+    value=struct.unpack('=Q',raw)[0]
+    cookie=struct.pack('=II',value&0xffffffff,value>>32)
+    if cookie==DIAG_NO_COOKIE:raise ValueError('Unverifiable socket cookie')
+    return cookie
+
+def diag_endpoints(local,remote):
+    if local[0]!='127.0.0.1' or remote[0]!='127.0.0.1' or not 0<local[1]<=65535 or not 0<remote[1]<=65535:
+        raise ValueError('Not a local IPv4 connection')
+    return (struct.pack('!HH',local[1],remote[1])+socket.inet_aton(local[0])+bytes(12)
+            +socket.inet_aton(remote[0])+bytes(12))
+
+def diag_reply(data,flags,sender,pid,endpoints,cookie):
+    if sender!=(0,0) or flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC) or len(data)<16:
+        raise ValueError('Invalid socket diagnostic transport')
+    length,kind,header_flags,seq,dest=struct.unpack_from('=IHHII',data)
+    if length<16 or len(data)!=((length+3)&~3) or seq!=1 or dest not in (0,pid) or header_flags!=0:
+        raise ValueError('Invalid socket diagnostic header')
+    msg=data[16:length]
+    # NLMSG_ERROR, NLMSG_DONE, multipart and unexpected types are failures.
+    if kind!=20 or len(msg)<72 or msg[:2]!=bytes((socket.AF_INET,1)) or msg[4:40]!=endpoints:
+        raise ValueError('Unverifiable socket diagnostic identity')
+    if msg[40:44]!=bytes(4):
+        raise ValueError('Unexpected bound socket interface')
+    returned=msg[44:52]
+    uid,inode=struct.unpack_from('=II',msg,64)
+    if not inode or returned==DIAG_NO_COOKIE or (cookie!=DIAG_NO_COOKIE and returned!=cookie):
+        raise ValueError('Unverifiable socket diagnostic inode or cookie')
+    # Ignore optional attributes only after checking their complete framing.
+    offset=72
+    while offset<len(msg):
+        if len(msg)-offset<4:raise ValueError('Truncated socket diagnostic attribute')
+        size,_=struct.unpack_from('=HH',msg,offset)
+        if size<4 or offset+((size+3)&~3)>len(msg):
+            raise ValueError('Invalid socket diagnostic attribute')
+        offset+=(size+3)&~3
+    return uid,inode,returned
+
+def inet_diag_query(local,remote,cookie=DIAG_NO_COOKIE):
+    endpoints=diag_endpoints(local,remote)
+    if len(cookie)!=8:raise ValueError('Invalid socket diagnostic cookie')
+    req=struct.pack('=BBBBI',socket.AF_INET,socket.IPPROTO_TCP,0,0,1<<1)+endpoints+bytes(4)+cookie
+    with socket.socket(socket.AF_NETLINK,socket.SOCK_RAW,4) as nl:
+        nl.bind((0,0))
+        nl.settimeout(2)
+        pid=nl.getsockname()[0]
+        packet=struct.pack('=IHHII',16+len(req),20,1,1,pid)+req
+        if nl.sendto(packet,(0,0))!=len(packet):raise ValueError('Short socket diagnostic request')
+        data,ancillary,flags,sender=nl.recvmsg(DIAG_MAX_REPLY)
+        if ancillary:raise ValueError('Unexpected socket diagnostic ancillary data')
+        return diag_reply(data,flags,sender,pid,endpoints,cookie)
+
+def tcp_peer_uid(connection):
+    """Experimental exact INET_DIAG proof; original accepted FD is pinned."""
+    if connection.family!=socket.AF_INET:raise ValueError('Not a local IPv4 connection')
+    owner=os.geteuid()
+    inode=os.fstat(connection.fileno()).st_ino
+    cookie=diag_socket_cookie(connection)
+    expected=owner,inode,cookie
+    def check_descriptor():
+        established_socket(connection,inode)
+        if diag_socket_cookie(connection)!=cookie:raise ValueError('Accepted socket cookie changed')
+    check_descriptor()
+    local=connection.getsockname()
+    remote=connection.getpeername()
+    if inet_diag_query(local,remote,cookie)!=expected:
+        raise ValueError('Accepted socket identity mismatch')
+    peer=inet_diag_query(remote,local)
+    if peer[0]!=owner or peer[1]==inode or peer[2]==cookie:
+        raise ValueError('Foreign or overlapping TCP peer')
+    if inet_diag_query(remote,local,peer[2])!=peer:
+        raise ValueError('TCP peer identity changed')
+    if inet_diag_query(local,remote,cookie)!=expected:
+        raise ValueError('Accepted socket identity changed')
+    check_descriptor()
+    return owner
 
 def trusted_peer(connection):
     try:

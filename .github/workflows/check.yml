@@ -98,3 +98,22 @@ jobs:
             trap "kill $wm 2>/dev/null || true" EXIT
             python3 tests/desktop_gui_smoke.py --pdfjs-dir "$RUNNER_TEMP/pdfjs-official"
           '
+
+  inet-diag-compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Record actual Linux kernel
+        run: uname -r
+      - name: Real nonprivileged ownership and protocol checks
+        run: python3 -m unittest discover -s tests -p test_local_peer.py -v
+      - name: Mandatory cross-UID and socket lifecycle checks
+        run: sudo env LIBRA_REQUIRE_REAL_PEER_UID=1 "$(command -v python3)" -m unittest discover -s tests -p test_local_peer.py -v

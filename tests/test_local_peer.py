@@ -13,6 +13,7 @@ from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'app'))
@@ -44,6 +45,36 @@ class LocalPeerTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as denied:
                 opener.open(self.origin+'/health',timeout=5)
             self.assertEqual(denied.exception.code,403)
+
+    def test_invalid_host_never_reaches_peer_check(self):
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        request=urllib.request.Request(self.origin+'/health',headers={'Host':'localhost'})
+        with patch.object(server,'tcp_peer_uid') as peer:
+            with self.assertRaises(urllib.error.HTTPError) as denied:
+                opener.open(request,timeout=5)
+            self.assertEqual(denied.exception.code,403)
+            peer.assert_not_called()
+
+    def test_concurrent_same_uid_health(self):
+        # Keep the application handler and ownership checks intact. Raise
+        # only the disposable listener's accept queue to isolate guard behavior.
+        class StressHTTP(ThreadingHTTPServer):
+            request_queue_size=128
+        with StressHTTP(('127.0.0.1',0),server.Handler) as http:
+            port=http.server_address[1]
+            thread=threading.Thread(target=http.serve_forever,daemon=True)
+            with patch.object(server,'config',return_value={'port':port,'instance':'concurrency-fixture'}):
+                thread.start()
+                try:
+                    def request(_):
+                        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                        with opener.open(f'http://127.0.0.1:{port}/health',timeout=15) as result:
+                            return result.status,json.load(result)['instance']
+                    with ThreadPoolExecutor(max_workers=24) as pool:
+                        results=list(pool.map(request,range(300)))
+                    self.assertEqual(results,[(200,'concurrency-fixture')]*300)
+                finally:
+                    http.shutdown();thread.join(timeout=5)
 
     def test_new_post_routes_require_origin_and_token(self):
         opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -79,6 +110,7 @@ print('Real foreign UID rejected on all eleven routes')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertIn('Real foreign UID rejected',result.stdout)
 
+@patch.object(server,'tcp_peer_uid',new=server.procfs_peer_uid)
 class SocketLifecycleTests(unittest.TestCase):
     def listener(self,stack):
         sock=stack.enter_context(socket.socket())
@@ -307,6 +339,125 @@ for _ in range(10):
                     self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             finally:
                 proc.terminate();proc.wait(timeout=10)
+
+class InetDiagTests(unittest.TestCase):
+    def pair(self,stack):
+        listener=stack.enter_context(socket.socket())
+        listener.bind(('127.0.0.1',0));listener.listen()
+        listener.settimeout(5)
+        client=stack.enter_context(socket.socket())
+        client.connect(listener.getsockname())
+        accepted=stack.enter_context(listener.accept()[0])
+        return listener,client,accepted
+
+    def test_exact_kernel_identity_and_half_close(self):
+        with contextlib.ExitStack() as stack:
+            _,client,accepted=self.pair(stack)
+            for sock in (client,accepted):
+                expected=(os.geteuid(),os.fstat(sock.fileno()).st_ino,server.diag_socket_cookie(sock))
+                self.assertEqual(server.inet_diag_query(sock.getsockname(),sock.getpeername(),expected[2]),expected)
+            self.assertTrue(server.trusted_peer(accepted))
+            client.shutdown(socket.SHUT_WR)
+            accepted.settimeout(5)
+            self.assertEqual(accepted.recv(1),b'')
+            self.assertFalse(server.trusted_peer(accepted))
+
+    def test_real_tuple_reuse_at_every_query_boundary(self):
+        for boundary in (1,2,3,4):
+            with self.subTest(boundary=boundary),contextlib.ExitStack() as stack:
+                listener,client,old=self.pair(stack)
+                address=client.getsockname()
+                original=server.inet_diag_query
+                count=0;replacement=None
+                def swap(*args):
+                    nonlocal count,replacement
+                    count+=1
+                    if count==boundary:
+                        client.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
+                        client.close()
+                        deadline=time.monotonic()+3
+                        while old.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,1)==b'\x01' and time.monotonic()<deadline:
+                            time.sleep(.005)
+                        self.assertNotEqual(old.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,1),b'\x01')
+                        new=stack.enter_context(socket.socket())
+                        new.bind(address);new.connect(listener.getsockname())
+                        replacement=stack.enter_context(listener.accept()[0])
+                        self.assertEqual(replacement.getpeername(),address)
+                        self.assertNotEqual(server.diag_socket_cookie(old),server.diag_socket_cookie(replacement))
+                    return original(*args)
+                with patch.object(server,'inet_diag_query',side_effect=swap):
+                    self.assertFalse(server.trusted_peer(old))
+                self.assertIsNotNone(replacement)
+                self.assertTrue(server.trusted_peer(replacement))
+
+    def test_failed_or_changed_evidence_never_falls_back(self):
+        with contextlib.ExitStack() as stack:
+            _,client,accepted=self.pair(stack)
+            own=(os.geteuid(),os.fstat(accepted.fileno()).st_ino,server.diag_socket_cookie(accepted))
+            peer=(os.geteuid(),os.fstat(client.fileno()).st_ino,server.diag_socket_cookie(client))
+            good=[own,peer,peer,own]
+            for i in range(4):
+                record=good[i]
+                for bad in (OSError('unavailable'),ValueError('bad reply'),
+                            (record[0]+1,record[1],record[2]),
+                            (record[0],record[1]+1,record[2]),
+                            (record[0],record[1],b'12345678')):
+                    # The first peer observation has no prior inode/cookie
+                    # to compare; the following exact read must reject changes.
+                    seq=good.copy();seq[i]=bad
+                    with self.subTest(index=i,kind=type(bad).__name__),patch.object(server,'inet_diag_query',side_effect=seq),patch.object(server,'procfs_peer_uid') as fallback:
+                        self.assertFalse(server.trusted_peer(accepted))
+                        fallback.assert_not_called()
+            for bad in ((peer[0],own[1],peer[2]),(peer[0],peer[1],own[2])):
+                with patch.object(server,'inet_diag_query',side_effect=[own,bad,peer,own]):
+                    self.assertFalse(server.trusted_peer(accepted))
+
+    def test_reply_framing_and_identity_fail_closed(self):
+        ep=server.diag_endpoints(('127.0.0.1',12345),('127.0.0.1',23456))
+        cookie=b'12345678'
+        msg=bytes((2,1,0,0))+ep+bytes(4)+cookie+bytes(12)+struct.pack('=II',1001,123)
+        def packet(payload=msg,kind=20,fl=0,seq=1,dest=1234):
+            return struct.pack('=IHHII',16+len(payload),kind,fl,seq,dest)+payload
+        good=packet()
+        def parse(data=good,flags=0,sender=(0,0),wanted=cookie):
+            return server.diag_reply(data,flags,sender,1234,ep,wanted)
+        self.assertEqual(parse(),(1001,123,cookie))
+        self.assertEqual(parse(packet(msg+struct.pack('=HHI',8,99,0))),(1001,123,cookie))
+        malformed=[good[:10],good[:-1],good+good,packet(kind=2),packet(kind=3),
+                   packet(fl=2),packet(seq=2),packet(dest=99),
+                   packet(bytes((10,1))+msg[2:]),packet(bytes((2,8))+msg[2:]),
+                   packet(msg[:4]+bytes(36)+msg[40:]),
+                   packet(msg[:40]+struct.pack('=I',1)+msg[44:]),
+                   packet(msg[:44]+b'87654321'+msg[52:]),
+                   packet(msg[:44]+server.DIAG_NO_COOKIE+msg[52:]),
+                   packet(msg[:68]+bytes(4)),packet(msg+bytes(4)),
+                   packet(msg+struct.pack('=HH',8,1))]
+        for i,bad in enumerate(malformed):
+            with self.subTest(case=i),self.assertRaises(ValueError):parse(bad)
+        for flags,sender in ((socket.MSG_TRUNC,(0,0)),(socket.MSG_CTRUNC,(0,0)),(0,(99,0))):
+            with self.assertRaises(ValueError):parse(flags=flags,sender=sender)
+
+    def test_cookie_width_and_sentinel(self):
+        class FakeSocket:
+            def __init__(self,value):self.value=value
+            def getsockopt(self,*args):return self.value
+        for raw in (b'',bytes(7),bytes(9),bytes([255])*8):
+            with self.assertRaises(ValueError):server.diag_socket_cookie(FakeSocket(raw))
+        self.assertEqual(server.diag_socket_cookie(FakeSocket(struct.pack('=Q',0x1234567887654321))),
+                         struct.pack('=II',0x87654321,0x12345678))
+
+    def test_uid_guard_no_netlink_when_ambiguous(self):
+        overflow=int(Path('/proc/sys/kernel/overflowuid').read_text())
+        with patch.object(server.os,'getuid',return_value=overflow),patch.object(server.os,'geteuid',return_value=overflow),patch.object(server,'inet_diag_query') as query:
+            self.assertFalse(server.trusted_peer(None))
+            query.assert_not_called()
+        with patch.object(server.os,'getuid',return_value=1001),patch.object(server.os,'geteuid',return_value=1002),patch.object(server,'inet_diag_query') as query:
+            self.assertFalse(server.trusted_peer(None))
+            query.assert_not_called()
+
+    def test_ipv6_outside_policy(self):
+        with socket.socket(socket.AF_INET6) as sock:
+            self.assertFalse(server.trusted_peer(sock))
 
 class ArchivePolicyTests(unittest.TestCase):
     def test_known_versions_only(self):
