@@ -908,6 +908,28 @@ http.serve_forever()`],{env:{...env,XDG_STATE_HOME:path.join(tmp,'empty-state'),
  await expect("data.some(r=>r.path==='Books/new.fb2') && mode==='all'","graphical catalog refresh indexes newly added source file");
  await evaluate("$('q').value='new';$('q').dispatchEvent(new Event('input',{bubbles:true}))");
  await expect("document.querySelector('#items .name')?.textContent==='new'","newly indexed book accessible through catalog search");
+ // Isolated real five-book catalog; test replacement while prepareExit is delayed.
+ for(let i=1;i<=4;i++)await fs.writeFile(path.join(emptyRoot,'Books','replace-'+i+'.fb2'),'<FictionBook><body><section><p>Replacement fixture '+i+'</p></section></body></FictionBook>');
+ await evaluate("$('catalogRefresh').click()");
+ await expect("data.filter(r=>r.path.startsWith('Books/')).length===5","five replacement fixtures indexed");
+ await evaluate("location.href='/ebook?path='+encodeURIComponent('Books/new.fb2')");
+ await expect("opened.size===1 && activeRecord()?.frame.contentDocument?.querySelector('#text p')","replacement workspace ready");
+ for(let i=1;i<=3;i++){
+  await click('workspaceAdd');
+  await evaluate("document.querySelector('#workspaceResults [data-path=\"Books/replace-"+i+".fb2\"]').click()");
+ }
+ await expect("opened.size===4 && [...opened.values()].every(r=>typeof r.frame.contentWindow.libraReaderPrepareExit==='function')","four real tabs ready");
+ await click('workspaceAdd');
+ await evaluate("document.querySelector('#workspaceResults [data-path=\"Books/replace-4.fb2\"]').click()");
+ await expect("!$('workspaceReplace').hidden && $('workspaceReplace').querySelectorAll('button').length===5","replacement choices offered");
+ await evaluate("(()=>{const r=opened.values().next().value;r.frame.contentWindow.libraReaderPrepareExit=()=>new Promise(resolve=>window.releaseReplacement=resolve);$('workspaceReplace').querySelector('button').click()})()");
+ await expect("replacementBusy && busy && picker.open && $('workspacePickerClose').disabled && query.disabled && [...picker.querySelectorAll('button')].every(b=>b.disabled) && typeof releaseReplacement==='function'","replacement locks picker throughout delayed save");
+ await evaluate("(()=>{const e=new Event('cancel',{cancelable:true});picker.dispatchEvent(e);if(!e.defaultPrevented)throw Error('Escape could cancel in-flight replacement');$('workspacePickerClose').click();query.dispatchEvent(new Event('input',{bubbles:true}));if(!picker.open||$('workspaceReplace').hidden||opened.size!==4)throw Error('replacement choice changed during save');releaseReplacement(false)})()");
+ await expect("!replacementBusy && !busy && picker.open && opened.size===4 && !opened.has('Books/replace-4.fb2') && !$('workspacePickerClose').disabled && !query.disabled","failed save unlocks picker without replacing book");
+ await evaluate("$('workspaceReplace').querySelector('button').click()");
+ await expect("replacementBusy && typeof releaseReplacement==='function'","replacement retry pending");
+ await evaluate("releaseReplacement(true)");
+ await expect("!replacementBusy && !picker.open && opened.size===4 && opened.has('Books/replace-4.fb2') && !opened.has('Books/new.fb2')","successful replacement opens only selected book");
  assert.deepEqual(errors,[],'no uncaught browser errors');
  console.log('Chromium: animated sidebar, centered dashboard, mobile overlay, FB2 reading, typography, bookmarks, annotations, reopening and exact quote navigation, PDF zoom/annotation fixture, centered controls, reader navigation, popup sides, metadata, collections, full-text search and global notebook passed.');
 }catch(e){for(const p of children)console.error(p.log());throw e}

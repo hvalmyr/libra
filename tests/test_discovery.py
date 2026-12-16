@@ -190,6 +190,37 @@ with server.connect() as c:
 try:server.reader_plan({**request,'title':'Different retry'})
 except server.Conflict:pass
 else:raise AssertionError('changed request accepted after deletion')
+# Concurrent same-key submissions acknowledge one commit; independent keys append.
+from concurrent.futures import ThreadPoolExecutor
+q={**request,'requestId':'d'*32}
+with ThreadPoolExecutor(max_workers=2) as pool:
+    assert list(pool.map(server.reader_plan,[q,q]))==[{'ok':True,'plan':'Reading'}]*2
+with server.connect() as c:
+    _,_,st=server.load(c)
+    assert len(st['preferences']['plans'])==1 and len(st['preferences']['plans'][0]['tasks'])==1
+    assert st['revision']==rev+3
+    target=st['preferences']['plans'][0]['id'];base_rev=st['revision']
+with ThreadPoolExecutor(max_workers=2) as pool:
+    results=list(pool.map(server.reader_plan,[{**request,'requestId':key*32,'planId':target,'planTitle':''} for key in ('e','f')]))
+    assert results==[{'ok':True,'plan':'Reading'}]*2
+with server.connect() as c:
+    _,_,st=server.load(c)
+    assert len(st['preferences']['plans'][0]['tasks'])==3 and st['revision']==base_rev+2
+    assert c.execute("SELECT count(*) FROM settings WHERE key LIKE 'reader-plan-request:%'").fetchone()[0]==4
+    before=st
+# A failed receipt insert must roll back both the task and revision.
+with server.connect() as c:
+    c.execute("CREATE TRIGGER reject_test_receipt BEFORE INSERT ON settings WHEN NEW.key='reader-plan-request:"+'1'*32+"' BEGIN SELECT RAISE(ABORT,'test receipt failure'); END")
+try:
+    try:server.reader_plan({**request,'requestId':'1'*32,'planId':target,'planTitle':''})
+    except server.sqlite3.IntegrityError:pass
+    else:raise AssertionError('receipt failure did not abort append')
+    with server.connect() as c:assert server.load(c)[2]==before
+finally:
+    with server.connect() as c:c.execute('DROP TRIGGER reject_test_receipt')
+try:server.reader_plan({**request,'requestId':'2'*32,'signature':'stale'})
+except (ValueError,server.Conflict):pass
+else:raise AssertionError('new request with stale signature accepted')
 assert (root/'Books/moved.fb2').read_text()==source
 assert server.cover_for(ident) is None
 (root/'Books/moved.fb2').write_text(source.replace('Linear algebra','Geometry'))
