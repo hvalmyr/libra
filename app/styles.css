@@ -394,3 +394,5 @@ dialog .feature-toolbar button,dialog .settingsbuttons button,dialog .themecontr
 
 .dashboard-continue{align-self:start;margin-bottom:8px}.inline-edit:hover{border-color:var(--line)}
 @media(pointer:coarse){.actions .iconbtn,.folder-actions .iconbtn,.global-color-filter .global-color-dot{min-width:36px;min-height:36px}.actions{flex-wrap:wrap}}
+
+.active-filters{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0 12px}.active-filters .filter-chip{border-radius:16px;max-width:100%;overflow-wrap:anywhere;padding:5px 9px;color:var(--text);background:var(--active);font-size:12px}.notebook-export{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:6px 0}.notebook-export summary{cursor:pointer;color:var(--muted);font-size:13px}.notebook-export[open] summary{margin-bottom:10px}.global-notebook:not(.notebook-selecting) .global-note-header>input[type=checkbox]{display:none}

@@ -538,9 +538,10 @@ function renderCollections(out){
  prev.onclick=()=>{if(page>0){page--;drawPage();if(prev.disabled)next.focus({preventScroll:true})}};next.onclick=()=>{if((page+1)*catalogPageSize<rows.length){page++;drawPage();if(next.disabled)prev.focus({preventScroll:true})}};
  pager.append(position,prev,next);pager.hidden=rows.length<=catalogPageSize;out.append(pager,list);drawPage();
 }
+const notebookUiKey='libra-notebook-ui-v1';
 async function renderGlobalNotebook(out,current){
  $('heading').textContent='Блокнот';$('summary').textContent='Цитаты, заметки и закладки всех книг';
- const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';const exportBtn=control('Экспорт Markdown'),jsonBtn=control('JSON'),bookFilter=selectField('Книга',[['','Все книги']],'');exportBtn.disabled=jsonBtn.disabled=true;const scope=selectField('Объём экспорта',[['filtered','По фильтрам'],['selected','Выбранные записи'],['all','Весь блокнот']],'filtered');toolbar.append(q,filter,bookFilter,scope,exportBtn,jsonBtn);
+ let stored={};try{stored=JSON.parse(sessionStorage.getItem(notebookUiKey)||'{}')||{}}catch{}const q=textInput('Поиск по блокноту',typeof stored.query==='string'?stored.query.slice(0,300):'',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';const exportBtn=control('Экспорт Markdown'),jsonBtn=control('JSON'),bookFilter=selectField('Книга',[['','Все книги']],'');exportBtn.disabled=jsonBtn.disabled=true;const scope=selectField('Объём экспорта',[['filtered','По фильтрам'],['selected','Выбранные записи'],['all','Весь блокнот']],'filtered');toolbar.append(q,filter,bookFilter);const exportDetails=el('details','notebook-export'),exportSummary=el('summary','','Экспорт и выбор записей'),exportTools=el('div','feature-toolbar');exportTools.append(scope,exportBtn,jsonBtn);exportDetails.append(exportSummary,exportTools);
  function downloadNotebook(data,format){
  const safe=v=>String(v??'').replace(/[\\`*_{}\[\]<>#!|]/g,c=>'\\'+c);
  let body;if(format==='json')body=JSON.stringify({version:1,exportedAt:new Date().toISOString(),entries:data},null,2);
@@ -552,15 +553,15 @@ async function renderGlobalNotebook(out,current){
  }
  const url=URL.createObjectURL(new Blob([body],{type:format==='json'?'application/json':'text/markdown;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='libra-notebook.'+(format==='json'?'json':'md');document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- const tabs=el('div','feature-filters'),list=el('div','global-notebook'),feedback=errorLine();out.append(toolbar,tabs,feedback,list);feedback.textContent='Загрузка…';
+ const tabs=el('div','feature-filters'),list=el('div','global-notebook'),feedback=errorLine();out.append(toolbar,tabs,exportDetails,feedback,list);feedback.textContent='Загрузка…';
  const colors={yellow:'#FFD675',coral:'#FF8676',blue:'#86E1FF',mint:'#75F1DA',gray:'#D3D3D3'};
  const labels={yellow:'Жёлтый',coral:'Коралловый',blue:'Голубой',mint:'Мятный',gray:'Серый'};for(const [k,v] of [['','Все'],...Object.entries(labels)]){const b=control(k?'':v,k?'global-color-dot':'global-color-all');b.dataset.color=k;b.title=v;b.setAttribute('aria-label',v);if(k)b.style.setProperty('--swatch',colors[k]);filter.append(b)}
  try{
  const {entries}=await api('/api/notebook',{});if(!current())return;feedback.textContent='';
  const books=new Map();for(const a of entries)books.set(a.path,a.title);for(const [path,title] of [...books].sort((a,b)=>a[1].localeCompare(b[1],'ru'))){const o=el('option','',title);o.value=path;bookFilter.append(o)}
  const selected=new Set(),key=a=>JSON.stringify([a.path,a.kind==='mark'?'mark':a.id,a.kind==='mark'?a.unit:null,a.kind==='mark'?a.offset:null]);
- let tab='all',limit=50,editing=false;const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];
- const selectionBar=el('div','feature-toolbar'),selectPage=control('Выбрать показанные'),clearSelection=control('Снять выбор'),count=el('span','meta');count.setAttribute('role','status');selectionBar.append(selectPage,clearSelection,count);list.before(selectionBar);
+ let tab=['all','quote','note','mark'].includes(stored.tab)?stored.tab:'all',limit=50,editing=false;const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];if(tab!=='mark'&&Object.hasOwn(colors,stored.color))selectedColor=stored.color;if(books.has(stored.book))bookFilter.value=stored.book;
+ const selectionBar=el('div','feature-toolbar'),selectPage=control('Выбрать показанные'),clearSelection=control('Снять выбор'),count=el('span','meta');count.setAttribute('role','status');selectionBar.append(selectPage,clearSelection,count);exportDetails.append(selectionBar);exportDetails.addEventListener('toggle',()=>list.classList.toggle('notebook-selecting',exportDetails.open));
  const more=control('Показать ещё','textbutton accent');list.after(more);
  function matching(){const tokens=normalize(q.value.trim()).split(/\s+/).filter(Boolean);return entries.filter(a=>(tab==='all'||tab===a.kind)&&(!selectedColor||a.color===selectedColor)&&(!bookFilter.value||bookFilter.value===a.path)&&tokens.every(t=>normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(t)))}
  function exported(){return scope.value==='all'?entries:scope.value==='selected'?entries.filter(a=>selected.has(key(a))):matching()}
@@ -582,7 +583,7 @@ async function renderGlobalNotebook(out,current){
   };dialog.showModal();input.focus();updateCount()
  }
  function draw(){
-  if(!current())return;const focused=document.activeElement,focusTab=focused?.dataset.noteTab;
+  if(!current())return;try{sessionStorage.setItem(notebookUiKey,JSON.stringify({query:q.value.slice(0,300),tab,color:selectedColor,book:bookFilter.value}))}catch{}const focused=document.activeElement,focusTab=focused?.dataset.noteTab;
   filter.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor));b.disabled=tab==='mark'});
   tabs.replaceChildren();list.replaceChildren();for(const [k,label] of keys){const b=control(label+' · '+entries.filter(a=>k==='all'||a.kind===k).length);b.dataset.noteTab=k;b.setAttribute('aria-pressed',String(tab===k));b.onclick=()=>{tab=k;limit=50;if(k==='mark')selectedColor='';draw()};tabs.append(b)}
   const rows=matching();for(const a of rows.slice(0,limit)){

@@ -191,15 +191,20 @@ async function leave(destination='/'){
   location.href=destination
  }finally{busy=false;draw()}
 }
+function offerReplacement(path){
+ const host=$('workspaceReplace');host.replaceChildren();host.hidden=false;host.append(el('p','Чтобы открыть новую книгу, выбери вкладку для замены. Позиция чтения будет сохранена.','meta'));
+ for(const record of opened.values()){if(pickMode==='split'&&record.path===primary)continue;const b=button('Заменить: '+record.title,async()=>{if(busy)return;const mode=pickMode;await closeTab(record.path);if(opened.has(record.path)){ $('workspacePickerFeedback').textContent='Не удалось закрыть книгу. Заверши сохранение и повтори.';return}if(open(path,mode)){host.hidden=true;picker.close()}},'workspace-book');host.append(b)}
+ host.append(button('Отмена',()=>{host.hidden=true;host.replaceChildren();$('workspacePickerFeedback').textContent='';query.focus()},'workspace-book'));host.querySelector('button')?.focus({preventScroll:true});
+}
 function drawPicker(){
  results.replaceChildren();const words=query.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
  const matches=[...books.values()].filter(b=>pickMode!=='split'||b.path!==primary).filter(b=>{const haystack=(b.title+' '+b.author+' '+b.path).toLocaleLowerCase();return words.every(w=>haystack.includes(w))}),found=matches.slice(0,pickerLimit);
- for(const b of found){const n=button('',()=>{if(open(b.path,pickMode))picker.close()},'workspace-book');n.dataset.path=b.path;n.append(el('strong',b.title),el('small',b.author||b.path));results.append(n)}
+ for(const b of found){const n=button('',()=>{if(!opened.has(b.path)&&opened.size>=maxTabs){offerReplacement(b.path);return}if(open(b.path,pickMode))picker.close()},'workspace-book');n.dataset.path=b.path;n.append(el('strong',b.title),el('small',b.author||b.path));results.append(n)}
  if(!found.length)results.append(el('p','Ничего не найдено.','empty'));else if(matches.length>found.length){results.append(el('p','Показано '+found.length+' из '+matches.length+' книг.','meta'),button('Показать ещё',()=>{const first=pickerLimit;pickerLimit+=80;drawPicker();results.querySelectorAll('.workspace-book')[first]?.focus({preventScroll:true})},'workspace-book'))}
 }
-function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;pickerLimit=80;$('workspacePickerFeedback').textContent='';$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
+function choose(mode){if(busy)return;menuOpen=true;syncMenu();pickMode=mode;pickerLimit=80;$('workspacePickerFeedback').textContent='';$('workspaceReplace').hidden=true;$('workspaceReplace').replaceChildren();$('workspacePickerTitle').textContent=mode==='split'?'Вторая книга':'Открыть книгу';query.value='';drawPicker();picker.showModal();query.focus()}
 $('workspaceAdd').onclick=()=>choose('open');$('workspaceSplit').onclick=()=>{if(secondary){secondary=null;active=primary;draw()}else choose('split')};
-$('workspaceLibrary').onclick=()=>leave();$('workspacePickerClose').onclick=()=>picker.close();query.oninput=()=>{pickerLimit=80;drawPicker()};
+$('workspaceLibrary').onclick=()=>leave();$('workspacePickerClose').onclick=()=>picker.close();query.oninput=()=>{pickerLimit=80;$('workspaceReplace').hidden=true;$('workspaceReplace').replaceChildren();drawPicker()};
 tabs.addEventListener('keydown',event=>{const tab=event.target.closest('[role=tab]');if(!tab||busy||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;const paths=[...opened.keys()],i=[...tabs.querySelectorAll('[role=tab]')].indexOf(tab);if(i<0)return;let next;if(event.key==='ArrowRight')next=(i+1)%paths.length;else if(event.key==='ArrowLeft')next=(i+paths.length-1)%paths.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=paths.length-1;else if(event.key==='Delete'){event.preventDefault();closeTab(paths[i]);return}else return;event.preventDefault();selectTab(paths[next]);tabs.querySelector('[aria-selected=true]')?.focus({preventScroll:true})});
 document.addEventListener('keydown',event=>{if(event.defaultPrevented)return;if(event.key==='Escape'&&menuOpen&&!picker.open&&!busy){event.preventDefault();menuOpen=false;syncMenu();activeRecord()?.frame.contentDocument?.getElementById('stage')?.focus({preventScroll:true})}});
 async function ensureBook(path){
