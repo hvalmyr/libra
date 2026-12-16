@@ -95,6 +95,13 @@ def refresh():
         recovery.assert_idle(STATE)
         return _refresh()
 
+def refresh_catalog(obj):
+    # Reuse the locked local refresh operation; no user-supplied paths or commands.
+    if obj != {}:
+        raise ValueError('Недопустимые параметры обновления каталога')
+    refresh()
+    return {'ok':True}
+
 def assign_unmatched(prior,prepared,currentpaths,used):
     """Match moved items only when the old and new identity groups are unique."""
     def key(legacy,digest):
@@ -346,6 +353,115 @@ def card_update(obj):
         c.execute("UPDATE settings SET value=? WHERE key='revision'",(str(rev+1),))
     return {'status':status,'detail':detail,'previousRevision':rev,'revision':rev+1}
 class Conflict(Exception): pass
+
+def pdf_plan_page_count(p):
+    """Use the actual PDF, never an unverified rename-plan page count."""
+    tool=shutil.which('pdfinfo')
+    if not tool:raise ValueError('Установи Poppler (pdfinfo), чтобы проверить число страниц PDF.')
+    # Bounded time and output; do not capture arbitrary PDF metadata in memory.
+    import selectors
+    proc=subprocess.Popen([tool,str(p)],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'})
+    data=bytearray();deadline=time.monotonic()+15
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(proc.stdout,selectors.EVENT_READ)
+            while True:
+                left=deadline-time.monotonic()
+                if left<=0 or not sel.select(left):raise ValueError('Не удалось определить число страниц PDF.')
+                chunk=os.read(proc.stdout.fileno(),8192)
+                if not chunk:break
+                data.extend(chunk)
+                if len(data)>65536:raise ValueError('Не удалось определить число страниц PDF.')
+        if proc.wait(timeout=max(.01,deadline-time.monotonic()))!=0:raise ValueError('Не удалось определить число страниц PDF.')
+        matches=re.findall(rb'^Pages:[ \t]+([0-9]{1,9})[ \t]*\r?$',bytes(data),re.M)
+        if len(matches)!=1 or int(matches[0])<1:raise ValueError('Не удалось определить число страниц PDF.')
+        return int(matches[0])
+    except subprocess.TimeoutExpired as exc:raise ValueError('Не удалось определить число страниц PDF.') from exc
+    finally:
+        if proc.poll() is None:proc.kill()
+        proc.wait();proc.stdout.close()
+
+def reader_plan_receipt(c,key,fingerprint):
+    row=c.execute('SELECT value FROM settings WHERE key=?',(key,)).fetchone()
+    if row is None:return None
+    receipt=json.loads(row['value'])
+    if receipt['fingerprint']!=fingerprint:raise Conflict('Запрос уже использован для другого занятия')
+    return {'ok':True,'plan':receipt['plan'],'replayed':True}
+
+def reader_plan(obj):
+    """Append one reading task without replacing another window's preferences."""
+    action=obj.get('action')
+    if action not in ('list','add'):
+        raise ValueError('Недопустимое действие')
+    keys={'action','path','signature'}
+    if action=='add':keys|={'requestId','planId','planTitle','title','due','minutes','unit'}
+    if set(obj)!=keys:raise ValueError('Недопустимые параметры')
+    rel=obj['path']
+    if not isinstance(rel,str) or len(rel)>4096:raise ValueError('Некорректный путь')
+    ebook=ebook_path(Path(rel))
+    if not isinstance(obj['signature'],str) or len(obj['signature'])>160:raise ValueError('Некорректная сигнатура')
+    if action=='add':
+        rid=obj['requestId'];pid=obj['planId'];pt=obj['planTitle'];title=obj['title'];due=obj['due'];minutes=obj['minutes'];unit=obj['unit']
+        if not isinstance(rid,str) or not re.fullmatch(r'[0-9a-f]{32}',rid) or not isinstance(pid,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{0,80}',pid):
+            raise ValueError('Некорректный идентификатор')
+        if not isinstance(pt,str) or len(pt)>200 or (not pid and not pt.strip()) or (pid and pt!=''):
+            raise ValueError('Укажи название нового плана')
+        if not isinstance(title,str) or not title.strip() or len(title)>300 or not isinstance(due,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',due) or type(minutes) is not int or not 1<=minutes<=1440:
+            raise ValueError('Проверь название, дату и длительность')
+        pt=features.clean_text(pt,200);title=features.clean_text(title,300)
+        datetime.date.fromisoformat(due)
+        if type(unit) is not int or not (0 if ebook else 1)<=unit<=100000:
+            raise ValueError('Некорректная позиция чтения')
+        receipt_key='reader-plan-request:'+rid
+        fingerprint=hashlib.sha256(json.dumps(obj,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode('ascii')).hexdigest()
+        # A completed request is independent of the current task, plan and file.
+        # Check before reading the source, then repeat under the write lock.
+        with connect() as c:
+            receipt=reader_plan_receipt(c,receipt_key,fingerprint)
+            if receipt is not None:return receipt
+    p,row=reader_file(rel,ebook=ebook)
+    if not row or obj['signature']!=features.file_signature(p.stat()):
+        raise Conflict('Книга изменилась или отсутствует в каталоге. Обнови каталог.')
+    if action=='add':
+        if ebook:
+            if unit>=len(read_book(p)['chapters']):raise ValueError('Раздел не существует')
+        elif unit>pdf_plan_page_count(p):raise ValueError('Страница не существует')
+        if obj['signature']!=features.file_signature(p.stat()):raise Conflict('Книга изменилась. Обнови каталог.')
+    with connect() as c:
+        if action=='add':
+            c.execute('BEGIN IMMEDIATE')
+            receipt=reader_plan_receipt(c,receipt_key,fingerprint)
+            if receipt is not None:return receipt
+        if not c.execute('SELECT 1 FROM items WHERE id=? AND path=? AND present=1 AND mtime=? AND size=?',(row['id'],rel,row['mtime'],row['size'])).fetchone():
+            raise Conflict('Каталог изменился. Открой книгу заново.')
+        if obj['signature']!=features.file_signature(p.stat()):raise Conflict('Книга изменилась. Обнови каталог.')
+        prefs=json.loads(c.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
+        plans=prefs.get('plans',[])
+        if action=='list':return {'plans':[{'id':q['id'],'title':q['title'],'tasks':len(q['tasks'])} for q in plans],'canCreate':len(plans)<100,'canAdd':sum(len(q['tasks']) for q in plans)<3000}
+        target=pid or 'reader-plan-'+rid
+        task={'id':'reader-task-'+rid,'title':title.strip(),'material':row['id'],'due':due,'done':False,'repeat':'none','until':'','time':'','minutes':minutes,'unit':unit,'lesson':'','completedDates':[]}
+        for q in plans:
+            for existing in q['tasks']:
+                if existing['id']==task['id']:
+                    # A pre-Revision-2 or imported task has no trustworthy receipt.
+                    # Fail closed rather than mint one from mutable task fields.
+                    raise Conflict('Идентификатор занятия уже существует без записи запроса')
+        plan=next((q for q in plans if q['id']==target),None)
+        if not pid:
+            if plan is not None:raise Conflict('План уже существует')
+            plan={'id':target,'title':pt.strip(),'goal':'','due':'','tasks':[]}
+            plans.append(plan)
+        elif plan is None:raise Conflict('План был удалён. Открой форму заново.')
+        if len(plans)>100 or len(plan['tasks'])>=300 or sum(len(q['tasks']) for q in plans)>=3000:raise ValueError('Достигнут лимит планов или занятий. Освободи место в планировщике.')
+        plan['tasks'].append(task)
+        prefs['plans']=plans
+        items={r['id']:json.loads(r['payload']) for r in c.execute('SELECT id,payload FROM items')}
+        prefs['plans']=clean_preferences(prefs,items)['plans']
+        c.execute("UPDATE settings SET value=? WHERE key='preferences'",(encode(prefs),))
+        c.execute("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
+        c.execute('INSERT INTO settings(key,value) VALUES(?,?)',(receipt_key,encode({'fingerprint':fingerprint,'plan':plan['title']})))
+    return {'ok':True,'plan':plan['title']}
+
 TOKEN=secrets.token_urlsafe(32)
 # Reader routes for Libra 4.1. All documents must be indexed and inside Books/Courses.
 import mimetypes
@@ -480,6 +596,10 @@ def reader_bookmark(obj):
             actual=c.execute('SELECT path,mtime,size FROM items WHERE id=? AND present=1',(key,)).fetchone()
             if not actual or (actual['path'],actual['mtime'],actual['size'])!=(rel,row['mtime'],row['size']): raise ValueError('PDF изменился. Обнови каталог.')
         if action=='remove':
+            if 'expected' in obj:
+                mark=c.execute('SELECT created,label FROM reader_bookmarks WHERE id=? AND page=?',(key,page)).fetchone()
+                note=c.execute('SELECT note,updated FROM bookmark_notes WHERE book=? AND unit=?',(key,page)).fetchone()
+                if not mark or obj['expected']!={'created':mark['created'],'label':mark['label'],'note':dict(note) if note else None}:raise Conflict('Закладка изменилась в другом окне. Обнови блокнот.')
             c.execute('DELETE FROM reader_bookmarks WHERE id=? AND page=?',(key,page))
             c.execute('DELETE FROM bookmark_notes WHERE book=? AND unit=?',(key,page))
         else:
@@ -545,6 +665,9 @@ def ebook_bookmark(obj):
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');confirm_ebook(c,rel,row,key)
         if action=='remove':
+            if 'expected' in obj:
+                mark=c.execute('SELECT created,note,updated FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos)).fetchone()
+                if not mark or obj['expected']!={'created':mark['created'],'note':{'note':mark['note'],'updated':mark['updated']} if mark['note'] else None}:raise Conflict('Закладка изменилась в другом окне. Обнови блокнот.')
             c.execute('DELETE FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos))
         else:
             if c.execute('SELECT count(*) FROM ebook_marks_v2 WHERE id=?',(key,)).fetchone()[0]>=1000 and not c.execute('SELECT 1 FROM ebook_marks_v2 WHERE id=? AND chapter=? AND position=?',(key,chapter,pos)).fetchone():raise ValueError('Максимум 1000 закладок на документ')
@@ -1103,6 +1226,8 @@ class Handler(BaseHTTPRequestHandler):
             obj=json.loads(self.rfile.read(n))
             if not isinstance(obj,dict):raise ValueError('Invalid body')
             if self.path=='/api/data-settings':return self.reply(200,data_settings(obj))
+            if self.path=='/api/catalog-refresh':return self.reply(200,refresh_catalog(obj))
+            if self.path=='/api/reader-plan':return self.reply(200,reader_plan(obj))
             if self.path=='/api/text-index':return self.reply(200,index_one(obj))
             if self.path in ('/api/metadata','/api/metadata-bulk','/api/collections','/api/notebook','/api/text-status','/api/text-search'):
                 with connect() as c:

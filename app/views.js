@@ -25,7 +25,7 @@ function dashSection(out,title,count,build){
  const arrow=el('span','dash-chevron');arrow.append(icon('down'));h.append(arrow,el('h2','',title));if(count!==null)h.append(el('span','meta',String(count)));
  sec.append(h,body);build(body);sec.addEventListener('toggle',()=>{try{localStorage.setItem(key,sec.open?'open':'closed')}catch{}});out.append(sec);return sec
 }
-function dashboardRow(r,active){const a=el('article','dashrow'),d=detail(r),info=el('div','info'),name=btn(r.title,()=>openMaterial(r),'textbutton name');info.append(name,el('div','meta',[r.kind==='Course'?'Курс':'Книга',r.author,d.nextAction].filter(Boolean).join(' · ')));info.append(progressBar(r));if(!active&&d.opened)info.append(el('div','meta',new Date(d.opened).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));a.append(makeCover(r),info,cardActions(r));return clickableCard(a,()=>openMaterial(r))}
+function dashboardRow(r,active){const a=el('article','dashrow'),d=detail(r),info=el('div','info'),name=btn(r.title,()=>openMaterial(r),'textbutton name');a.dataset.materialId=r.id;info.append(name,el('div','meta',[r.kind==='Course'?'Курс':'Книга',r.author,d.nextAction].filter(Boolean).join(' · ')));info.append(progressBar(r));if(!active&&d.opened)info.append(el('div','meta',new Date(d.opened).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));a.append(makeCover(r),info,cardActions(r));return clickableCard(a,()=>openMaterial(r))}
 // Limit initial home sections without losing access to any material.
 function dashboardPreview(host,rows,make,limit=5){
  let shown=0;const more=btn('Показать ещё',()=>append(), 'textbutton accent dashboard-more');
@@ -42,10 +42,10 @@ async function resumeReadingSession(){
 }
 function emptyLibraryGuide(){
  const guide=el('section','empty-library-guide');guide.setAttribute('aria-label','Начало работы с библиотекой');
- guide.append(el('h2','','Добавьте первые материалы'),el('p','','Поместите книги в папку Books, а материалы курсов — в Courses внутри выбранной библиотеки.'),el('p','meta','После добавления файлов обновите каталог командой library --refresh в терминале и откройте Либру снова.'));
- const actions=el('div','feature-toolbar');actions.append(btn('Настройки библиотеки',()=>$('settingsBtn').click(),'primary'),btn('Открыть папки',()=>setMode('folders'),'textbutton'));guide.append(actions);return guide
+ guide.append(el('h2','','Добавь первые материалы'),el('p','','Скопируй книги в папку Books, а материалы курсов — в Courses. Затем нажми «Обновить каталог».'),el('p','meta','При необходимости можно также обновить каталог командой library --refresh.'));
+ const actions=el('div','feature-toolbar'),refresh=btn(catalogRefreshBusy?'Обновляем каталог…':'Обновить каталог',refreshCatalog,'primary');refresh.dataset.catalogRefresh='';refresh.disabled=catalogRefreshBusy;actions.append(btn('Открыть Books в файловом менеджере',()=>openPath('Books')),refresh,btn('Настройки библиотеки',()=>$('settingsBtn').click(),'textbutton'),btn('Открыть папки',()=>setMode('folders'),'textbutton'));guide.append(actions);return guide
 }
-function renderDashboard(){$('heading').textContent='Главная';const books=data.filter(r=>r.kind!=='Course').length;$('summary').textContent=`${books} ${plural(books,['книга','книги','книг'])} · ${data.length-books} ${plural(data.length-books,['курс','курса','курсов'])}`;const out=$('items');out.className='dashboard';out.replaceChildren();if(!data.length)out.append(emptyLibraryGuide());const active=data.filter(r=>status(r)===statuses[1]).sort((a,b)=>(detail(a).targetDate||'9999').localeCompare(detail(b).targetDate||'9999')||(detail(b).opened||0)-(detail(a).opened||0));const activeIds=new Set(active.map(r=>r.id)),planned=data.filter(r=>!activeIds.has(r.id)&&status(r)!==statuses[2]&&(detail(r).nextAction||detail(r).targetDate));const excluded=new Set([...active,...planned].map(r=>r.id));dashSection(out,'Продолжить',active.length,s=>{const saved=savedReadingSession();if(saved.length)s.append(btn('Восстановить вкладки ('+saved.length+')',resumeReadingSession,'primary'));if(!active.length)s.append(el('p','empty','Выбери материал и начни обучение через подробности.'));else dashboardPreview(s,active,r=>dashboardRow(r,true))});const due=scheduleEntries(today(),true).filter(x=>x.deadline?!x.p.tasks.length||planPct(x.p)<100:!occurrenceDone(x.t,x.day));dashSection(out,'На сегодня',due.length,s=>{if(!due.length)s.append(el('p','empty','Нет занятий и просроченных задач.'));else dashboardPreview(s,due,scheduleRow);s.append(btn('Открыть календарь',()=>{plannerView='calendar';calendarDay=today();calendarMonth=calendarDay.slice(0,7);setMode('planner')},'textbutton accent'))});const plans=planList().filter(p=>!p.tasks.length||planPct(p)<100);dashSection(out,'Планы обучения',plans.length,s=>{dashboardPreview(s,plans,planCard);s.append(btn(plans.length?'Все планы':'+ Создать план',()=>plans.length?setMode('planner'):editPlan(null),'textbutton accent'))});if(planned.length)dashSection(out,'Запланировано',planned.length,s=>dashboardPreview(s,planned,r=>dashboardRow(r,false)));const learning=studyStatistics(planList(),prefs.studyMinutes||{},cycleShift(today(),-6),today()).total;dashSection(out,'Обучение · 7 дней',learning.done,s=>{s.append(el('p','meta','Выполнено '+learning.done+' из '+learning.planned+' · фактическое время: '+(learning.loggedDays?studyTime(learning.actual):'нет записей')),btn('Статистика обучения',()=>{plannerView='stats';setMode('planner')},'textbutton accent'))});const favorites=data.filter(fav).sort((a,b)=>a.title.localeCompare(b.title,'ru',{numeric:true}));dashSection(out,'Избранное',favorites.length,s=>{if(!favorites.length)s.append(el('p','empty','Добавь книги или курсы в избранное.'));else dashboardPreview(s,favorites,r=>dashboardRow(r,true))});const recent=data.filter(r=>detail(r).opened&&!excluded.has(r.id)).sort((a,b)=>detail(b).opened-detail(a).opened).slice(0,8);if(recent.length)dashSection(out,'Недавно открытые',recent.length,s=>recent.forEach(r=>s.append(dashboardRow(r,false))))}
+function renderDashboard(){$('heading').textContent='Главная';const books=data.filter(r=>r.kind!=='Course').length;$('summary').textContent=`${books} ${plural(books,['книга','книги','книг'])} · ${data.length-books} ${plural(data.length-books,['курс','курса','курсов'])}`;const out=$('items');out.className='dashboard';out.replaceChildren();if(!data.length)out.append(emptyLibraryGuide());const active=data.filter(r=>status(r)===statuses[1]).sort((a,b)=>(detail(a).targetDate||'9999').localeCompare(detail(b).targetDate||'9999')||(detail(b).opened||0)-(detail(a).opened||0));const activeIds=new Set(active.map(r=>r.id)),planned=data.filter(r=>!activeIds.has(r.id)&&status(r)!==statuses[2]&&(detail(r).nextAction||detail(r).targetDate));const excluded=new Set([...active,...planned].map(r=>r.id));dashSection(out,'Продолжить',active.length,s=>{const saved=savedReadingSession();if(saved.length)s.append(btn('Восстановить вкладки ('+saved.length+')',resumeReadingSession,'primary'));const lead=active.find(r=>r.kind!=='Course')||active[0];if(lead){const hero=el('div','dashboard-hero'),row=dashboardRow(lead,true);hero.append(el('p','meta','Текущий материал'),row,btn(lead.kind==='Course'?'Продолжить обучение':'Продолжить чтение',()=>openMaterial(lead),'primary dashboard-continue'));s.append(hero);dashboardPreview(s,active.filter(r=>r!==lead),r=>dashboardRow(r,true),3)}else if(!saved.length){s.append(el('p','empty','Открой книгу в библиотеке, чтобы начать чтение.'),btn('Открыть библиотеку',()=>setMode('all'),'textbutton accent'))}});const due=scheduleEntries(today(),true).filter(x=>x.deadline?!x.p.tasks.length||planPct(x.p)<100:!occurrenceDone(x.t,x.day));dashSection(out,'На сегодня',due.length,s=>{if(!due.length)s.append(el('p','empty','Нет занятий и просроченных задач.'));else dashboardPreview(s,due,scheduleRow);s.append(btn('Открыть календарь',()=>{plannerView='calendar';calendarDay=today();calendarMonth=calendarDay.slice(0,7);setMode('planner')},'textbutton accent'))});const plans=planList().filter(p=>!p.tasks.length||planPct(p)<100);dashSection(out,'Планы обучения',plans.length,s=>{dashboardPreview(s,plans,planCard);s.append(btn(plans.length?'Все планы':'+ Создать план',()=>plans.length?setMode('planner'):editPlan(null),'textbutton accent'))});if(planned.length)dashSection(out,'Запланировано',planned.length,s=>dashboardPreview(s,planned,r=>dashboardRow(r,false)));const learning=studyStatistics(planList(),prefs.studyMinutes||{},cycleShift(today(),-6),today()).total;dashSection(out,'Обучение · 7 дней',learning.done,s=>{s.append(el('p','meta','Выполнено '+learning.done+' из '+learning.planned+' · фактическое время: '+(learning.loggedDays?studyTime(learning.actual):'нет записей')),btn('Статистика обучения',()=>{plannerView='stats';setMode('planner')},'textbutton accent'))});const favorites=data.filter(fav).sort((a,b)=>a.title.localeCompare(b.title,'ru',{numeric:true}));dashSection(out,'Избранное',favorites.length,s=>{if(!favorites.length)s.append(el('p','empty','Добавь книги или курсы в избранное.'));else dashboardPreview(s,favorites,r=>dashboardRow(r,true))});const recent=data.filter(r=>detail(r).opened&&!excluded.has(r.id)).sort((a,b)=>detail(b).opened-detail(a).opened).slice(0,8);if(recent.length){const section=dashSection(out,'Недавно открытые',recent.length,s=>dashboardPreview(s,recent,r=>dashboardRow(r,false),4));const next=[...out.querySelectorAll('.dashsection')].find(x=>x.querySelector('h2')?.textContent==='Планы обучения');if(next)out.insertBefore(section,next)}}
 let plannerView='calendar',calendarDay=today(),calendarMonth=calendarDay.slice(0,7);
 let readingContext='',pendingReadingPlan='',overdueContext=false;
 function canPlanReading(r){return !!r&&r.kind!=='Course'&&(isEbook(r.path)||/\.pdf$/i.test(r.path)&&Number.isInteger(Number(r.pages))&&Number(r.pages)>0&&Number(r.pages)<=100000)}
@@ -447,13 +447,29 @@ function renderStudyStats(out){
  wrap.append(breakdown);out.append(wrap);decorateDate(day)
 }
 
+const plannerUiKey='libra-planner-ui-v1';
+function rememberPlannerUi(){
+ try{sessionStorage.setItem(plannerUiKey,JSON.stringify({view:plannerView,day:calendarDay,month:calendarMonth,cycleMode,selectedPlan,statsPeriod,statsDay}))}catch{}
+}
+function restorePlannerUi(){
+ try{
+  const x=JSON.parse(sessionStorage.getItem(plannerUiKey)||'null');if(!x)return;
+  const validDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+  if(['calendar','plans','smart','stats'].includes(x.view))plannerView=x.view;
+  if(validDay(x.day)){calendarDay=x.day;calendarMonth=x.day.slice(0,7)}
+  if(['cycle','quarter','year'].includes(x.cycleMode))cycleMode=x.cycleMode;
+  if(typeof x.selectedPlan==='string'&&planList().some(p=>p.id===x.selectedPlan))selectedPlan=x.selectedPlan;
+  if(['7','28','90','365','cycle','cycle-year'].includes(x.statsPeriod))statsPeriod=x.statsPeriod;
+  if(validDay(x.statsDay))statsDay=x.statsDay;
+ }catch{}
+}
 function renderPlanner(){
- $('heading').textContent='Планы';$('summary').textContent='Календарь и цели обучения';const out=$('items');out.className='planner';out.replaceChildren();
- const head=el('div','planner-top');for(const [v,label] of [['calendar','Календарь'],['plans','Планы'],['smart','Автопланирование'],['stats','Статистика']]){const b=btn(label,()=>{plannerView=v;render()},'tab');b.setAttribute('aria-pressed',String(plannerView===v));head.append(b)}head.append(btn('+ Новый план',()=>editPlan(null),'primary'));out.append(head);
- if(plannerView==='calendar'){renderCalendar(out);return}
- if(plannerView==='smart'){renderSmartPlanner(out);return}
- if(plannerView==='stats'){renderStudyStats(out);return}
- if(!planList().length){out.append(el('div','empty','Создай первый план и добавь к нему этапы, книги или курсы.'));return}if(!currentPlan())selectedPlan=planList()[0].id;const list=el('div','tree');for(const plan of planList())list.append(branch(plan.title,'plan:'+plan.id,plan.tasks.filter(t=>t.done).length+'/'+plan.tasks.length,b=>b.append(makePlanWork(plan)),plan.id===selectedPlan,'check'));out.append(list)
+ $('heading').textContent='Обучение';$('summary').textContent='Календарь и цели обучения';const out=$('items');out.className='planner';out.replaceChildren();
+ const head=el('div','planner-top');for(const [v,label] of [['calendar','Календарь'],['plans','Планы'],['smart','Автопланирование'],['stats','Статистика']]){const b=btn(label,()=>{plannerView=v;render();[...$('items').querySelectorAll('.planner-top .tab')].find(x=>x.dataset.plannerTab===v)?.focus({preventScroll:true})},'tab');b.dataset.plannerTab=v;b.setAttribute('aria-pressed',String(plannerView===v));head.append(b)}head.append(btn('+ Новый план',()=>editPlan(null),'primary'));out.append(head);
+ if(plannerView==='calendar'){renderCalendar(out);rememberPlannerUi();return}
+ if(plannerView==='smart'){renderSmartPlanner(out);rememberPlannerUi();return}
+ if(plannerView==='stats'){renderStudyStats(out);rememberPlannerUi();return}
+ if(!planList().length){out.append(el('div','empty','Создай первый план и добавь к нему этапы, книги или курсы.'));rememberPlannerUi();return}if(!currentPlan())selectedPlan=planList()[0].id;const list=el('div','tree');for(const plan of planList())list.append(branch(plan.title,'plan:'+plan.id,plan.tasks.filter(t=>t.done).length+'/'+plan.tasks.length,b=>b.append(makePlanWork(plan)),plan.id===selectedPlan,'check'));out.append(list);rememberPlannerUi()
 }
 
 let groups=initial.collections||[],chosenGroup='',chosenTag='',indexRunning=false,indexStop=false;
@@ -464,30 +480,46 @@ function textInput(label,value='',max=500){const i=el('input');i.type='text';i.v
 function selectField(label,values,value){const s=el('select');s.setAttribute('aria-label',label);for(const [v,t] of values){const o=el('option','',t);o.value=v;s.append(o)}s.value=value;return s}
 function errorLine(){const e=el('p','feature-feedback');e.setAttribute('role','status');return e}
 async function featureOpen(rel,unit,annotation,offset,findQuery=''){
- await saveQueue;if(saveBlocked){notice('Сначала сохрани несохранённые данные.');return}
+ flushDetailSave();await saveQueue;await metadataQueue;if(saveBlocked||metadataDrafts.size){notice('Сначала сохрани или скачай несохранённые данные и разреши черновики метаданных.');return}
  const q=new URLSearchParams({path:rel});if(Number.isInteger(unit))q.set('at',String(unit));if(annotation)q.set('annotation',annotation);if(Number.isFinite(offset))q.set('offset',String(offset));
  location.href=(isEbook(rel)?'/ebook':'/reader')+'?'+q+(findQuery?'#'+new URLSearchParams({find:findQuery.slice(0,300)}):'');
 }
-let metadataQueue=Promise.resolve();
+let metadataQueue=Promise.resolve(),metadataPending=0;
+const metadataDrafts=new Map();
+const metadataDraftKey=(id,key)=>JSON.stringify([id,key]);
+function updateMetadataRecovery(){
+ const count=metadataDrafts.size;$('metadataRecovery').hidden=!count;
+ $('metadataRecoveryStatus').textContent=count?'Несохранённые поля метаданных: '+count:'';
+ $('metadataDraftOpen').disabled=!count;$('metadataDraftDownload').disabled=!count;$('metadataDraftDiscard').disabled=!count;
+}
+$('metadataDraftOpen').onclick=async()=>{if(metadataPending)return;document.activeElement?.blur();await metadataQueue;const draft=metadataDrafts.values().next().value,r=draft&&catalogById.get(draft.id);if(!draft)return;if(!r){notice('Материал черновика отсутствует. Скачай черновик.');return}openDetail(r);$('detail').querySelector('[data-metadata-key="'+draft.key+'"]')?.click()};
+$('metadataDraftDownload').onclick=()=>{
+ const body={version:1,kind:'libra-metadata-drafts',drafts:[...metadataDrafts.values()]},url=URL.createObjectURL(new Blob([JSON.stringify(body,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='libra-metadata-drafts.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)
+};
+$('metadataDraftDiscard').onclick=async()=>{if(metadataPending)return;document.activeElement?.blur();await metadataQueue;if(!metadataDrafts.size||!confirm('Удалить все несохранённые черновики метаданных? Уже сохранённые значения не изменятся.'))return;metadataDrafts.clear();updateMetadataRecovery();if($('detail').open&&selected)openDetail(selected)};
+
 function editMetadata(r){
  const host=$('metadataHost');host.replaceChildren();
  const feedback=errorLine();feedback.setAttribute('aria-live','polite');
  function persist(patch){
-  const job=metadataQueue.then(async()=>{try{const result=await api('/api/metadata',{id:r.id,patch:true,...patch});Object.assign(r,result.record);groups=result.groups;if(patch.cover!==undefined)r.coverRevision=Date.now();render();if(selected===r&&host.contains(feedback)){$('detailMeta').textContent=meta(r)+(r.review?' · Метаданные не подтверждены':'');if(patch.cover!==undefined)cover.replaceChildren(makeCover(r));reset.hidden=!r.customCover;feedback.textContent=''}return true}catch(e){feedback.textContent=e.message;notice('Метаданные не сохранены: '+e.message);return false}});
-  metadataQueue=job;return job
+  feedback.textContent='Сохранение…';metadataPending++;const job=metadataQueue.then(async()=>{try{const result=await api('/api/metadata',{id:r.id,patch:true,...patch});Object.assign(r,result.record);groups=result.groups;if(patch.cover!==undefined)r.coverRevision=Date.now();render();if(selected===r&&host.contains(feedback)){$('detailMeta').textContent=meta(r)+(r.review?' · Метаданные не подтверждены':'');if(patch.cover!==undefined)cover.replaceChildren(makeCover(r));reset.hidden=!r.customCover;feedback.textContent='Сохранено'}return true}catch(e){feedback.textContent=e.message;notice('Метаданные не сохранены: '+e.message);return false}});
+  metadataQueue=job.finally(()=>metadataPending--);return metadataQueue
  }
  function inline(target,key,label,max,multiline=false){
-  target.classList.add('inline-edit');target.tabIndex=0;target.setAttribute('role','button');target.setAttribute('aria-label','Изменить '+label);target.title='Нажми для редактирования';
-  const display=()=>{target.classList.remove('editing');target.style.minHeight='';target.textContent=key==='tags'?(r.tags||[]).join(', ')||'Добавить теги':r[key]||'—';target.classList.toggle('empty-value',key==='tags'?!r.tags?.length:!r[key])};
+  const draftKey=metadataDraftKey(r.id,key);target.dataset.metadataKey=key;target.classList.add('inline-edit');target.tabIndex=0;target.setAttribute('role','button');target.setAttribute('aria-label','Изменить '+label);target.title='Нажми для редактирования';
+  const display=()=>{target.classList.remove('editing');target.style.minHeight='';target.textContent=key==='tags'?(r.tags||[]).join(', ')||'Добавить теги':r[key]||'—';target.classList.toggle('empty-value',key==='tags'?!r.tags?.length:!r[key]);target.classList.toggle('has-metadata-draft',metadataDrafts.has(draftKey));if(metadataDrafts.has(draftKey))target.setAttribute('aria-description','Есть несохранённый черновик');else target.removeAttribute('aria-description')};
   function begin(){
    if(target.querySelector('input,textarea'))return;
-   const old=key==='tags'?(r.tags||[]).join(', '):String(r[key]||''),i=el(multiline?'textarea':'input','inline-metadata-input');i.value=old;i.maxLength=max;i.setAttribute('aria-label',label);if(multiline)i.rows=4;
+   const prior=metadataDrafts.get(draftKey),expected=prior?prior.expected:key==='tags'?[...(r.tags||[])]:String(r[key]||''),old=key==='tags'?expected.join(', '):expected,i=el(multiline?'textarea':'input','inline-metadata-input');i.value=prior?.value??old;i.maxLength=max;i.setAttribute('aria-label',label);if(multiline)i.rows=4;
    const height=target.getBoundingClientRect().height,style=getComputedStyle(target),inner=Math.max(0,height-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)-parseFloat(style.borderTopWidth)-parseFloat(style.borderBottomWidth));target.style.minHeight=height+'px';i.style.height=inner+'px';target.classList.add('editing');target.replaceChildren(i);target.removeAttribute('role');target.tabIndex=-1;let finished=false;
-   async function finish(cancel=false){if(finished)return;finished=true;const value=i.value.trim();if(cancel||value===old){restore();return}if(key==='title'&&!value){feedback.textContent='Название не может быть пустым';restore();return}
-    const ok=await persist({metadata:{[key]:key==='tags'?value.split(',').map(t=>t.trim()).filter(Boolean):value}});if(ok)restore();else{finished=false;i.setAttribute('aria-invalid','true')}
+   function track(){const value=i.value;if(value.trim()===old){metadataDrafts.delete(draftKey);updateMetadataRecovery();return null}const draft={id:r.id,path:r.path,key,value,expected};metadataDrafts.set(draftKey,draft);updateMetadataRecovery();return draft}
+   async function finish(cancel=false){if(finished)return;finished=true;const value=i.value.trim();if(cancel||value===old){metadataDrafts.delete(draftKey);updateMetadataRecovery();restore();return}const draft=track();if(key==='title'&&!value){feedback.textContent='Название не может быть пустым';i.setAttribute('aria-invalid','true');finished=false;return}
+    i.readOnly=true;
+    const ok=await persist({metadata:{[key]:key==='tags'?value.split(',').map(t=>t.trim()).filter(Boolean):value},expected:{[key]:expected}});
+    i.readOnly=false;if(ok){if(metadataDrafts.get(draftKey)===draft)metadataDrafts.delete(draftKey);updateMetadataRecovery();restore()}else{finished=false;i.setAttribute('aria-invalid','true');target.classList.add('has-metadata-draft')}
    }
    function restore(){if(!target.contains(i))return;target.setAttribute('role','button');target.tabIndex=0;display()}
-   i.onclick=e=>e.stopPropagation();i.onchange=()=>finish();i.onblur=()=>finish();i.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(true);target.focus()}else if(e.key==='Enter'&&(!multiline||e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();finish();target.focus()}};
+   i.onclick=e=>e.stopPropagation();i.oninput=()=>{if(!finished)track()};i.onchange=()=>finish();i.onblur=()=>finish();i.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(true);target.focus()}else if(e.key==='Enter'&&(!multiline||e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();finish();target.focus()}};
    i.focus({preventScroll:true});i.select()
   }
   target.onclick=begin;target.onkeydown=e=>{if(e.target===target&&['Enter',' '].includes(e.key)){e.preventDefault();begin()}};display()
@@ -538,9 +570,10 @@ function renderCollections(out){
  prev.onclick=()=>{if(page>0){page--;drawPage();if(prev.disabled)next.focus({preventScroll:true})}};next.onclick=()=>{if((page+1)*catalogPageSize<rows.length){page++;drawPage();if(next.disabled)prev.focus({preventScroll:true})}};
  pager.append(position,prev,next);pager.hidden=rows.length<=catalogPageSize;out.append(pager,list);drawPage();
 }
+const notebookUiKey='libra-notebook-ui-v1';
 async function renderGlobalNotebook(out,current){
  $('heading').textContent='Блокнот';$('summary').textContent='Цитаты, заметки и закладки всех книг';
- const q=textInput('Поиск по блокноту','',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';const exportBtn=control('Экспорт Markdown'),jsonBtn=control('JSON'),bookFilter=selectField('Книга',[['','Все книги']],'');exportBtn.disabled=jsonBtn.disabled=true;const scope=selectField('Объём экспорта',[['filtered','По фильтрам'],['selected','Выбранные записи'],['all','Весь блокнот']],'filtered');toolbar.append(q,filter,bookFilter,scope,exportBtn,jsonBtn);
+ let stored={};try{stored=JSON.parse(sessionStorage.getItem(notebookUiKey)||'{}')||{}}catch{}const q=textInput('Поиск по блокноту',typeof stored.query==='string'?stored.query.slice(0,300):'',300);q.type='search';q.placeholder='Цитата, заметка, книга или автор';const toolbar=el('div','feature-toolbar'),filter=el('div','global-color-filter');filter.setAttribute('aria-label','Фильтр по цвету');let selectedColor='';const exportBtn=control('Экспорт Markdown'),jsonBtn=control('JSON'),bookFilter=selectField('Книга',[['','Все книги']],'');exportBtn.disabled=jsonBtn.disabled=true;const scope=selectField('Объём экспорта',[['filtered','По фильтрам'],['selected','Выбранные записи'],['all','Весь блокнот']],'filtered');toolbar.append(q,filter,bookFilter);const exportDetails=el('details','notebook-export'),exportSummary=el('summary','','Экспорт и выбор записей'),exportTools=el('div','feature-toolbar');exportTools.append(scope,exportBtn,jsonBtn);exportDetails.append(exportSummary,exportTools);
  function downloadNotebook(data,format){
  const safe=v=>String(v??'').replace(/[\\`*_{}\[\]<>#!|]/g,c=>'\\'+c);
  let body;if(format==='json')body=JSON.stringify({version:1,exportedAt:new Date().toISOString(),entries:data},null,2);
@@ -552,15 +585,15 @@ async function renderGlobalNotebook(out,current){
  }
  const url=URL.createObjectURL(new Blob([body],{type:format==='json'?'application/json':'text/markdown;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='libra-notebook.'+(format==='json'?'json':'md');document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- const tabs=el('div','feature-filters'),list=el('div','global-notebook'),feedback=errorLine();out.append(toolbar,tabs,feedback,list);feedback.textContent='Загрузка…';
+ const tabs=el('div','feature-filters'),list=el('div','global-notebook'),feedback=errorLine();out.append(toolbar,tabs,exportDetails,feedback,list);feedback.textContent='Загрузка…';
  const colors={yellow:'#FFD675',coral:'#FF8676',blue:'#86E1FF',mint:'#75F1DA',gray:'#D3D3D3'};
  const labels={yellow:'Жёлтый',coral:'Коралловый',blue:'Голубой',mint:'Мятный',gray:'Серый'};for(const [k,v] of [['','Все'],...Object.entries(labels)]){const b=control(k?'':v,k?'global-color-dot':'global-color-all');b.dataset.color=k;b.title=v;b.setAttribute('aria-label',v);if(k)b.style.setProperty('--swatch',colors[k]);filter.append(b)}
  try{
  const {entries}=await api('/api/notebook',{});if(!current())return;feedback.textContent='';
  const books=new Map();for(const a of entries)books.set(a.path,a.title);for(const [path,title] of [...books].sort((a,b)=>a[1].localeCompare(b[1],'ru'))){const o=el('option','',title);o.value=path;bookFilter.append(o)}
  const selected=new Set(),key=a=>JSON.stringify([a.path,a.kind==='mark'?'mark':a.id,a.kind==='mark'?a.unit:null,a.kind==='mark'?a.offset:null]);
- let tab='all',limit=50,editing=false;const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];
- const selectionBar=el('div','feature-toolbar'),selectPage=control('Выбрать показанные'),clearSelection=control('Снять выбор'),count=el('span','meta');count.setAttribute('role','status');selectionBar.append(selectPage,clearSelection,count);list.before(selectionBar);
+ let tab=['all','quote','note','mark'].includes(stored.tab)?stored.tab:'all',limit=50,editing=false;const keys=[['all','Все'],['quote','Цитаты'],['note','Заметки'],['mark','Закладки']];if(tab!=='mark'&&Object.hasOwn(colors,stored.color))selectedColor=stored.color;if(books.has(stored.book))bookFilter.value=stored.book;
+ const selectionBar=el('div','feature-toolbar'),selectPage=control('Выбрать показанные'),clearSelection=control('Снять выбор'),count=el('span','meta');count.setAttribute('role','status');selectionBar.append(selectPage,clearSelection,count);exportDetails.append(selectionBar);exportDetails.addEventListener('toggle',()=>list.classList.toggle('notebook-selecting',exportDetails.open));
  const more=control('Показать ещё','textbutton accent');list.after(more);
  function matching(){const tokens=normalize(q.value.trim()).split(/\s+/).filter(Boolean);return entries.filter(a=>(tab==='all'||tab===a.kind)&&(!selectedColor||a.color===selectedColor)&&(!bookFilter.value||bookFilter.value===a.path)&&tokens.every(t=>normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(t)))}
  function exported(){return scope.value==='all'?entries:scope.value==='selected'?entries.filter(a=>selected.has(key(a))):matching()}
@@ -582,7 +615,7 @@ async function renderGlobalNotebook(out,current){
   };dialog.showModal();input.focus();updateCount()
  }
  function draw(){
-  if(!current())return;const focused=document.activeElement,focusTab=focused?.dataset.noteTab;
+  if(!current())return;try{sessionStorage.setItem(notebookUiKey,JSON.stringify({query:q.value.slice(0,300),tab,color:selectedColor,book:bookFilter.value}))}catch{}const focused=document.activeElement,focusTab=focused?.dataset.noteTab;
   filter.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.color===selectedColor));b.disabled=tab==='mark'});
   tabs.replaceChildren();list.replaceChildren();for(const [k,label] of keys){const b=control(label+' · '+entries.filter(a=>k==='all'||a.kind===k).length);b.dataset.noteTab=k;b.setAttribute('aria-pressed',String(tab===k));b.onclick=()=>{tab=k;limit=50;if(k==='mark')selectedColor='';draw()};tabs.append(b)}
   const rows=matching();for(const a of rows.slice(0,limit)){
@@ -604,14 +637,14 @@ async function renderGlobalNotebook(out,current){
    }else{const edit=control('Изменить запись','textbutton global-note-edit');edit.onclick=()=>editAnnotation(a,card,edit);card.append(edit)}
    list.append(card)
   }
-  if(!rows.length)list.append(el('p','empty','Нет записей.'));more.hidden=rows.length<=limit;more.textContent='Показать ещё ('+Math.max(0,rows.length-limit)+')';updateCount();
+  if(!rows.length){const empty=el('section','catalog-empty');empty.append(el('p','empty',entries.length?'Ничего не найдено. Измени поиск или фильтры.':'Нет записей. Здесь будут твои заметки, цитаты и закладки. Выдели текст в книге, чтобы создать первую запись.'));if(entries.length)empty.append(btn('Сбросить фильтры',()=>{q.value='';selectedColor='';bookFilter.value='';tab='all';limit=50;draw();q.focus()},'textbutton'));else empty.append(btn('Открыть библиотеку',()=>setMode('all'),'textbutton'));list.append(empty)}more.hidden=rows.length<=limit;more.textContent='Показать ещё ('+Math.max(0,rows.length-limit)+')';updateCount();
   if(focusTab)tabs.querySelector('[data-note-tab="'+focusTab+'"]')?.focus({preventScroll:true})
  }
  function reset(){limit=50;draw()}
  q.oninput=reset;bookFilter.onchange=reset;filter.querySelectorAll('button').forEach(b=>b.onclick=()=>{selectedColor=b.dataset.color;reset()});
  more.onclick=()=>{const first=limit;limit+=50;draw();list.children[first]?.querySelector('input,button')?.focus({preventScroll:true})};draw();
 
- }catch(e){if(current())feedback.textContent=e.message}
+ }catch(e){if(current()){feedback.textContent='Не удалось загрузить блокнот: '+e.message;feedback.after(btn('Повторить загрузку',()=>render(),'textbutton'))}}
 }
 const textSearchStateKey='libra-text-search-session-v1';
 function readTextSearchState(){try{const x=JSON.parse(sessionStorage.getItem(textSearchStateKey)||'null');return x&&typeof x.query==='string'&&x.query.length<=300?{query:x.query,submitted:x.submitted===true}:{query:'',submitted:false}}catch{return {query:'',submitted:false}}}
@@ -635,23 +668,30 @@ function renderTextSearch(out,current){
 
 
 let globalSearchGeneration=0;
+const globalSearchKey='libra-global-search-session-v1';
+let globalSearchContext={submitted:false,selected:'',scroll:0},globalSearchRestore=null,globalSearchLoading=false;
+function readGlobalSearch(){try{const x=JSON.parse(sessionStorage.getItem(globalSearchKey)||'null');if(x&&typeof x.query==='string'&&x.query.length<=300&&['all','materials','notes','text'].includes(x.scope))return {...x,selected:typeof x.selected==='string'&&x.selected.length<=5000?x.selected:'',scroll:Number.isFinite(x.scroll)&&x.scroll>=0?x.scroll:0}}catch{}return null}
+function rememberGlobalSearch(submitted=globalSearchContext.submitted){globalSearchContext.submitted=submitted;try{sessionStorage.setItem(globalSearchKey,JSON.stringify({query:$('globalSearchQuery').value.slice(0,300),scope:$('globalSearchScope').value,...globalSearchContext}))}catch{}}
+function captureGlobalScroll(){if(!globalSearchLoading&&$('globalSearchDialog').open){globalSearchContext.scroll=$('globalSearchResults').scrollTop;rememberGlobalSearch()}}
 function openGlobalSearch(){
  const dialog=$('globalSearchDialog'),q=$('globalSearchQuery');
- if(!dialog.open)dialog.showModal();
+ if(!dialog.open){const saved=readGlobalSearch();dialog.showModal();if(saved){q.value=saved.query;$('globalSearchScope').value=saved.scope;globalSearchContext={submitted:!!saved.submitted,selected:saved.selected,scroll:saved.scroll};if(saved.submitted&&q.value.trim()){globalSearchRestore={...globalSearchContext};$('globalSearchForm').requestSubmit()}}}
  q.focus();q.select()
 }
-$('globalSearchClose').onclick=()=>$('globalSearchDialog').close();
-$('globalSearchDialog').addEventListener('close',()=>{globalSearchGeneration++;$('globalSearchStatus').textContent='Введите запрос. Поиск выполняется локально.';$('globalSearchResults').replaceChildren()});
-$('globalSearchQuery').addEventListener('input',()=>{globalSearchGeneration++;$('globalSearchResults').replaceChildren();$('globalSearchStatus').textContent='Нажмите Enter для поиска.'});
+$('globalSearchClose').onclick=()=>{captureGlobalScroll();$('globalSearchDialog').close()};
+$('globalSearchDialog').addEventListener('cancel',captureGlobalScroll);
+$('globalSearchResults').addEventListener('scroll',captureGlobalScroll,{passive:true});
+$('globalSearchDialog').addEventListener('close',()=>{if($('globalSearchDialog').open)return;globalSearchGeneration++;globalSearchLoading=false;globalSearchRestore=null;$('globalSearchStatus').textContent='Введите запрос. Поиск выполняется локально.';$('globalSearchResults').replaceChildren()});
+$('globalSearchQuery').addEventListener('input',()=>{globalSearchGeneration++;globalSearchLoading=false;globalSearchRestore=null;globalSearchContext={submitted:false,selected:'',scroll:0};rememberGlobalSearch(false);$('globalSearchResults').replaceChildren();$('globalSearchStatus').textContent='Нажмите Enter для поиска.'});
 $('globalSearchScope').addEventListener('change',()=>{if($('globalSearchQuery').value.trim())$('globalSearchForm').requestSubmit()});
 $('globalSearchForm').onsubmit=async e=>{
  e.preventDefault();
  const q=$('globalSearchQuery').value.trim(),scope=$('globalSearchScope').value,dialog=$('globalSearchDialog'),out=$('globalSearchResults'),statusLine=$('globalSearchStatus'),run=++globalSearchGeneration;
  const current=()=>dialog.open&&run===globalSearchGeneration;
- out.replaceChildren();
- if(!q){statusLine.textContent='Введите запрос.';return}
- if(q.length<2&&(scope==='all'||scope==='text')){statusLine.textContent='Для поиска по тексту введите хотя бы два символа.';return}
- statusLine.textContent='Поиск…';
+ const restoring=globalSearchRestore;globalSearchRestore=null;globalSearchLoading=true;globalSearchContext=restoring||{submitted:false,selected:'',scroll:0};out.replaceChildren();out.scrollTop=0;
+ if(!q){globalSearchLoading=false;rememberGlobalSearch(false);statusLine.textContent='Введите запрос.';return}
+ if(q.length<2&&(scope==='all'||scope==='text')){globalSearchLoading=false;rememberGlobalSearch(false);statusLine.textContent='Для поиска по тексту введите хотя бы два символа.';return}
+ rememberGlobalSearch(true);statusLine.textContent='Поиск…';
  let count=0,limited=false,errors=0;
  const slots=new Map();for(const [key,title] of [['materials','Книги и курсы'],['notes','Блокнот'],['text','Текст книг · текущий индекс']])if(scope==='all'||scope===key){const section=el('section','global-search-group');section.append(el('h3','',title),el('p','meta','Поиск…'));slots.set(key,section);out.append(section)}
  function addSection(key,title,items,make,more=false){
@@ -661,8 +701,8 @@ $('globalSearchForm').onsubmit=async e=>{
   if(more)section.append(el('p','meta','Показана часть результатов. Уточните запрос.'));
   count+=items.length;limited=limited||more
  }
- function result(title,sub,excerpt,fn){
-  const button=btn(title,()=>{dialog.close();fn()},'global-search-hit');button.replaceChildren(el('strong','',title));
+ function result(key,title,sub,excerpt,fn){
+  const button=btn(title,()=>{globalSearchContext.selected=key;globalSearchContext.scroll=out.scrollTop;rememberGlobalSearch();dialog.close();fn()},'global-search-hit');button.dataset.searchKey=key;button.classList.toggle('last-search-hit',key===globalSearchContext.selected);if(key===globalSearchContext.selected)button.setAttribute('aria-describedby','globalSearchLastHit');button.replaceChildren(el('strong','',title));
   if(sub)button.append(el('span','meta',sub));
   if(excerpt)button.append(el('span','global-search-excerpt',excerpt));
   return button
@@ -671,16 +711,17 @@ $('globalSearchForm').onsubmit=async e=>{
  const jobs=[];
  if(scope==='all'||scope==='materials'){
   const tokens=normalize(q).split(/\s+/).filter(Boolean),rows=data.filter(r=>materialMatches(r,tokens)).sort((a,b)=>a.title.localeCompare(b.title,'ru'));
-  addSection('materials','Книги и курсы',rows.slice(0,30),r=>result(r.title,[r.kind==='Course'?'Курс':'Книга',r.author,r.category].filter(Boolean).join(' · '),'',()=>openMaterial(r)),rows.length>30)
+  addSection('materials','Книги и курсы',rows.slice(0,30),r=>result(JSON.stringify(['material',r.id]),r.title,[r.kind==='Course'?'Курс':'Книга',r.author,r.category].filter(Boolean).join(' · '),'',()=>openMaterial(r)),rows.length>30)
  }
  if(scope==='all'||scope==='notes')jobs.push(api('/api/notebook',{}).then(({entries})=>{
   const tokens=normalize(q).split(/\s+/).filter(Boolean),rows=entries.filter(a=>tokens.every(t=>normalize([a.title,a.author,a.quote,a.note].join(' ')).includes(t)));
-  addSection('notes','Блокнот',rows.slice(0,30),a=>result(a.title,[{note:'Заметка',quote:'Цитата',mark:'Закладка'}[a.kind],isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),[a.quote,a.note].filter(Boolean).join(' — ').slice(0,220),()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset)),rows.length>30)
+  addSection('notes','Блокнот',rows.slice(0,30),a=>result(JSON.stringify(['note',a.path,a.kind,a.id??null,a.unit,a.offset??null]),a.title,[{note:'Заметка',quote:'Цитата',mark:'Закладка'}[a.kind],isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),[a.quote,a.note].filter(Boolean).join(' — ').slice(0,220),()=>featureOpen(a.path,a.unit,a.kind==='mark'?null:a.id,a.offset)),rows.length>30)
  }).catch(error=>failure('notes','Блокнот',error)));
  if(scope==='all'||scope==='text')jobs.push(api('/api/text-search',{query:q}).then(r=>{
-  addSection('text','Текст книг · текущий индекс',r.hits.slice(0,30),a=>result(a.title,[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),a.snippet,()=>featureOpen(a.path,a.unit,null,null,q)),r.more||r.hits.length>30)
+  addSection('text','Текст книг · текущий индекс',r.hits.slice(0,30),a=>result(JSON.stringify(['text',a.path,a.unit]),a.title,[a.author,isEbook(a.path)?'Раздел '+(a.unit+1):'Страница '+a.unit].filter(Boolean).join(' · '),a.snippet,()=>featureOpen(a.path,a.unit,null,null,q)),r.more||r.hits.length>30)
  }).catch(error=>failure('text','Текст книг',error)));
  await Promise.all(jobs);if(!current())return;
+ if(restoring){out.scrollTop=restoring.scroll;const hit=[...out.querySelectorAll('[data-search-key]')].find(b=>b.dataset.searchKey===restoring.selected);if(!hit){globalSearchContext.selected=''}else if(document.activeElement===$('globalSearchQuery')){hit.focus({preventScroll:true});const r=hit.getBoundingClientRect(),box=out.getBoundingClientRect();if(r.top<box.top||r.bottom>box.bottom)hit.scrollIntoView({block:'nearest'})}}globalSearchLoading=false;globalSearchContext.scroll=out.scrollTop;rememberGlobalSearch();
  statusLine.textContent=(limited?'Показано '+count:'Найдено '+count)+(errors?' · Не все области доступны':'')+((scope==='all'||scope==='text')?' · Текст: только проиндексированные книги.':'');
 };
 
@@ -756,7 +797,7 @@ function updateBulkBar(){
  $('bulkBar').hidden=!available||!bulkMode;if(!available||!bulkMode)return;
  const rows=catalogRows,visible=rows.filter(r=>bulkSelected.has(r.id)).length;
  $('bulkCount').textContent='Выбрано: '+bulkSelected.size+(visible!==bulkSelected.size?' · в текущем фильтре: '+visible:'');
- $('bulkAll').disabled=rows.length===0||new Set([...bulkSelected,...rows.map(r=>r.id)]).size>200;
+ const tooMany=new Set([...bulkSelected,...rows.map(r=>r.id)]).size>200;$('bulkAll').disabled=rows.length===0||tooMany;$('bulkAll').title=tooMany?'Можно выбрать не более 200 материалов за один раз. Выбери страницу или уточни фильтры.':'';$('bulkAll').setAttribute('aria-label',tooMany?'Выбрать найденные — лимит 200 материалов':'Выбрать найденные');
  const pageRows=rows.slice((catalogPage-1)*catalogPageSize,catalogPage*catalogPageSize);$('bulkPage').hidden=rows.length<=catalogPageSize;$('bulkPage').disabled=!pageRows.length||new Set([...bulkSelected,...pageRows.map(r=>r.id)]).size>200;$('bulkClear').disabled=!bulkSelected.size;$('bulkEdit').disabled=!bulkSelected.size||bulkBusy;
  for(const check of $('items').querySelectorAll('[data-bulk-id]'))check.checked=bulkSelected.has(check.dataset.bulkId);
 }
@@ -801,7 +842,7 @@ $('bulkEdit').onclick=async()=>{
  dialog.showModal();
 };
 const incoming=new URLSearchParams(location.search),courseLink=incoming.get('course'),linkedCourse=catalogById.get(courseLink),planLink=incoming.get('planReading'),linkedBook=catalogByPath.get(planLink);
-syncDateFields();
+restorePlannerUi();syncDateFields();
 if(courseLink!==null||planLink!==null){const url=new URL(location.href);url.searchParams.delete('course');url.searchParams.delete('planReading');history.replaceState(null,'',url.pathname+url.search+url.hash)}
 if(planLink!==null){if(canPlanReading(linkedBook))startReadingPlan(linkedBook);else{setMode('all');notice('Материал отсутствует в каталоге или неизвестно количество страниц PDF.')}}
 else if(linkedCourse?.kind==='Course')openCourse(linkedCourse);else{setMode(restoreSection());restoreCatalogUi()}catalogUiReady=true;rememberCatalogUi();

@@ -29,3 +29,6 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 
 /* Approved upright wordmark; never inherit italic styling from reader content. */
 .brand,.brand strong,.brand strong::after{font-style:normal;font-synthesis:none}
+
+/* Shared ergonomic sizes for new and existing controls. */
+:root{--ui-control-height:36px;--ui-touch-height:44px;--ui-section-gap:24px;--ui-panel-padding:16px;--ui-dialog-radius:12px;--ui-text-small:12px;--ui-control-gap:var(--ui-space-2)}

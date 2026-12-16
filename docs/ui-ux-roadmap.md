@@ -46,3 +46,21 @@ RC25 passed all three CI jobs (49627106581). RC26 differentiates an empty librar
 ## RC27 stabilization
 
 RC26 passed all three CI jobs (49627785626). Freeze feature expansion; the owner requested an upright wordmark. RC27 explicitly enforces normal slant in shared browser styles, including the collapsed sidebar mark, and roman slant in Tk setup. Tests inspect computed font style in all four themes and actual Tk font slant under Xvfb. See [final acceptance checklist](rc27-acceptance.md) for the remaining human and independent verification; no WCAG or stable release claim.
+
+## UX foundation follow-up (separate branch based on RC37)
+
+Implemented in `ux/foundation-rc37`: save recovery and import preview, graphical catalog refresh, section/search context, desktop metadata inspector, dashboard prioritization, in-reader quick scheduling, reader tool grouping and staged bookmark deletion. Existing four themes, local files and shared single reader header remain intact. Quick scheduling appends a single task; full schedule calculation still opens the library planner. Bookmark deletion from reader controls and notebook uses a cancellable pre-commit window, not post-commit recovery. Confirmations remain for plan/task removal.
+
+New checks cover navigation and search restoration, conflict handling, keyboard focus, 320px reflow and coarse-pointer targets. These are source/browser checks; they do not certify every device, actual zoom, Orca, or the native desktop experience. Before promotion: exact-head green CI, independent review of new authenticated reader planning and refresh paths, physical desktop acceptance, and review of remaining layout/token exceptions. Do not equate this branch with a stable release.
+
+### Stabilization and verification
+
+Legacy JSON import now keeps the live model untouched until the revision-checked SQLite transaction succeeds. Unknown outcomes require reloading rather than blindly submitting another import. Quick reader planning rechecks the file signature inside the database transaction and exposes plan/task capacity before submission. The new POST routes are covered by wrong-Origin, wrong-token and actual foreign-UID rejection tests. A keyboard-focused annotation menu is protected from delayed selection and scroll callbacks; the Chromium regression retains its actual persisted-quote assertion. These are implementation-side checks, not an independent security verdict. Exact candidate CI and physical acceptance remain required.
+
+Inline metadata drafts survive inspector switches after failed saves and can be reopened, downloaded separately, or explicitly discarded. A field-level expected-value check rejects stale text edits. Drafts remain in memory, not in the database; the export is a recovery copy, not a legacy progress import. Collapsed touch navigation is tested for both target dimensions using mobile touch emulation.
+
+### UX Foundation Revision 2 — independent-review corrections
+
+MEDIUM-01: independent request receipts stored under namespaced settings keys in the same SQLite transaction as the plan append; no schema change, no expiry or deletion on normal plan edits/imports. Exact replay returns the original acknowledgement without mutating plans or revision. A full historical database restore rolls back receipts along with the rest of the database; it must occur with the server and clients stopped. Pre-Revision-2 request IDs without surviving records cannot be reconstructed; this candidate was not released. MEDIUM-02: actual PDF page count verified using bounded Poppler pdfinfo; missing/unreadable utility or document refuses scheduling, regardless of catalog count. MEDIUM-03: strict legacy/v2/v3 progress formats; metadata-draft recovery files rejected before server write. LOW-01: modal picker actions and Escape locked during asynchronous replacement. Independent re-review and exact-head CI required; no release or merge approval implied.
+
+Exact reader-plan replays are reported separately in the UI as previously handled requests (no new change to the plan). Receipts are not pruned while the database remains current; a receipt-insert failure rolls back the task and revision. Browser tests use a five-book disposable catalog to exercise Escape, search and close locking during a delayed prepare-exit operation, including failure and successful retry.

@@ -45,6 +45,19 @@ class LocalPeerTests(unittest.TestCase):
                 opener.open(self.origin+'/health',timeout=5)
             self.assertEqual(denied.exception.code,403)
 
+    def test_new_post_routes_require_origin_and_token(self):
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for path,handler in (('/api/catalog-refresh','refresh_catalog'),('/api/reader-plan','reader_plan')):
+            with patch.object(server,handler,return_value={'ok':True}) as invoke:
+                for headers in ({'Origin':'https://example.invalid','X-Library-Token':server.TOKEN},{'Origin':self.origin,'X-Library-Token':'wrong'}, {'X-Library-Token':server.TOKEN}):
+                    req=urllib.request.Request(self.origin+path,method='POST',data=b'{}',headers={**headers,'Content-Type':'application/json'})
+                    with self.assertRaises(urllib.error.HTTPError) as denied:opener.open(req,timeout=5)
+                    self.assertEqual(denied.exception.code,403)
+                invoke.assert_not_called()
+                req=urllib.request.Request(self.origin+path,method='POST',data=b'{}',headers={'Origin':self.origin,'X-Library-Token':server.TOKEN,'Content-Type':'application/json'})
+                with opener.open(req,timeout=5) as response:self.assertEqual(json.load(response),{'ok':True})
+                invoke.assert_called_once_with({})
+
     def test_real_other_uid(self):
         if os.geteuid()!=0:
             if os.environ.get('LIBRA_REQUIRE_REAL_PEER_UID')=='1':self.fail('Cross-UID test requires root')
@@ -55,12 +68,12 @@ class LocalPeerTests(unittest.TestCase):
 origin,token=sys.argv[1:]
 assert os.geteuid()==65534
 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-for method,path in [('GET','/health'),('GET','/'),('GET','/reader/catalog'),('GET','/ebook/state?path=Books/test.fb2'),('GET','/reader/state?path=Books/test.pdf'),('GET','/annotations/state'),('GET','/cover/fixture'),('HEAD','/reader/document?path=Books/test.pdf'),('POST','/api/data-settings')]:
+for method,path in [('GET','/health'),('GET','/'),('GET','/reader/catalog'),('GET','/ebook/state?path=Books/test.fb2'),('GET','/reader/state?path=Books/test.pdf'),('GET','/annotations/state'),('GET','/cover/fixture'),('HEAD','/reader/document?path=Books/test.pdf'),('POST','/api/data-settings'),('POST','/api/catalog-refresh'),('POST','/api/reader-plan')]:
     req=urllib.request.Request(origin+path,method=method,headers={'Origin':origin,'X-Library-Token':token,'Content-Type':'application/json'},data=b'{\"action\":\"info\"}' if method=='POST' else None)
     try:opener.open(req,timeout=5)
     except urllib.error.HTTPError as e:assert e.code==403,(path,e.code)
     else:raise AssertionError('Cross-UID request accepted: '+path)
-print('Real foreign UID rejected on all nine routes')
+print('Real foreign UID rejected on all eleven routes')
 """
         result=subprocess.run([sys.executable,'-c',code,self.origin,server.TOKEN],user=65534,group=65534,extra_groups=[],capture_output=True,text=True,timeout=30)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

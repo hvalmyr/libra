@@ -14,7 +14,7 @@
 <button class="icon" id="appearanceBtn" title="Вид чтения" aria-label="Вид чтения" data-glyph="sliders"></button>
 <button class="icon" id="readerTools" title="Дополнительные инструменты" aria-label="Дополнительные инструменты"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="7" cy="5" r="2" fill="var(--bg)"/><circle cx="16" cy="12" r="2" fill="var(--bg)"/><circle cx="10" cy="19" r="2" fill="var(--bg)"/></svg></button><button class="icon" id="statusBtn" title="Статус книги" aria-label="Статус книги" disabled></button>
 </div></header>
-<main id="stage" aria-describedby="readerKeyboardHelp" class="ebook-stage" tabindex="0" aria-label="Текст книги"><article id="text" class="ebook-text"></article><p id="message" role="status">Загрузка книги…</p></main>
+<main id="stage" aria-describedby="readerKeyboardHelp" class="ebook-stage" tabindex="0" aria-label="Текст книги"><article id="text" class="ebook-text"></article><p id="message" role="status">Загрузка книги…</p><div id="readerRecovery" class="reader-recovery" hidden><button type="button" id="readerRetry">Повторить попытку</button><button type="button" id="readerReturn">Вернуться в библиотеку</button></div></main>
 <button class="edge prev" id="prev" title="Назад" aria-label="Назад" data-glyph="left" disabled></button>
 <button class="edge next" id="next" title="Вперёд" aria-label="Вперёд" data-glyph="right" disabled></button>
 <section class="reader-nav" id="readerNav" hidden aria-label="Навигация по книге">

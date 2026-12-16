@@ -22,7 +22,11 @@ course=root/'Courses/Art/Course';course.mkdir(parents=True)
 lesson=course/'lesson.fb2';lesson.write_text(source.replace('Linear algebra is useful.','Course-only geometry material.'))
 server.CONFIG.parent.mkdir(parents=True)
 server.CONFIG.write_text(json.dumps({'base':str(root),'port':18764,'instance':'test'}))
-server.refresh()
+try:
+    server.refresh_catalog({'path':'/tmp'})
+except ValueError:pass
+else:raise AssertionError('refresh accepted user path')
+assert server.refresh_catalog({})=={'ok':True}
 with server.connect() as c:
     ident=c.execute('SELECT id FROM items WHERE path=?',('Books/book.fb2',)).fetchone()[0]
     group=f.collection_change(c,{'action':'create','name':'Учёба'})['id']
@@ -73,6 +77,11 @@ assert server.cover_for(ident)[1]=='image/png'
 assert server.ebook_state('Books/book.fb2')['title']=='Моя книга'
 assert server.ebook_state('Books/book.fb2')['author']=='Автор'
 with server.connect() as c:
+    try:f.metadata_change(c,{'id':ident,'patch':True,'metadata':{'title':'Stale title'},'expected':{'title':'old title'}})
+    except ValueError:pass
+    else:raise AssertionError('stale inline metadata overwrote a newer edit')
+    assert f.enrich(c,json.loads(f.record(c,ident)['payload']))['title']=='Моя книга'
+with server.connect() as c:
     assert f.index_status(c)['pending']==[ident]
 assert server.index_one({'id':ident})['status']=='ok'
 with server.connect() as c:
@@ -119,6 +128,100 @@ with server.connect() as c:
     assert not f.groups(c)
     assert f.enrich(c,json.loads(f.record(c,ident)['payload']))['collections']==[]
     f.metadata_change(c,{'id':ident,'metadata':{'title':'Моя книга','tags':[]},'collections':[],'cover':''})
+# Staged bookmark deletion cannot erase a note edited after the snapshot.
+bookmark={'path':'Books/moved.fb2','chapter':1,'chapters':2,'offset':.25}
+mark=server.ebook_state(bookmark['path'])['bookmarks'][0]
+note=server.annotation_state(bookmark['path'])['bookmarkNotes'][0]
+expected={'created':mark['created'],'note':{'note':note['note'],'updated':note['updated']}}
+server.bookmark_note_change({'path':bookmark['path'],'unit':1,'offset':.25,'note':'Edited elsewhere'})
+try:server.ebook_bookmark({**bookmark,'action':'remove','expected':expected})
+except server.Conflict:pass
+else:raise AssertionError('stale bookmark deletion accepted')
+assert server.annotation_state(bookmark['path'])['bookmarkNotes'][0]['note']=='Edited elsewhere'
+note=server.annotation_state(bookmark['path'])['bookmarkNotes'][0]
+expected['note']={'note':note['note'],'updated':note['updated']}
+assert server.ebook_bookmark({**bookmark,'action':'remove','expected':expected})['bookmarks']==[]
+assert server.annotation_state(bookmark['path'])['bookmarkNotes']==[]
+# Reader quick plan appends only the requested task and handles exact retries.
+signature=f.file_signature((root/'Books/moved.fb2').stat())
+request={'action':'add','path':'Books/moved.fb2','signature':signature,'requestId':'a'*32,'planId':'','planTitle':'Reading','title':'Read chapter','due':'2026-12-17','minutes':30,'unit':0}
+assert server.reader_plan({'action':'list','path':request['path'],'signature':signature})=={'plans':[],'canCreate':True,'canAdd':True}
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading'}
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
+for invalid in ({**request,'unit':99999},{**request,'title':'Different retry'},{**request,'signature':'stale'},{**request,'requestId':'b'*32,'title':'bad'+chr(0)+'text'}):
+    try:server.reader_plan(invalid)
+    except (ValueError,server.Conflict):pass
+    else:raise AssertionError('invalid quick plan accepted')
+with server.connect() as c:
+    _,_,state=server.load(c)
+    assert len(state['preferences']['plans'])==1 and len(state['preferences']['plans'][0]['tasks'])==1
+    assert state['preferences']['plans'][0]['tasks'][0]['material']==ident
+    assert state['details'][ident]=={'note':'keep','favorite':True}
+# Exact retry does not increase the revision; a stale whole-state save cannot erase the new session.
+rev=state['revision']
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
+with server.connect() as c:assert server.load(c)[2]['revision']==rev
+try:server.store({'revision':rev-1,'preferences':{},'statuses':{},'details':{}})
+except server.Conflict:pass
+else:raise AssertionError('stale full state save overwrote reader plan')
+# A receipt survives later edits/deletion and never changes the revision on retry.
+with server.connect() as c:_,_,st=server.load(c)
+prefs=st['preferences'];prefs['plans'][0]['tasks'][0]['title']='Edited by user'
+server.store({'revision':st['revision'],'preferences':prefs})
+with server.connect() as c:_,_,st=server.load(c)
+rev=st['revision']
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
+with server.connect() as c:
+    _,_,st=server.load(c)
+    assert st['revision']==rev and st['preferences']['plans'][0]['tasks'][0]['title']=='Edited by user'
+prefs=st['preferences'];prefs['plans'][0]['tasks']=[]
+server.store({'revision':rev,'preferences':prefs})
+with server.connect() as c:_,_,st=server.load(c)
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
+with server.connect() as c:
+    _,_,st2=server.load(c)
+    assert st2==st and st2['preferences']['plans'][0]['tasks']==[]
+prefs=st2['preferences'];prefs['plans']=[]
+server.store({'revision':st2['revision'],'preferences':prefs})
+with server.connect() as c:_,_,st=server.load(c)
+assert server.reader_plan(request)=={'ok':True,'plan':'Reading','replayed':True}
+with server.connect() as c:
+    assert server.load(c)[2]==st and not st['preferences']['plans']
+try:server.reader_plan({**request,'title':'Different retry'})
+except server.Conflict:pass
+else:raise AssertionError('changed request accepted after deletion')
+# Concurrent same-key submissions acknowledge one commit; independent keys append.
+from concurrent.futures import ThreadPoolExecutor
+q={**request,'requestId':'d'*32}
+with ThreadPoolExecutor(max_workers=2) as pool:
+    results=list(pool.map(server.reader_plan,[q,q]))
+    assert all(x['ok'] and x['plan']=='Reading' for x in results) and sum(x.get('replayed',False) for x in results)==1
+with server.connect() as c:
+    _,_,st=server.load(c)
+    assert len(st['preferences']['plans'])==1 and len(st['preferences']['plans'][0]['tasks'])==1
+    assert st['revision']==rev+3
+    target=st['preferences']['plans'][0]['id'];base_rev=st['revision']
+with ThreadPoolExecutor(max_workers=2) as pool:
+    results=list(pool.map(server.reader_plan,[{**request,'requestId':key*32,'planId':target,'planTitle':''} for key in ('e','f')]))
+    assert results==[{'ok':True,'plan':'Reading'}]*2
+with server.connect() as c:
+    _,_,st=server.load(c)
+    assert len(st['preferences']['plans'][0]['tasks'])==3 and st['revision']==base_rev+2
+    assert c.execute("SELECT count(*) FROM settings WHERE key LIKE 'reader-plan-request:%'").fetchone()[0]==4
+    before=st
+# A failed receipt insert must roll back both the task and revision.
+with server.connect() as c:
+    c.execute("CREATE TRIGGER reject_test_receipt BEFORE INSERT ON settings WHEN NEW.key='reader-plan-request:"+'1'*32+"' BEGIN SELECT RAISE(ABORT,'test receipt failure'); END")
+try:
+    try:server.reader_plan({**request,'requestId':'1'*32,'planId':target,'planTitle':''})
+    except server.sqlite3.IntegrityError:pass
+    else:raise AssertionError('receipt failure did not abort append')
+    with server.connect() as c:assert server.load(c)[2]==before
+finally:
+    with server.connect() as c:c.execute('DROP TRIGGER reject_test_receipt')
+try:server.reader_plan({**request,'requestId':'2'*32,'signature':'stale'})
+except (ValueError,server.Conflict):pass
+else:raise AssertionError('new request with stale signature accepted')
 assert (root/'Books/moved.fb2').read_text()==source
 assert server.cover_for(ident) is None
 (root/'Books/moved.fb2').write_text(source.replace('Linear algebra','Geometry'))
@@ -150,3 +253,39 @@ with server.connect() as c:
             p.write_bytes(pdf)
             env={**os.environ,'PYTHONPATH':str(ROOT/'app'),'PDF_FIXTURE':str(p)}
             subprocess.run([sys.executable,'-c',"import library_features as f,os; rows,limited=f.pdf_text(os.environ['PDF_FIXTURE']); assert not limited and len(rows)==1 and rows[0][0]==1 and 'Linear algebra fixture' in rows[0][1], rows"],env=env,check=True)
+            if not shutil.which('pdfinfo'):self.skipTest('Poppler pdfinfo not installed')
+            env.update(XDG_STATE_HOME=str(pathlib.Path(tmp)/'state'),XDG_CONFIG_HOME=str(pathlib.Path(tmp)/'config'))
+            code=r"""import server,os,json,shutil
+from pathlib import Path
+from unittest.mock import patch
+root=Path(os.environ['PDF_FIXTURE']).parent
+(root/'Books').mkdir();(root/'Courses').mkdir()
+p=root/'Books/fixture.pdf';shutil.copyfile(os.environ['PDF_FIXTURE'],p)
+server.CONFIG.parent.mkdir(parents=True)
+server.CONFIG.write_text(json.dumps({'base':str(root),'port':18764,'instance':'test'}))
+server.refresh()
+request={'action':'add','path':'Books/fixture.pdf','signature':server.features.file_signature(p.stat()),'requestId':'c'*32,'planId':'','planTitle':'PDF','title':'Read','due':'2026-12-17','minutes':20,'unit':1}
+assert server.pdf_plan_page_count(p)==1
+with server.connect() as c:
+    row=c.execute('SELECT id,payload FROM items WHERE path=?',(request['path'],)).fetchone()
+    rec=json.loads(row['payload']);rec.pop('pages',None)
+    c.execute('UPDATE items SET payload=? WHERE id=?',(json.dumps(rec),row['id']))
+    before=server.load(c)[2]
+for bad in (2,100000):
+    try:server.reader_plan({**request,'unit':bad})
+    except ValueError:pass
+    else:raise AssertionError('out-of-range PDF accepted with missing catalog count')
+with server.connect() as c:
+    rec['pages']='100000';c.execute('UPDATE items SET payload=? WHERE id=?',(json.dumps(rec),row['id']))
+try:server.reader_plan({**request,'unit':100000})
+except ValueError:pass
+else:raise AssertionError('unverified catalog count accepted as real page count')
+with patch.object(server.shutil,'which',return_value=None):
+    try:server.reader_plan(request)
+    except ValueError:pass
+    else:raise AssertionError('unverified PDF accepted without pdfinfo')
+with server.connect() as c:assert server.load(c)[2]==before
+assert server.reader_plan(request)=={'ok':True,'plan':'PDF'}
+with server.connect() as c:assert server.load(c)[2]['preferences']['plans'][0]['tasks'][0]['unit']==1
+"""
+            subprocess.run([sys.executable,'-c',code],env=env,check=True)
