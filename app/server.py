@@ -7,6 +7,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 from contextlib import contextmanager, closing
+from collections import Counter, defaultdict
 import recovery
 from indexer import scan, scan_folders
 from ebook import ebook_path, read_book, MAX_CHAPTERS
@@ -94,6 +95,23 @@ def refresh():
         recovery.assert_idle(STATE)
         return _refresh()
 
+def assign_unmatched(prior,prepared,currentpaths,used):
+    """Match moved items only when the old and new identity groups are unique."""
+    def key(legacy,digest):
+        return ('hash',digest) if digest is not None else ('legacy',legacy)
+    candidates=defaultdict(list)
+    for old in prior:
+        if old['id'] not in used and old['path'] not in currentpaths:
+            candidates[key(old['legacy'],old['hash'])].append(old['id'])
+    counts=Counter(key(row['id'],digest) for row,_,digest,ident in prepared if not ident)
+    for i,(row,st,digest,ident) in enumerate(prepared):
+        if ident:continue
+        group=key(row['id'],digest)
+        old=candidates.get(group,())
+        ident=old[0] if len(old)==1 and counts[group]==1 else str(uuid.uuid4())
+        prepared[i]=(row,st,digest,ident)
+    return prepared
+
 def _refresh():
     root=base()
     for n in ('Books','Courses'):
@@ -114,18 +132,11 @@ def _refresh():
             if same: ident=old['id'];used.add(ident)
             else: ident=None
             prepared.append((r,st,h,ident))
-        # Only match a moved item when both old and new candidates are unique.
-        unmatched=list(prepared)
-        for i,(r,st,h,ident) in enumerate(prepared):
-            if ident: continue
-            candidates=[o for o in prior if o['id'] not in used and o['path'] not in currentpaths and ((h is not None and o['hash']==h) or (h is None and o['hash'] is None and o['legacy']==r['id']))]
-            matches=sum(1 for q,_,hh,ii in unmatched if not ii and ((h is not None and hh==h) or (h is None and hh is None and q['id']==r['id'])))
-            if len(candidates)==1 and matches==1: ident=candidates[0]['id'];used.add(ident)
-            else: ident=str(uuid.uuid4())
-            prepared[i]=(r,st,h,ident)
+        assign_unmatched(prior,prepared,currentpaths,used)
+        prior_by_id={row['id']:row for row in prior}
         c.execute('UPDATE items SET present=0')
         for r,st,h,ident in prepared:
-            oldrow=next((x for x in prior if x['id']==ident),None)
+            oldrow=prior_by_id.get(ident)
             if oldrow and h and oldrow['hash']==h and c.execute('SELECT 1 FROM reader_positions WHERE id=?',(ident,)).fetchone():
                 actual=json.loads(oldrow['payload']).get('pages')
                 if actual:r['pages']=actual
