@@ -123,6 +123,20 @@ with server.connect() as c:
     assert not f.groups(c)
     assert f.enrich(c,json.loads(f.record(c,ident)['payload']))['collections']==[]
     f.metadata_change(c,{'id':ident,'metadata':{'title':'Моя книга','tags':[]},'collections':[],'cover':''})
+# Staged bookmark deletion cannot erase a note edited after the snapshot.
+bookmark={'path':'Books/moved.fb2','chapter':1,'chapters':2,'offset':.25}
+mark=server.ebook_state(bookmark['path'])['bookmarks'][0]
+note=server.annotation_state(bookmark['path'])['bookmarkNotes'][0]
+expected={'created':mark['created'],'note':{'note':note['note'],'updated':note['updated']}}
+server.bookmark_note_change({'path':bookmark['path'],'unit':1,'offset':.25,'note':'Edited elsewhere'})
+try:server.ebook_bookmark({**bookmark,'action':'remove','expected':expected})
+except server.Conflict:pass
+else:raise AssertionError('stale bookmark deletion accepted')
+assert server.annotation_state(bookmark['path'])['bookmarkNotes'][0]['note']=='Edited elsewhere'
+note=server.annotation_state(bookmark['path'])['bookmarkNotes'][0]
+expected['note']={'note':note['note'],'updated':note['updated']}
+assert server.ebook_bookmark({**bookmark,'action':'remove','expected':expected})['bookmarks']==[]
+assert server.annotation_state(bookmark['path'])['bookmarkNotes']==[]
 # Reader quick plan appends only the requested task and handles exact retries.
 signature=f.file_signature((root/'Books/moved.fb2').stat())
 request={'action':'add','path':'Books/moved.fb2','signature':signature,'requestId':'a'*32,'planId':'','planTitle':'Reading','title':'Read chapter','due':'2026-12-17','minutes':30,'unit':0}
